@@ -3,6 +3,7 @@
 // aktualisiert, statt alles neu aufzubauen.
 
 import { h, clear, avatarEl, userAvatarUrl, guildIconUrl, groupIconUrl, firstGrapheme } from '../util.js';
+import { logoUrl } from '../appearance.js';
 import { icon, channelIcon } from '../icons.js';
 import { store } from '../store.js';
 import { plainPreview } from '../markdown.js';
@@ -51,7 +52,7 @@ export function createSidebar({ onSelectGuild, onSelectChannel, onOpenSettings }
   function renderRail() {
     clear(rail);
     railEls.clear();
-    rail.append(railItem('@me', 'Direktnachrichten', h('img', { src: 'img/logo.svg', alt: '' }), 'home'));
+    rail.append(railItem('@me', 'Direktnachrichten', h('img.app-logo', { src: logoUrl(), alt: '' }), 'home'));
     rail.append(h('div.rail-sep'));
     for (const g of store.guilds) {
       const url = guildIconUrl(g);

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Erzeugt von tools/icon-variants.py – nicht von Hand ändern. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+  <group android:scaleX="0.088" android:scaleY="0.088" android:translateX="8.944" android:translateY="5.6">
+    <path android:fillColor="#FFF2FFF5" android:pathData="M300 300h424a90 90 0 0 1 90 90v220a90 90 0 0 1-90 90H494l-120 100V700h-74a90 90 0 0 1-90-90V390a90 90 0 0 1 90-90z"/>
+    <path android:fillColor="#FF2B8A3E" android:pathData="M350 500a42 42 0 1 0 84 0a42 42 0 1 0 -84 0zM470 500a42 42 0 1 0 84 0a42 42 0 1 0 -84 0zM590 500a42 42 0 1 0 84 0a42 42 0 1 0 -84 0z"/>
+  </group>
+</vector>

@@ -7,6 +7,7 @@ import { renderLogin } from './views/login.js';
 import { createSidebar } from './views/sidebar.js';
 import { createChat } from './views/chat.js';
 import { openSettings } from './views/settings.js';
+import { applyAppearance, applyCachedLook } from './appearance.js';
 import { toast, confirmDialog, clearOverlays, handlePopState } from './views/overlay.js';
 
 const root = document.getElementById('root');
@@ -18,30 +19,16 @@ let loginCleanup = null;
 let shell = null; // { app, sidebar, chat }
 let restored = false;
 
-// ------------------------------------------------------------ Einstellungen
+// Zuletzt verwendetes Aussehen sofort setzen – kein Aufblitzen des Standarddesigns.
+applyCachedLook();
 
-function contrastText(hex) {
-  const n = parseInt(hex.slice(1), 16);
-  const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => {
-    const c = v / 255;
-    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-  });
-  const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  // Weiß bevorzugen, solange der Kontrast für fette Schrift reicht
-  return 1.05 / (lum + 0.05) >= 3 ? '#fff' : '#141211';
-}
+// ------------------------------------------------------------ Einstellungen
 
 function applySettings(s) {
   store.settings = { ...s };
   for (const key of Object.keys(settingsRef)) delete settingsRef[key];
   Object.assign(settingsRef, store.settings);
-  const de = document.documentElement;
-  de.dataset.theme = ['dark', 'light', 'amoled'].includes(s.theme) ? s.theme : 'dark';
-  const accent = /^#[0-9a-f]{6}$/i.test(s.accent || '') ? s.accent : '#e8590c';
-  de.style.setProperty('--accent', accent);
-  de.style.setProperty('--accent-contrast', contrastText(accent));
-  de.style.setProperty('--font-scale', String(Math.min(1.4, Math.max(0.8, Number(s.fontScale) || 1))));
-  document.body.classList.toggle('compact', !!s.compact);
+  applyAppearance(store.settings);
 }
 
 const saveSettingsSoon = debounce(() => {

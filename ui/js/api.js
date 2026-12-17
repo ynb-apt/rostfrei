@@ -39,6 +39,8 @@ export const api = {
   saveSettings: (settings) => invoke('save_settings', { settings }),
   requestNotificationPermission: () => invoke('request_notification_permission'),
   openExternal: (url) => invoke('open_external', { url }),
+  /** icon: Variante oder 'custom'; png: neues eigenes Bild als Base64 */
+  setAppIcon: (icon, png = null) => invoke('set_app_icon', { icon, png }),
 };
 
 /** Fehlermeldung aus einem abgelehnten invoke() lesbar machen. */

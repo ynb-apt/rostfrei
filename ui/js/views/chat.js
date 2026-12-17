@@ -4,6 +4,7 @@ import {
   h, clear, avatarEl, userAvatarUrl, groupIconUrl, makeNonce, compareIds, formatDay, isSameDay,
   isTouch, debounce, copyText, fileToBase64, formatBytes, colorHex,
 } from '../util.js';
+import { logoUrl } from '../appearance.js';
 import { icon, channelIcon } from '../icons.js';
 import { api, errorText } from '../api.js';
 import { store, MAX_MESSAGES } from '../store.js';
@@ -70,7 +71,7 @@ export function createChat(app) {
   const typingEl = h('div.typing', { 'aria-live': 'polite' });
   const composerEl = h('div.composer');
   const emptyText = h('p', { text: 'Wähle einen Kanal oder eine Direktnachricht.' });
-  const emptyEl = h('div.empty-chat', null, h('div', null, h('img', { src: 'img/logo.svg', alt: '' }), emptyText));
+  const emptyEl = h('div.empty-chat', null, h('div', null, h('img.app-logo', { src: logoUrl(), alt: '' }), emptyText));
   const el = h('section.chat', null, head, banner, listWrap, composerEl, emptyEl);
 
   // Eingabe

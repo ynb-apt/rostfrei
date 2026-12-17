@@ -300,6 +300,8 @@ pub async fn send_typing(state: State<'_, AppState>, channel_id: String) -> CmdR
 
 // --------------------------------------------------------- Einstellungen
 
+const MAX_CUSTOM_CSS: usize = 100_000;
+
 #[tauri::command]
 pub fn get_settings(state: State<'_, AppState>) -> Settings {
     lock(&state.settings).clone()
@@ -307,6 +309,12 @@ pub fn get_settings(state: State<'_, AppState>) -> Settings {
 
 #[tauri::command]
 pub fn save_settings(app: AppHandle, state: State<'_, AppState>, settings: Settings) -> CmdResult<()> {
+    if settings.custom_css.len() > MAX_CUSTOM_CSS {
+        return Err("Das eigene CSS ist zu lang (höchstens 100 000 Zeichen).".into());
+    }
+    if settings.font_name.chars().count() > 120 {
+        return Err("Der Schriftname ist zu lang.".into());
+    }
     let previous_invisible = lock(&state.settings).start_invisible;
     storage::save_settings(&app, &settings).map_err(err)?;
     if settings.start_invisible != previous_invisible {

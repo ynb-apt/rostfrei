@@ -40,8 +40,9 @@ dort erfordert ein GitHub-Konto). Oder du baust Rostfrei selbst, siehe unten.
 - **Ungelesen-Markierungen** und Erwähnungszähler; Stummschaltungen werden beachtet
 - Anzeige, wer gerade tippt – dein eigenes Tippen wird standardmäßig **nicht** gesendet
 - **Benachrichtigungen** bei Erwähnungen und Direktnachrichten
-- **Anpassbar**: dunkles, helles und AMOLED-Design, Akzentfarbe, Schriftgröße, Kompaktmodus,
-  eigenes App-Icon (siehe unten)
+- **Anpassbar**: neun Designs oder eigene Farben, Farbverlauf oder eigenes Hintergrundbild,
+  Schriftart (auch aus Datei), acht App-Icons oder ein eigenes, eigenes CSS – siehe
+  [Anpassen](#anpassen)
 - **Handy-Ansicht** mit Zurück-Geste; Kontextmenü per langem Drücken
 
 ## Datenschutz
@@ -91,7 +92,7 @@ cargo tauri build --bundles deb
 Das Paket liegt danach unter `target/release/bundle/deb/`. Installieren:
 
 ```bash
-sudo apt install ./target/release/bundle/deb/Rostfrei_0.1.0_amd64.deb
+sudo apt install ./target/release/bundle/deb/Rostfrei_0.2.0_amd64.deb
 ```
 
 Zum Entwickeln mit Neuladen: `cargo tauri dev`. Weitere Formate: `--bundles appimage,rpm`.
@@ -142,20 +143,55 @@ python3 -m http.server 5178 -d ui
 
 Danach `http://localhost:5178` öffnen (`?login` zeigt den Anmeldebildschirm).
 
-## Eigenes Icon
+## Anpassen
 
-1. Ein quadratisches PNG (mindestens 1024 × 1024 Pixel) als `assets/icon.png` ablegen.
-2. Alle Icon-Größen (inklusive Android und Windows) neu erzeugen:
+Alles findest du unter **Einstellungen** (Regler-Symbol unten links). Änderungen wirken sofort
+und bleiben nur auf deinem Gerät.
 
-   ```bash
-   cargo tauri icon assets/icon.png
-   ```
+<img src="docs/screenshots/designs.webp" alt="Einstellungen mit Design „Wald“ und Farbverlauf" width="640">
 
-3. Optional das Logo in der App ersetzen: `ui/img/logo.svg`.
-4. Neu bauen.
+| Bereich | Möglichkeiten |
+|---|---|
+| **Design** | Rost, Hell, AMOLED, Wald, Mitternacht, Fjord, Lavendel, Sepia – oder „Eigenes“ aus Grund- und Textfarbe; dazu eine Akzentfarbe |
+| **Hintergrund** | einfarbig, Farbverlauf (aus Design und Akzentfarbe) oder ein eigenes Bild; Abdunkeln, Weichzeichnen und Deckkraft der Flächen einstellbar |
+| **Schrift** | System, Serifen, Monospace, gut lesbar, abgerundet, eine installierte Schrift (Name eintippen) oder eine Schriftdatei (TTF, OTF, WOFF, WOFF2); Größe, Kompaktmodus, Avatar-Form |
+| **App-Icon** | Rost, Wald, Ozean, Lavendel, Kirsche, Gold, Nacht, Hell; am PC auch ein eigenes Bild |
+| **CSS** | eigenes CSS für alles Weitere ([Variablen und Beispiele](docs/anpassen.md)); „Design kopieren/einfügen“ teilt die Einstellungen als Text |
 
-Farben lassen sich ohne Neubau in den Einstellungen ändern; für tiefere Anpassungen ist
-`ui/css/app.css` übersichtlich nach Bereichen gegliedert.
+Hintergrundbild und Schriftdatei bleiben lokal gespeichert und werden nie hochgeladen. Wegen der
+strengen Sicherheitsrichtlinie lädt eigenes CSS nichts aus dem Internet (`@import`, `url(https://…)`).
+
+**Wie das App-Icon wechselt:**
+
+- **Linux:** sofort am Fenster. Beim installierten Paket legt Rostfrei zusätzlich eine eigene
+  Starter-Datei in `~/.local/share/applications` an, damit Anwendungsmenü und Taskleiste das neue
+  Icon zeigen (KDE und GNOME übernehmen es meist nach einem Neustart von Rostfrei). Zurück auf
+  „Rost“ entfernt diese Datei wieder.
+- **Windows:** Fenster und Taskleiste, solange Rostfrei läuft. Startmenü und angeheftete
+  Verknüpfungen behalten das Icon aus der Installation.
+- **Android:** Das Icon im App-Menü wechselt, sobald du Rostfrei verlässt (ohne Neustart der App).
+  Verknüpfungen mit dem alten Icon verschwinden dabei vom Startbildschirm – einfach neu
+  hinziehen. Ein eigenes Bild legt Rostfrei als zusätzliche Verknüpfung auf dem Startbildschirm an.
+
+### Icons für eigene Builds ändern
+
+Die Icon-Varianten erzeugt [`tools/icon-variants.py`](tools/icon-variants.py) aus wenigen
+Farbwerten: SVGs für die Oberfläche, PNGs für den Desktop und adaptive Icons (mit
+Themed-Icon-Ebene) für Android. Farben in der Liste `VARIANTS` ändern, dann:
+
+```bash
+python3 tools/icon-variants.py
+```
+
+Das Paket-Icon (`src-tauri/icons`, z. B. für das Startmenü unter Windows) kommt aus
+`assets/icon.png`. Nach `cargo tauri icon assets/icon.png` die dabei erzeugten Android-Dateien
+wieder entfernen und das Skript erneut ausführen, damit die adaptiven Icons erhalten bleiben:
+
+```bash
+git checkout -- src-tauri/gen/android
+rm -r src-tauri/gen/android/app/src/main/res/mipmap-*dpi src-tauri/gen/android/app/src/main/res/values/ic_launcher_background.xml
+python3 tools/icon-variants.py
+```
 
 ## Anmeldung per Token
 
@@ -187,6 +223,7 @@ src-tauri              App-Hülle: Befehle, Ereignisse, Anmeldung, Speicher
 ui                     Oberfläche (HTML/CSS/JavaScript-Module, kein Build-Schritt)
 ui/js/dev/mock.js      Beispieldaten für die Browser-Vorschau
 assets                 Quell-Icon
+tools/icon-variants.py App-Icon-Varianten (SVG, PNG, Android)
 ```
 
 Tests: `cargo test --workspace`

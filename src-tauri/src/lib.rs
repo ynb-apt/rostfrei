@@ -1,5 +1,6 @@
 //! Rostfrei – ein schlanker, datensparsamer Discord-Client.
 
+mod app_icon;
 mod auth;
 mod commands;
 mod events;
@@ -22,6 +23,8 @@ pub fn run() {
         .setup(|app| {
             let handle = app.handle().clone();
             let settings = storage::load_settings(&handle);
+            #[cfg(desktop)]
+            let app_icon = settings.app_icon.clone();
             let info = ClientInfo::new(&settings.locale, settings.build_number);
             let http = Http::new(&info).map_err(|e| e.to_string())?;
             app.manage(AppState::new(http, settings));
@@ -30,7 +33,7 @@ pub fn run() {
             auth::resume_stored_session(&handle);
 
             let nav_handle = handle.clone();
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+            let _window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                 .title("Rostfrei")
                 .inner_size(1180.0, 780.0)
                 .min_inner_size(360.0, 520.0)
@@ -38,6 +41,8 @@ pub fn run() {
                 .initialization_script(web_login::init_script(cfg!(mobile)))
                 .on_navigation(move |url| web_login::on_main_navigation(&nav_handle, url))
                 .build()?;
+            #[cfg(desktop)]
+            app_icon::apply_at_start(&handle, &_window, &app_icon);
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -66,6 +71,7 @@ pub fn run() {
             commands::save_settings,
             commands::request_notification_permission,
             commands::open_external,
+            app_icon::set_app_icon,
         ])
         .run(tauri::generate_context!())
         .expect("Rostfrei konnte nicht gestartet werden");

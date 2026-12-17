@@ -2823,10 +2823,12 @@ dependencies = [
 
 [[package]]
 name = "rostfrei"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
+ "jni",
  "log",
+ "png",
  "rostfrei-core",
  "serde",
  "serde_json",
@@ -2839,7 +2841,7 @@ dependencies = [
 
 [[package]]
 name = "rostfrei-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "fastrand",

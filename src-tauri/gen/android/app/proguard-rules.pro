@@ -19,3 +19,10 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# Rostfrei: Diese Methoden ruft nur der Rust-Teil per JNI auf
+# (src-tauri/src/app_icon.rs) – R8 darf sie weder entfernen noch umbenennen.
+-keepclassmembers class dev.rostfrei.client.MainActivity {
+    public boolean setLauncherIcon(java.lang.String);
+    public boolean pinShortcut(byte[], java.lang.String);
+}

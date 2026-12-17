@@ -192,10 +192,16 @@ function emit(event, payload, delay = 0) {
 
 let loggedIn = !params.has('login');
 let status = loggedIn ? { state: 'connected', detail: null } : { state: 'logged_out', detail: null };
+const SETTINGS_KEY = 'rf.vorschau.settings';
 let settings = {
-  theme: 'dark', accent: '#e8590c', fontScale: 1, compact: false, sendTyping: false, startInvisible: false,
+  theme: 'dark', accent: '#e8590c', customBase: '#1f2430', customText: '#e6e9ef',
+  background: 'none', backgroundDim: 0.35, backgroundBlur: 0, panelOpacity: 0.6,
+  fontFamily: 'system', fontName: '', fontScale: 1, compact: false, avatarShape: 'round', customCss: '', appIcon: 'rost',
+  sendTyping: false, startInvisible: false,
   notifications: true, notificationContent: true, loadMedia: true, showEmbeds: true, confirmLinks: true,
   locale: 'de', buildNumber: null,
+  // Vorschau: Einstellungen überleben ein Neuladen des Tabs
+  ...JSON.parse(sessionStorage.getItem(SETTINGS_KEY) || '{}'),
 };
 let activeChannel = null;
 
@@ -220,7 +226,7 @@ function fail(message) {
 }
 
 const handlers = {
-  bootstrap: () => ({ platform: 'linux', version: '0.1.0-vorschau', loggedIn, status, settings, snapshot: loggedIn ? snapshot() : null }),
+  bootstrap: () => ({ platform: 'linux', version: '0.2.0-vorschau', loggedIn, status, settings, snapshot: loggedIn ? snapshot() : null }),
   login_token: ({ token }) => {
     const t = String(token || '').trim();
     if (t.length < 50 || t.length > 200) return fail('Das sieht nicht nach einem Discord-Token aus (falsche Länge).');
@@ -304,7 +310,15 @@ const handlers = {
   },
   send_typing: () => null,
   get_settings: () => settings,
-  save_settings: ({ settings: s }) => { settings = { ...s }; return null; },
+  save_settings: ({ settings: s }) => {
+    settings = { ...s };
+    sessionStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+    return null;
+  },
+  set_app_icon: ({ icon, png }) => {
+    console.info('[Vorschau] App-Icon:', icon, png ? `(${png.length} Zeichen Base64)` : '');
+    return { window: true, launcher: icon !== 'custom', pending: false, shortcut: false };
+  },
   request_notification_permission: () => 'granted',
   open_external: ({ url }) => {
     console.info('[Vorschau] Würde im Browser öffnen:', url);

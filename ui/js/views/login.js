@@ -1,6 +1,7 @@
 // Anmeldebildschirm: offizielle Discord-Loginseite oder Token.
 
 import { h } from '../util.js';
+import { logoUrl } from '../appearance.js';
 import { icon } from '../icons.js';
 import { api, errorText } from '../api.js';
 import { on } from '../store.js';
@@ -80,7 +81,7 @@ export function renderLogin(root, { message } = {}) {
 
   const card = h('div.login-card', null,
     h('div.login-head', null,
-      h('img', { src: 'img/logo.svg', alt: '' }),
+      h('img.app-logo', { src: logoUrl(), alt: '' }),
       h('h1', { text: 'Rostfrei' }),
       h('p', { text: 'Schneller, datensparsamer Discord-Client' })),
     webBtn,

@@ -10,11 +10,33 @@ use tauri::Url;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
-    /// `dark`, `light` oder `amoled`
+    /// Design: `dark` (Rost), `light`, `amoled`, `forest`, `midnight`, `fjord`,
+    /// `lavender`, `sepia` oder `custom`
     pub theme: String,
     pub accent: String,
+    /// Grund- und Textfarbe des eigenen Designs (`theme = custom`)
+    pub custom_base: String,
+    pub custom_text: String,
+    /// Hintergrund hinter den Flächen: `none`, `gradient` oder `image`
+    pub background: String,
+    /// Abdunkeln (bzw. Aufhellen) des Hintergrundbilds, 0–0,9
+    pub background_dim: f32,
+    /// Weichzeichnen des Hintergrundbilds in Pixeln
+    pub background_blur: f32,
+    /// Deckkraft der Flächen über Verlauf oder Bild, 0–1
+    pub panel_opacity: f32,
+    /// `system`, `serif`, `mono`, `readable`, `rounded`, `installed` oder `file`
+    pub font_family: String,
+    /// Name der installierten Schrift bzw. der importierten Schriftdatei
+    pub font_name: String,
     pub font_scale: f32,
     pub compact: bool,
+    /// `round`, `rounded` oder `square`
+    pub avatar_shape: String,
+    /// Zusätzliches CSS des Nutzers
+    pub custom_css: String,
+    /// App-Icon: eine Variante (`rost`, `wald`, …) oder `custom`
+    pub app_icon: String,
     /// Anderen anzeigen, dass man gerade tippt
     pub send_typing: bool,
     pub start_invisible: bool,
@@ -35,8 +57,19 @@ impl Default for Settings {
         Self {
             theme: "dark".into(),
             accent: "#e8590c".into(),
+            custom_base: "#1f2430".into(),
+            custom_text: "#e6e9ef".into(),
+            background: "none".into(),
+            background_dim: 0.35,
+            background_blur: 0.0,
+            panel_opacity: 0.6,
+            font_family: "system".into(),
+            font_name: String::new(),
             font_scale: 1.0,
             compact: false,
+            avatar_shape: "round".into(),
+            custom_css: String::new(),
+            app_icon: crate::app_icon::DEFAULT_ICON.into(),
             send_typing: false,
             start_invisible: false,
             notifications: true,
