@@ -1,0 +1,72 @@
+//! Rostfrei – ein schlanker, datensparsamer Discord-Client.
+
+mod auth;
+mod commands;
+mod events;
+mod state;
+mod storage;
+mod web_login;
+
+use rostfrei_core::{ClientInfo, Http};
+use tauri::{Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+
+use state::AppState;
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    rostfrei_core::init_crypto();
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_notification::init())
+        .setup(|app| {
+            let handle = app.handle().clone();
+            let settings = storage::load_settings(&handle);
+            let info = ClientInfo::new(&settings.locale, settings.build_number);
+            let http = Http::new(&info).map_err(|e| e.to_string())?;
+            app.manage(AppState::new(http, settings));
+
+            // Gespeicherte Sitzung sofort verbinden – parallel zum Laden der Oberfläche.
+            auth::resume_stored_session(&handle);
+
+            let nav_handle = handle.clone();
+            WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+                .title("Rostfrei")
+                .inner_size(1180.0, 780.0)
+                .min_inner_size(360.0, 520.0)
+                .disable_drag_drop_handler()
+                .initialization_script(web_login::init_script(cfg!(mobile)))
+                .on_navigation(move |url| web_login::on_main_navigation(&nav_handle, url))
+                .build()?;
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if window.label() == "main" {
+                if let WindowEvent::Focused(focused) = event {
+                    commands::set_focused(window.app_handle(), *focused);
+                }
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::bootstrap,
+            commands::login_token,
+            commands::start_web_login,
+            commands::logout,
+            commands::get_snapshot,
+            commands::get_channels,
+            commands::set_active_channel,
+            commands::fetch_messages,
+            commands::send_message,
+            commands::edit_message,
+            commands::delete_message,
+            commands::ack_message,
+            commands::set_reaction,
+            commands::send_typing,
+            commands::get_settings,
+            commands::save_settings,
+            commands::request_notification_permission,
+            commands::open_external,
+        ])
+        .run(tauri::generate_context!())
+        .expect("Rostfrei konnte nicht gestartet werden");
+}

@@ -1,0 +1,49 @@
+// Brücke zum Rust-Kern. Die Oberfläche selbst macht keine Netzwerkanfragen
+// (bis auf Bilder von Discords CDN, per CSP eingeschränkt).
+
+function tauri() {
+  const t = window.__TAURI__;
+  if (!t) throw new Error('Tauri-API nicht verfügbar');
+  return t;
+}
+
+const invoke = (cmd, args) => tauri().core.invoke(cmd, args);
+
+export function listen(event, handler) {
+  return tauri().event.listen(event, (e) => {
+    try {
+      handler(e.payload);
+    } catch (err) {
+      console.error(`Fehler in Ereignis ${event}:`, err);
+    }
+  });
+}
+
+export const api = {
+  bootstrap: () => invoke('bootstrap'),
+  loginToken: (token) => invoke('login_token', { token }),
+  startWebLogin: () => invoke('start_web_login'),
+  logout: () => invoke('logout'),
+  getSnapshot: () => invoke('get_snapshot'),
+  getChannels: (guildId) => invoke('get_channels', { guildId }),
+  setActiveChannel: (channelId) => invoke('set_active_channel', { channelId }),
+  fetchMessages: (channelId, before = null) => invoke('fetch_messages', { channelId, before }),
+  sendMessage: (channelId, content, nonce, replyTo = null, files = null) =>
+    invoke('send_message', { channelId, content, nonce, replyTo, files }),
+  editMessage: (channelId, messageId, content) => invoke('edit_message', { channelId, messageId, content }),
+  deleteMessage: (channelId, messageId) => invoke('delete_message', { channelId, messageId }),
+  ack: (channelId, messageId) => invoke('ack_message', { channelId, messageId }),
+  setReaction: (channelId, messageId, emoji, add) => invoke('set_reaction', { channelId, messageId, emoji, add }),
+  sendTyping: (channelId) => invoke('send_typing', { channelId }),
+  getSettings: () => invoke('get_settings'),
+  saveSettings: (settings) => invoke('save_settings', { settings }),
+  requestNotificationPermission: () => invoke('request_notification_permission'),
+  openExternal: (url) => invoke('open_external', { url }),
+};
+
+/** Fehlermeldung aus einem abgelehnten invoke() lesbar machen. */
+export function errorText(err) {
+  if (!err) return 'Unbekannter Fehler';
+  if (typeof err === 'string') return err;
+  return err.message || String(err);
+}

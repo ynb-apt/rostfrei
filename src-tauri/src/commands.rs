@@ -1,0 +1,351 @@
+//! Befehle, die die Oberfläche über `invoke` aufruft.
+
+use std::sync::atomic::Ordering;
+
+use base64::Engine as _;
+use rostfrei_core::session::{ChannelView, Snapshot};
+use rostfrei_core::{OutgoingMessage, UploadFile};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use tauri::{AppHandle, Manager, State};
+use tauri_plugin_opener::OpenerExt;
+
+use crate::events::{emit, request_members};
+use crate::state::{lock, AppState, Settings, Status, TokenOrigin};
+use crate::{auth, storage, web_login};
+
+type CmdResult<T> = Result<T, String>;
+
+fn err(e: impl ToString) -> String {
+    e.to_string()
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Bootstrap {
+    platform: &'static str,
+    version: &'static str,
+    logged_in: bool,
+    status: Status,
+    settings: Settings,
+    snapshot: Option<Snapshot>,
+    /// Android: Ergebnis eines gerade beendeten Web-Logins.
+    web_login: Option<Value>,
+}
+
+#[tauri::command]
+pub fn bootstrap(window: tauri::WebviewWindow, state: State<'_, AppState>) -> Bootstrap {
+    // Auf Android lief eine eventuelle Loginseite im Hauptfenster; man kann auch
+    // per Zurück-Geste von dort zurückkehren.
+    #[cfg(mobile)]
+    state.web_login_active.store(false, Ordering::SeqCst);
+    #[cfg(mobile)]
+    let web_login = lock(&state.web_login_result).take();
+    #[cfg(desktop)]
+    let web_login = None;
+
+    // Discord-Seiten aus dem Verlauf entfernen, damit „Zurück“ nicht dorthin
+    // führt. Die App-Seite ist zu diesem Zeitpunkt bereits geladen.
+    #[cfg(target_os = "android")]
+    let _ = window.with_webview(|webview| {
+        webview.jni_handle().exec(|env, _activity, webview| {
+            let _ = env.call_method(webview, "clearHistory", "()V", &[]);
+            if env.exception_check().unwrap_or(false) {
+                let _ = env.exception_clear();
+            }
+        });
+    });
+    #[cfg(not(target_os = "android"))]
+    let _ = window;
+
+    let platform = if cfg!(target_os = "android") {
+        "android"
+    } else if cfg!(target_os = "windows") {
+        "windows"
+    } else if cfg!(target_os = "macos") {
+        "macos"
+    } else {
+        "linux"
+    };
+    Bootstrap {
+        platform,
+        version: env!("CARGO_PKG_VERSION"),
+        logged_in: state.http.has_token(),
+        status: lock(&state.status).clone(),
+        settings: lock(&state.settings).clone(),
+        snapshot: lock(&state.session).as_ref().map(|s| s.snapshot()),
+        web_login,
+    }
+}
+
+// ------------------------------------------------------------------ Konto
+
+#[tauri::command]
+pub async fn login_token(app: AppHandle, token: String) -> CmdResult<()> {
+    auth::login_with_token(&app, &token, TokenOrigin::Manual).await
+}
+
+#[tauri::command]
+pub fn start_web_login(app: AppHandle) -> CmdResult<()> {
+    web_login::start(&app)
+}
+
+#[tauri::command]
+pub async fn logout(app: AppHandle) -> CmdResult<()> {
+    auth::logout(&app).await
+}
+
+// ------------------------------------------------------------- Struktur
+
+#[tauri::command]
+pub fn get_snapshot(state: State<'_, AppState>) -> Option<Snapshot> {
+    lock(&state.session).as_ref().map(|s| s.snapshot())
+}
+
+#[tauri::command]
+pub fn get_channels(app: AppHandle, state: State<'_, AppState>, guild_id: String) -> Vec<ChannelView> {
+    let (channels, need_own_member, me) = {
+        let guard = lock(&state.session);
+        let Some(session) = guard.as_ref() else { return Vec::new() };
+        (
+            session.guild_channels(&guild_id),
+            !session.has_own_member(&guild_id),
+            session.me.id.clone(),
+        )
+    };
+    if need_own_member {
+        // Eigene Rollen fehlen: nachladen, Kanalliste kommt per rf:channels.
+        request_members(&app, &guild_id, &[me]);
+    }
+    subscribe_guild(&state, &guild_id);
+    channels
+}
+
+fn subscribe_guild(state: &AppState, guild_id: &str) {
+    if !state.subscriptions_ok.load(Ordering::SeqCst) {
+        return;
+    }
+    if !lock(&state.subscribed_guilds).insert(guild_id.to_string()) {
+        return;
+    }
+    if let Some(gw) = lock(&state.gateway).as_ref() {
+        gw.subscribe_guild(guild_id);
+    }
+}
+
+#[tauri::command]
+pub fn set_active_channel(state: State<'_, AppState>, channel_id: Option<String>) {
+    *lock(&state.active_channel) = channel_id;
+}
+
+// ----------------------------------------------------------- Nachrichten
+
+#[tauri::command]
+pub async fn fetch_messages(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    channel_id: String,
+    before: Option<String>,
+) -> CmdResult<Vec<Value>> {
+    let mut messages = state
+        .http
+        .messages(&channel_id, before.as_deref(), 50)
+        .await
+        .map_err(err)?;
+    let request = {
+        let mut guard = lock(&state.session);
+        guard.as_mut().and_then(|session| {
+            let mut missing = Vec::new();
+            for m in messages.iter_mut() {
+                missing.extend(session.decorate_message(m));
+            }
+            missing.sort();
+            missing.dedup();
+            session
+                .guild_of_channel(&channel_id)
+                .map(|g| {
+                    let ids = session.take_member_requests(&g, missing);
+                    (g, ids)
+                })
+        })
+    };
+    if let Some((guild_id, ids)) = request {
+        request_members(&app, &guild_id, &ids);
+    }
+    Ok(messages)
+}
+
+#[derive(Deserialize)]
+pub struct FileArg {
+    name: String,
+    mime: String,
+    /// Base64-kodierter Inhalt
+    data: String,
+}
+
+#[tauri::command]
+pub async fn send_message(
+    state: State<'_, AppState>,
+    channel_id: String,
+    content: String,
+    nonce: Option<String>,
+    reply_to: Option<String>,
+    files: Option<Vec<FileArg>>,
+) -> CmdResult<Value> {
+    let mut uploads = Vec::new();
+    for f in files.unwrap_or_default() {
+        let data = base64::engine::general_purpose::STANDARD
+            .decode(f.data.as_bytes())
+            .map_err(|_| format!("Datei {} konnte nicht gelesen werden", f.name))?;
+        let name: String = f
+            .name
+            .chars()
+            .filter(|c| !matches!(c, '/' | '\\' | '\0'))
+            .take(120)
+            .collect();
+        uploads.push(UploadFile {
+            name: if name.is_empty() { "datei".into() } else { name },
+            mime: f.mime,
+            data,
+        });
+    }
+    let guild_id = lock(&state.session)
+        .as_ref()
+        .and_then(|s| s.guild_of_channel(&channel_id));
+    let mut msg = state
+        .http
+        .send_message(
+            &channel_id,
+            OutgoingMessage {
+                content,
+                nonce,
+                reply_to,
+                guild_id,
+                files: uploads,
+            },
+        )
+        .await
+        .map_err(err)?;
+    if let Some(session) = lock(&state.session).as_mut() {
+        session.decorate_message(&mut msg);
+    }
+    Ok(msg)
+}
+
+#[tauri::command]
+pub async fn edit_message(
+    state: State<'_, AppState>,
+    channel_id: String,
+    message_id: String,
+    content: String,
+) -> CmdResult<Value> {
+    let mut msg = state
+        .http
+        .edit_message(&channel_id, &message_id, &content)
+        .await
+        .map_err(err)?;
+    if let Some(session) = lock(&state.session).as_mut() {
+        session.decorate_message(&mut msg);
+    }
+    Ok(msg)
+}
+
+#[tauri::command]
+pub async fn delete_message(state: State<'_, AppState>, channel_id: String, message_id: String) -> CmdResult<()> {
+    state
+        .http
+        .delete_message(&channel_id, &message_id)
+        .await
+        .map_err(err)
+}
+
+#[tauri::command]
+pub async fn ack_message(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    channel_id: String,
+    message_id: String,
+) -> CmdResult<()> {
+    let change = lock(&state.session)
+        .as_mut()
+        .and_then(|s| s.mark_read(&channel_id, &message_id, 0));
+    if let Some(change) = change {
+        emit(&app, "rf:unread", change);
+    }
+    state.http.ack(&channel_id, &message_id).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn set_reaction(
+    state: State<'_, AppState>,
+    channel_id: String,
+    message_id: String,
+    emoji: String,
+    add: bool,
+) -> CmdResult<()> {
+    state
+        .http
+        .set_reaction(&channel_id, &message_id, &emoji, add)
+        .await
+        .map_err(err)
+}
+
+#[tauri::command]
+pub async fn send_typing(state: State<'_, AppState>, channel_id: String) -> CmdResult<()> {
+    if !lock(&state.settings).send_typing {
+        return Ok(());
+    }
+    state.http.typing(&channel_id).await.map_err(err)
+}
+
+// --------------------------------------------------------- Einstellungen
+
+#[tauri::command]
+pub fn get_settings(state: State<'_, AppState>) -> Settings {
+    lock(&state.settings).clone()
+}
+
+#[tauri::command]
+pub fn save_settings(app: AppHandle, state: State<'_, AppState>, settings: Settings) -> CmdResult<()> {
+    let previous_invisible = lock(&state.settings).start_invisible;
+    storage::save_settings(&app, &settings).map_err(err)?;
+    if settings.start_invisible != previous_invisible {
+        if let Some(gw) = lock(&state.gateway).as_ref() {
+            gw.set_status(if settings.start_invisible { "invisible" } else { "online" });
+        }
+    }
+    *lock(&state.settings) = settings;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn request_notification_permission(app: AppHandle) -> String {
+    use tauri_plugin_notification::NotificationExt;
+    match app.notification().request_permission() {
+        Ok(state) => format!("{state:?}").to_lowercase(),
+        Err(e) => format!("error: {e}"),
+    }
+}
+
+// ------------------------------------------------------------------ Links
+
+#[tauri::command]
+pub fn open_external(app: AppHandle, url: String) -> CmdResult<()> {
+    let parsed: tauri::Url = url.parse().map_err(|_| "Ungültiger Link".to_string())?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err("Nur http- und https-Links werden geöffnet.".into());
+    }
+    open_in_browser(&app, parsed.as_str());
+    Ok(())
+}
+
+pub fn open_in_browser(app: &AppHandle, url: &str) {
+    if let Err(e) = app.opener().open_url(url, None::<&str>) {
+        log::warn!("Link konnte nicht geöffnet werden: {e}");
+    }
+}
+
+/// Wird beim Fokuswechsel des Hauptfensters aufgerufen.
+pub fn set_focused(app: &AppHandle, focused: bool) {
+    app.state::<AppState>().focused.store(focused, Ordering::SeqCst);
+}

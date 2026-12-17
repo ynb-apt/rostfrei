@@ -1,0 +1,20 @@
+# Rust
+/target/
+/src-tauri/target/
+
+# Von Tauri erzeugt
+/src-tauri/gen/schemas/
+
+# Android-Builds und Signierschlüssel – niemals einchecken!
+/src-tauri/gen/android/.gradle/
+/src-tauri/gen/android/build/
+/src-tauri/gen/android/app/build/
+/src-tauri/gen/android/buildSrc/build/
+/src-tauri/gen/android/local.properties
+/src-tauri/gen/android/keystore.properties
+*.jks
+*.keystore
+
+# Sonstiges
+.DS_Store
+*.log

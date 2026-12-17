@@ -1,0 +1,28 @@
+[workspace]
+resolver = "2"
+members = ["crates/rostfrei-core", "src-tauri"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/ynb-apt/rostfrei"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt", "macros", "sync", "time"] }
+log = "0.4"
+
+# Release: auf Startzeit und Größe optimiert.
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+# Auch Debug-Builds sollen große READY-Payloads flott parsen.
+[profile.dev.package."*"]
+opt-level = 2

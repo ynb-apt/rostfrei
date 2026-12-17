@@ -1,0 +1,166 @@
+// Dialoge, Menüs, Bildansicht und Hinweise.
+
+import { h, clear, isTouch, isNarrow } from '../util.js';
+import { icon } from '../icons.js';
+
+const root = () => document.getElementById('overlay-root');
+let escHandlers = [];
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && escHandlers.length) {
+    e.preventDefault();
+    escHandlers[escHandlers.length - 1]();
+  }
+});
+
+// Auf schmalen Bildschirmen (Android) bekommt jedes Overlay einen eigenen
+// History-Eintrag: Die Zurück-Geste schließt dann das Overlay statt der App.
+let skipPops = 0;
+
+function mount(el, onClose) {
+  const tracked = isNarrow();
+  if (tracked) history.pushState({ rf: 'overlay' }, '');
+  let closed = false;
+  const close = (fromPop = false) => {
+    if (closed) return;
+    closed = true;
+    el.remove();
+    escHandlers = escHandlers.filter((f) => f !== close);
+    if (tracked && fromPop !== true) {
+      skipPops++;
+      history.back();
+    }
+    if (onClose) onClose();
+  };
+  escHandlers.push(close);
+  root().append(el);
+  return close;
+}
+
+/** Für `popstate`: true, wenn das Ereignis zu einem Overlay gehörte. */
+export function handlePopState() {
+  if (skipPops > 0) {
+    skipPops--;
+    return true;
+  }
+  if (escHandlers.length) {
+    escHandlers[escHandlers.length - 1](true);
+    return true;
+  }
+  return false;
+}
+
+export function hasOverlay() {
+  return escHandlers.length > 0;
+}
+
+export function closeTopOverlay() {
+  if (escHandlers.length) escHandlers[escHandlers.length - 1]();
+}
+
+/** Modaler Dialog. `build(close)` liefert den Inhalt. */
+export function modal({ title, wide = false, body, footer, onClose }) {
+  let close;
+  const card = h(`div.modal${wide ? '.wide' : ''}`, { role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
+    h('div.modal-head', null,
+      h('h2', { text: title }),
+      h('button.icon-btn', { title: 'Schließen', type: 'button', onClick: () => close() }, icon('x'))),
+  );
+  const overlay = h('div.overlay', {
+    onMousedown: (e) => { if (e.target === overlay) close(); },
+  }, card);
+  close = mount(overlay, onClose);
+  const api = { close, card };
+  const bodyEl = h('div.modal-body');
+  const content = typeof body === 'function' ? body(api) : body;
+  if (content) bodyEl.append(content);
+  card.append(bodyEl);
+  if (footer) {
+    const foot = typeof footer === 'function' ? footer(api) : footer;
+    card.append(h('div.modal-foot', null, foot));
+  }
+  return api;
+}
+
+export function confirmDialog({ title, text, detail, confirmLabel = 'OK', danger = false }) {
+  return new Promise((resolve) => {
+    let result = false;
+    modal({
+      title,
+      onClose: () => resolve(result),
+      body: () => h('div', null, text ? h('p', { text }) : null, detail ? h('div.url-box', { text: detail }) : null),
+      footer: ({ close }) => [
+        h('button.btn.ghost', { type: 'button', text: 'Abbrechen', onClick: () => close() }),
+        h(`button.btn.${danger ? 'danger' : 'primary'}`, {
+          type: 'button',
+          text: confirmLabel,
+          onClick: () => { result = true; close(); },
+        }),
+      ],
+    });
+  });
+}
+
+/**
+ * Kontextmenü: auf Touch-Geräten als Bottom-Sheet, sonst als Popover.
+ * items: [{label, icon, danger, action}], quick: [emoji] + onQuick
+ */
+export function menu({ items, quick = null, onQuick = null, anchor = null, onClose }) {
+  const list = h('div', null,
+    quick && quick.length ? h('div.quick', null, quick.map((em) =>
+      h('button', { type: 'button', text: em, title: `Mit ${em} reagieren`, onClick: () => { close(); onQuick(em); } }))) : null,
+    items.filter(Boolean).map((it) =>
+      h(`button.menu-item${it.danger ? '.danger' : ''}`, { type: 'button', onClick: () => { close(); it.action(); } },
+        it.icon ? icon(it.icon) : null, it.label)),
+  );
+  let close;
+  if (isTouch() || !anchor) {
+    const overlay = h('div.overlay.sheet', { onMousedown: (e) => { if (e.target === overlay) close(); } },
+      h('div.menu', null, list));
+    close = mount(overlay, onClose);
+  } else {
+    const pop = h('div.popover', null, list);
+    const shield = h('div', {
+      style: { position: 'fixed', inset: '0', zIndex: '59' },
+      onMousedown: () => close(),
+      onContextmenu: (e) => { e.preventDefault(); close(); },
+    });
+    const wrap = h('div', null, shield, pop);
+    close = mount(wrap, onClose);
+    const r = anchor.getBoundingClientRect();
+    const pw = pop.offsetWidth;
+    const ph = pop.offsetHeight;
+    let left = Math.min(r.right - pw, window.innerWidth - pw - 8);
+    let top = r.bottom + 4;
+    if (top + ph > window.innerHeight - 8) top = Math.max(8, r.top - ph - 4);
+    pop.style.left = `${Math.max(8, left)}px`;
+    pop.style.top = `${top}px`;
+  }
+  return close;
+}
+
+export function lightbox(src, { originalUrl, onOpenExternal } = {}) {
+  let close;
+  const img = h('img', { src, alt: '' });
+  const overlay = h('div.overlay.lightbox', { onClick: (e) => { if (e.target === overlay || e.target === img) close(); } },
+    img,
+    h('div.lb-actions', null,
+      originalUrl && onOpenExternal ? h('button.icon-btn', {
+        type: 'button', title: 'Im Browser öffnen',
+        onClick: (e) => { e.stopPropagation(); onOpenExternal(originalUrl); },
+      }, icon('external')) : null,
+      h('button.icon-btn', { type: 'button', title: 'Schließen', onClick: () => close() }, icon('x'))));
+  close = mount(overlay);
+  return close;
+}
+
+export function toast(text, type = 'info', ms = 4000) {
+  const el = h(`div.toast${type === 'error' ? '.error' : ''}`, { text });
+  document.getElementById('toast-root').append(el);
+  setTimeout(() => el.remove(), ms);
+}
+
+export function clearOverlays() {
+  while (escHandlers.length) escHandlers[escHandlers.length - 1]();
+  clear(root());
+}
