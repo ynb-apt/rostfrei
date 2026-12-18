@@ -1,75 +1,106 @@
+<div align="center">
+
+<img src="assets/icon.svg" alt="" width="96">
+
 # Rostfrei
 
-Ein schneller, datensparsamer Discord-Client in Rust – für **Linux, Windows und Android**
-(auch GrapheneOS ohne Google-Dienste).
+**A fast, privacy-friendly Discord client written in Rust**<br>
+for Linux, Windows and Android – including GrapheneOS without Google services.
 
-Rostfrei besteht aus einem Rust-Kern (Discord-Protokoll, Verbindung, Zustand) und einer
-schlanken Oberfläche ohne Frameworks, die in [Tauri 2](https://tauri.app) läuft. Statt eines
-mitgelieferten Chromium (wie beim offiziellen Client) nutzt Rostfrei die WebView des
-Systems – das macht die App klein und den Start schnell.
+**English** · [Deutsch](README.de.md)
 
-<p>
-  <img src="docs/screenshots/desktop.png" alt="Rostfrei am Desktop" width="640">
-  <img src="docs/screenshots/handy.png" alt="Rostfrei auf dem Handy" width="180">
+[Website](https://ynb-apt.github.io/rostfrei/) ·
+[Download](https://github.com/ynb-apt/rostfrei/releases) ·
+[Help translate](docs/TRANSLATING.md)
+
+[![Build](https://github.com/ynb-apt/rostfrei/actions/workflows/build.yml/badge.svg)](https://github.com/ynb-apt/rostfrei/actions/workflows/build.yml)
+
+</div>
+
+Rostfrei consists of a Rust core (Discord protocol, connection, state) and a lean interface
+without frameworks that runs in [Tauri 2](https://tauri.app). Instead of shipping its own
+Chromium (like the official client), Rostfrei uses the system's WebView – which keeps the app
+small and makes it start fast.
+
+<p align="center">
+  <img src="site/img/desktop-en.webp" alt="Rostfrei on the desktop" width="640">
+  <img src="site/img/phone-en.webp" alt="Rostfrei on a phone" width="180">
 </p>
 
-*Ansicht mit Beispieldaten aus der Browser-Vorschau.*
+<p align="center"><em>Shown with sample data from the browser preview.</em></p>
 
-> **Wichtig:** Rostfrei ist ein inoffizieller Client und nicht mit Discord Inc. verbunden.
-> Discords Nutzungsbedingungen erlauben keine Drittanbieter-Clients. Sperren sind selten,
-> aber möglich. Die Nutzung erfolgt auf eigenes Risiko.
+> [!IMPORTANT]
+> Rostfrei is an unofficial client and is not affiliated with Discord Inc. Discord's Terms of
+> Service do not allow third-party clients. Bans are rare, but possible. Use at your own risk.
 
-## Herunterladen
+## Download
 
-Fertige Versionen erscheinen unter [Releases](https://github.com/ynb-apt/rostfrei/releases).
-Zwischenstände baut GitHub Actions bei jedem Push für Linux, Windows und Android
-([Actions](https://github.com/ynb-apt/rostfrei/actions) → Lauf → „Artifacts“; der Download
-dort erfordert ein GitHub-Konto). Oder du baust Rostfrei selbst, siehe unten.
+Releases are published under [Releases](https://github.com/ynb-apt/rostfrei/releases).
+GitHub Actions builds every push for Linux, Windows and Android
+([Actions](https://github.com/ynb-apt/rostfrei/actions) → run → “Artifacts”; downloading
+there requires a GitHub account). Or build Rostfrei yourself, see below.
 
-## Was schon geht
+## Features
 
-- **Anmeldung** über die echte Discord-Loginseite in einem abgeschotteten Fenster
-  (Captcha, Zwei-Faktor und Passkeys funktionieren wie gewohnt) oder per Token
-- **Server** mit Kategorien und Berechtigungen, **Direktnachrichten** und Gruppen
-- Nachrichten **lesen, senden, antworten, bearbeiten, löschen**
-- **Dateien anhängen** (zusammen bis 10 MB) – per Knopf, Einfügen (Strg+V) oder Drag & Drop
-- **Discord-Markdown**: fett, kursiv, unterstrichen, durchgestrichen, Code, Codeblöcke,
-  Zitate, Spoiler, Überschriften, Listen, Zeitstempel, Erwähnungen, Server-Emojis
-- **Reaktionen**, Antworten, weitergeleitete Nachrichten, Link-Vorschauen, Sticker,
-  Umfragen (nur ansehen)
-- **Ungelesen-Markierungen** und Erwähnungszähler; Stummschaltungen werden beachtet
-- Anzeige, wer gerade tippt – dein eigenes Tippen wird standardmäßig **nicht** gesendet
-- **Benachrichtigungen** bei Erwähnungen und Direktnachrichten
-- **Anpassbar**: neun Designs oder eigene Farben, Farbverlauf oder eigenes Hintergrundbild,
-  Schriftart (auch aus Datei), acht App-Icons oder ein eigenes, eigenes CSS – siehe
-  [Anpassen](#anpassen)
-- **Handy-Ansicht** mit Zurück-Geste; Kontextmenü per langem Drücken
+- **Sign in** through the real Discord login page in an isolated window (captcha,
+  two-factor authentication and passkeys work as usual) or with a token
+- **Servers** with categories and permissions, **direct messages** and groups
+- **Read, send, reply to, edit and delete** messages
+- **Attach files** (up to 10 MB in total) – with the button, by pasting (Ctrl+V) or by drag and drop
+- **Discord Markdown**: bold, italic, underline, strikethrough, code, code blocks, quotes,
+  spoilers, headings, lists, timestamps, mentions, server emojis
+- **Reactions**, replies, forwarded messages, link previews, stickers, polls (view only)
+- **Unread markers** and mention counters; muted channels and servers are respected
+- See who is typing – your own typing is **not** sent by default
+- **Notifications** for mentions and direct messages
+- **Customizable**: nine themes or your own colors, a gradient or your own background image,
+  any font (even from a file), eight app icons or your own, custom CSS – see
+  [Customizing](#customizing)
+- **17 languages** – see [Languages](#languages)
+- **Phone layout** with back gesture; context menu with a long press
 
-## Datenschutz
+## Languages
 
-- **Keine Telemetrie**: Rostfrei sendet keine Analyse- oder Tracking-Ereignisse
-  (`/science` und Co. werden nie aufgerufen) und keine überflüssigen Geräteangaben. Auch die
-  Analyse-Anfragen der Discord-Loginseite verwirft Rostfrei während der Web-Anmeldung.
-- **Keine Google-Dienste**, kein Firebase, keine Drittanbieter-Bibliotheken in der Oberfläche.
-- **Nur Discord**: Der Rust-Kern spricht ausschließlich mit `discord.com` und Discords
-  Gateway-Servern (`*.discord.gg`, andere Adressen werden abgelehnt). Die Oberfläche darf per Content-Security-Policy nur Bilder und Videos
-  von Discords eigenen Servern laden (`cdn.discordapp.com`, `*.discordapp.net`). Bilder aus
-  Link-Vorschauen kommen über Discords Proxy, nie direkt von fremden Seiten.
-- **Medien abschaltbar**: Mit „Medien automatisch laden: aus“ werden Bilder erst nach Antippen
-  geladen; Avatare ohne Bild zeichnet Rostfrei lokal.
-- **Links** öffnen im System-Browser; bei verschleierten Links (`[Text](Ziel)`) fragt
-  Rostfrei vorher nach.
-- **Unsichtbar-Modus** und „Tippen anzeigen“ sind einstellbar.
-- **Token**: Er wird nur lokal gespeichert – unter Linux in
-  `~/.local/share/dev.rostfrei.client/session.json` (Dateirechte `0600`), unter Android im
-  privaten App-Speicher (von Backups und Gerätewechseln ausgenommen), unter Windows in `%APPDATA%\dev.rostfrei.client`. Er ist dort
-  **nicht zusätzlich verschlüsselt**; nutze Festplattenverschlüsselung (bei GrapheneOS
-  ohnehin aktiv). Bei der Web-Anmeldung meldet „Abmelden“ die Sitzung auch bei Discord ab.
+Rostfrei follows the language of your system. You can change it on the sign-in screen and under
+**Settings → Language**.
 
-## Bauen
+| | | | |
+|---|---|---|---|
+| English | Deutsch | Español | Français |
+| Italiano | Português (Brasil) | Nederlands | Polski |
+| Türkçe | Русский | Українська | Bahasa Indonesia |
+| Tiếng Việt | 日本語 | 한국어 | 简体中文 |
+| 繁體中文 | | | |
 
-Voraussetzungen für alle Plattformen: [Rust über rustup](https://rustup.rs), Git und die
-Tauri-CLI.
+The translations were created with the help of AI and have not all been checked by native
+speakers yet. **Found a mistake or missing your language?** Every language is a single,
+easy-to-edit file – see [Translating Rostfrei](docs/TRANSLATING.md). No programming needed.
+
+## Privacy
+
+- **No telemetry**: Rostfrei sends no analytics or tracking events (`/science` and the like are
+  never called) and no unnecessary device information. During the web sign-in, Rostfrei also
+  drops the analytics requests of the Discord login page.
+- **No Google services**, no Firebase, no third-party libraries in the interface.
+- **Only Discord**: The Rust core only talks to `discord.com` and Discord's gateway servers
+  (`*.discord.gg`; other addresses are refused). Via Content Security Policy, the interface may
+  only load images and videos from Discord's own servers (`cdn.discordapp.com`,
+  `*.discordapp.net`). Images in link previews come through Discord's proxy, never directly
+  from third-party sites.
+- **Media can be turned off**: With “Load media automatically: off”, images only load when you
+  tap them; avatars without a picture are drawn locally.
+- **Links** open in the system browser; for disguised links (`[text](target)`) Rostfrei asks first.
+- **Invisible mode** and “Show when I'm typing” are configurable.
+- **Token**: It is only stored locally – on Linux in
+  `~/.local/share/dev.rostfrei.client/session.json` (file mode `0600`), on Android in the
+  private app storage (excluded from backups and device transfers), on Windows in
+  `%APPDATA%\dev.rostfrei.client`. It is **not additionally encrypted** there; use disk
+  encryption (always on with GrapheneOS). After a web sign-in, “Sign out” also ends the session
+  at Discord.
+
+## Building
+
+Requirements for all platforms: [Rust via rustup](https://rustup.rs), Git and the Tauri CLI.
 
 ```bash
 git clone https://github.com/ynb-apt/rostfrei.git && cd rostfrei
@@ -89,28 +120,28 @@ sudo apt install build-essential pkg-config libwebkit2gtk-4.1-dev libxdo-dev lib
 cargo tauri build --bundles deb
 ```
 
-Das Paket liegt danach unter `target/release/bundle/deb/`. Installieren:
+The package is then in `target/release/bundle/deb/`. To install it:
 
 ```bash
-sudo apt install ./target/release/bundle/deb/Rostfrei_0.2.0_amd64.deb
+sudo apt install ./target/release/bundle/deb/Rostfrei_0.3.0_amd64.deb
 ```
 
-Zum Entwickeln mit Neuladen: `cargo tauri dev`. Weitere Formate: `--bundles appimage,rpm`.
+For development with reloading: `cargo tauri dev`. Other formats: `--bundles appimage,rpm`.
 
 ### Windows
 
-Rust mit der MSVC-Toolchain installieren (der Installer von rustup.rs fragt danach). WebView2
-ist auf Windows 10/11 bereits vorhanden. Dann in der Eingabeaufforderung:
+Install Rust with the MSVC toolchain (the rustup.rs installer asks for it). WebView2 is already
+included in Windows 10/11. Then, in a command prompt:
 
 ```bash
 cargo tauri build --bundles nsis
 ```
 
-Der Installer liegt unter `target\release\bundle\nsis\`.
+The installer is in `target\release\bundle\nsis\`.
 
-### Android (auch GrapheneOS)
+### Android (including GrapheneOS)
 
-Benötigt: Android-SDK mit NDK, JDK 17 oder neuer und die Android-Ziele für Rust.
+Requires: the Android SDK with NDK, JDK 17 or newer and the Android targets for Rust.
 
 ```bash
 rustup target add aarch64-linux-android x86_64-linux-android
@@ -124,68 +155,71 @@ export ANDROID_HOME="$HOME/Android/Sdk" NDK_HOME="$HOME/Android/Sdk/ndk/<version
 cargo tauri android build --apk --target aarch64
 ```
 
-Die APK liegt danach unter
+The APK is then at
 `src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk`.
-Ohne eigenen Signierschlüssel ist sie mit dem Debug-Schlüssel des Rechners signiert – zum
-Ausprobieren in Ordnung; wie du deinen eigenen Schlüssel einrichtest, steht in
-[`docs/android.md`](docs/android.md). Auf GrapheneOS kannst du die APK direkt installieren
-oder über [Obtainium](https://obtainium.imranr.dev) aus den
-[GitHub-Releases](https://github.com/ynb-apt/rostfrei/releases) aktuell halten –
-ganz ohne Play Store.
+Without your own signing key it is signed with your computer's debug key – fine for trying it
+out; how to set up your own key is described in [`docs/android.md`](docs/android.md). On
+GrapheneOS you can install the APK directly or keep it up to date from the
+[GitHub releases](https://github.com/ynb-apt/rostfrei/releases) with
+[Obtainium](https://obtainium.imranr.dev) – no Play Store needed.
 
-### Nur die Oberfläche ansehen (ohne Discord)
+### Just look at the interface (without Discord)
 
-Die Oberfläche läuft auch im normalen Browser – dann mit erfundenen Beispieldaten:
+The interface also runs in a normal browser – then with made-up sample data:
 
 ```bash
 python3 -m http.server 5178 -d ui
 ```
 
-Danach `http://localhost:5178` öffnen (`?login` zeigt den Anmeldebildschirm).
+Then open `http://localhost:5178` (`?login` shows the sign-in screen).
 
-## Anpassen
+## Customizing
 
-Alles findest du unter **Einstellungen** (Regler-Symbol unten links). Änderungen wirken sofort
-und bleiben nur auf deinem Gerät.
+Everything is under **Settings** (slider icon at the bottom left). Changes apply immediately and
+stay on your device.
 
-<img src="docs/screenshots/designs.webp" alt="Einstellungen mit Design „Wald“ und Farbverlauf" width="640">
+<p align="center">
+  <img src="site/img/theme-forest-en.webp" alt="Rostfrei with the “Forest” theme and a gradient" width="640">
+</p>
 
-| Bereich | Möglichkeiten |
+| Area | Options |
 |---|---|
-| **Design** | Rost, Hell, AMOLED, Wald, Mitternacht, Fjord, Lavendel, Sepia – oder „Eigenes“ aus Grund- und Textfarbe; dazu eine Akzentfarbe |
-| **Hintergrund** | einfarbig, Farbverlauf (aus Design und Akzentfarbe) oder ein eigenes Bild; Abdunkeln, Weichzeichnen und Deckkraft der Flächen einstellbar |
-| **Schrift** | System, Serifen, Monospace, gut lesbar, abgerundet, eine installierte Schrift (Name eintippen) oder eine Schriftdatei (TTF, OTF, WOFF, WOFF2); Größe, Kompaktmodus, Avatar-Form |
-| **App-Icon** | Rost, Wald, Ozean, Lavendel, Kirsche, Gold, Nacht, Hell; am PC auch ein eigenes Bild |
-| **CSS** | eigenes CSS für alles Weitere ([Variablen und Beispiele](docs/anpassen.md)); „Design kopieren/einfügen“ teilt die Einstellungen als Text |
+| **Theme** | Rust, Light, AMOLED, Forest, Midnight, Fjord, Lavender, Sepia – or “Custom” from a base and a text color; plus an accent color |
+| **Background** | solid, gradient (from theme and accent color) or your own image; lighten, darken, blur and panel opacity are adjustable |
+| **Font** | system, serif, monospace, easy to read, rounded, an installed font (type its name) or a font file (TTF, OTF, WOFF, WOFF2); size, compact mode, avatar shape |
+| **App icon** | Rust, Forest, Ocean, Lavender, Cherry, Gold, Night, Light; on desktop also your own image |
+| **CSS** | custom CSS for everything else ([variables and examples](docs/customizing.md)); “Copy/paste theme” shares your settings as text |
+| **Language** | 17 languages or automatic (follows the system) |
 
-Hintergrundbild und Schriftdatei bleiben lokal gespeichert und werden nie hochgeladen. Wegen der
-strengen Sicherheitsrichtlinie lädt eigenes CSS nichts aus dem Internet (`@import`, `url(https://…)`).
+The background image and the font file are stored locally and never uploaded. Because of the
+strict security policy, custom CSS cannot load anything from the internet (`@import`,
+`url(https://…)`).
 
-**Wie das App-Icon wechselt:**
+**How the app icon changes:**
 
-- **Linux:** sofort am Fenster. Beim installierten Paket legt Rostfrei zusätzlich eine eigene
-  Starter-Datei in `~/.local/share/applications` an, damit Anwendungsmenü und Taskleiste das neue
-  Icon zeigen (KDE und GNOME übernehmen es meist nach einem Neustart von Rostfrei). Zurück auf
-  „Rost“ entfernt diese Datei wieder.
-- **Windows:** Fenster und Taskleiste, solange Rostfrei läuft. Startmenü und angeheftete
-  Verknüpfungen behalten das Icon aus der Installation.
-- **Android:** Das Icon im App-Menü wechselt, sobald du Rostfrei verlässt (ohne Neustart der App).
-  Verknüpfungen mit dem alten Icon verschwinden dabei vom Startbildschirm – einfach neu
-  hinziehen. Ein eigenes Bild legt Rostfrei als zusätzliche Verknüpfung auf dem Startbildschirm an.
+- **Linux:** immediately on the window. With the installed package, Rostfrei also creates its own
+  launcher file in `~/.local/share/applications` so that the application menu and taskbar show
+  the new icon (KDE and GNOME usually pick it up after restarting Rostfrei). Switching back to
+  “Rust” removes that file again.
+- **Windows:** window and taskbar, as long as Rostfrei is running. The Start menu and pinned
+  shortcuts keep the icon from the installation.
+- **Android:** The icon in the app drawer changes as soon as you leave Rostfrei (without
+  restarting the app). Shortcuts with the old icon disappear from the home screen in the
+  process – just drag it there again. Your own image is added as an extra home screen shortcut.
 
-### Icons für eigene Builds ändern
+### Changing the icons for your own builds
 
-Die Icon-Varianten erzeugt [`tools/icon-variants.py`](tools/icon-variants.py) aus wenigen
-Farbwerten: SVGs für die Oberfläche, PNGs für den Desktop und adaptive Icons (mit
-Themed-Icon-Ebene) für Android. Farben in der Liste `VARIANTS` ändern, dann:
+[`tools/icon-variants.py`](tools/icon-variants.py) generates the icon variants from a few color
+values: SVGs for the interface, PNGs for the desktop and adaptive icons (with a themed icon
+layer) for Android. Change the colors in the `VARIANTS` list, then:
 
 ```bash
 python3 tools/icon-variants.py
 ```
 
-Das Paket-Icon (`src-tauri/icons`, z. B. für das Startmenü unter Windows) kommt aus
-`assets/icon.png`. Nach `cargo tauri icon assets/icon.png` die dabei erzeugten Android-Dateien
-wieder entfernen und das Skript erneut ausführen, damit die adaptiven Icons erhalten bleiben:
+The package icon (`src-tauri/icons`, e.g. for the Start menu on Windows) comes from
+`assets/icon.png`. After `cargo tauri icon assets/icon.png`, remove the Android files it
+generates and run the script again so that the adaptive icons are kept:
 
 ```bash
 git checkout -- src-tauri/gen/android
@@ -193,42 +227,45 @@ rm -r src-tauri/gen/android/app/src/main/res/mipmap-*dpi src-tauri/gen/android/a
 python3 tools/icon-variants.py
 ```
 
-## Anmeldung per Token
+## Signing in with a token
 
-Falls du die Web-Anmeldung nicht nutzen möchtest:
+If you don't want to use the web sign-in:
 
-1. Am PC im Browser `discord.com/app` öffnen und anmelden.
-2. Entwicklerwerkzeuge öffnen (F12) → „Netzwerk“.
-3. Seite neu laden, eine Anfrage an `api/v9/…` auswählen.
-4. Unter „Request Headers“ den Wert von `Authorization` kopieren und in Rostfrei einfügen.
+1. Open `discord.com/app` in a browser on your computer and sign in.
+2. Open the developer tools (F12) → “Network”.
+3. Reload the page and select a request to `api/v9/…`.
+4. Under “Request Headers”, copy the value of `Authorization` and paste it into Rostfrei.
 
-Der Token ist so mächtig wie dein Passwort – gib ihn niemals weiter. Ein von Hand
-eingefügter Token wird beim Abmelden nur lokal gelöscht (die Browser-Sitzung bleibt gültig).
+The token is as powerful as your password – never share it. A token pasted by hand is only
+deleted locally when you sign out (the browser session stays valid).
 
-## Noch nicht enthalten
+## Not included yet
 
-- Sprach- und Videochat, Bildschirmübertragung
-- Push-Benachrichtigungen im Hintergrund unter Android: Benachrichtigungen kommen nur,
-  solange Rostfrei geöffnet ist, denn Android friert Apps im Hintergrund nach kurzer Zeit ein.
-  Geplant ist eine Lösung ohne Google, z. B. ein Vordergrunddienst oder UnifiedPush.
-- Mitgliederliste, Profile, Threads und Foren, Suche
-- Emoji-Auswahl für Server-Emojis (Reaktionen: Schnellauswahl oder Emoji eintippen)
-- Abstimmen in Umfragen, Slash-Befehle, Freundschaftsanfragen, Server-Einstellungen
+- Voice and video chat, screen sharing
+- Background push notifications on Android: notifications only arrive while Rostfrei is open,
+  because Android freezes background apps after a short time. A solution without Google is
+  planned, e.g. a foreground service or UnifiedPush.
+- Member list, profiles, threads and forums, search
+- Emoji picker for server emojis (reactions: quick picks or type an emoji)
+- Voting in polls, slash commands, friend requests, server settings
 
-## Aufbau
+## Project structure
 
 ```
-crates/rostfrei-core   Discord-Protokoll: REST, Gateway (zlib-stream), Zustand, Rechte
-src-tauri              App-Hülle: Befehle, Ereignisse, Anmeldung, Speicher
-ui                     Oberfläche (HTML/CSS/JavaScript-Module, kein Build-Schritt)
-ui/js/dev/mock.js      Beispieldaten für die Browser-Vorschau
-assets                 Quell-Icon
-tools/icon-variants.py App-Icon-Varianten (SVG, PNG, Android)
+crates/rostfrei-core   Discord protocol: REST, gateway (zlib-stream), state, permissions
+src-tauri              App shell: commands, events, sign-in, storage
+ui                     Interface (HTML/CSS/JavaScript modules, no build step)
+ui/locales             Translations (one JSON file per language)
+ui/js/dev/mock.js      Sample data for the browser preview
+site                   Website (GitHub Pages)
+assets                 Source icon
+tools/icon-variants.py App icon variants (SVG, PNG, Android)
+tools/i18n-check.mjs   Checks the translations
 ```
 
-Tests: `cargo test --workspace`
+Tests: `cargo test --workspace` and `node tools/i18n-check.mjs`
 
-## Lizenz
+## License
 
-[GPL-3.0-or-later](LICENSE): Du darfst Rostfrei nutzen, verändern und weitergeben – veränderte
-Fassungen müssen ebenfalls unter der GPL quelloffen bleiben.
+[GPL-3.0-or-later](LICENSE): You may use, change and share Rostfrei – changed versions must also
+remain open source under the GPL.

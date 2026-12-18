@@ -110,7 +110,7 @@ const SCRIPT: &str = r#"(function () {
       var b = document.createElement('button');
       b.id = 'rf-cancel';
       b.type = 'button';
-      b.textContent = '✕ Zurück zu Rostfrei';
+      b.textContent = __RF_BACK_TEXT__;
       b.style.cssText = 'position:fixed;top:calc(env(safe-area-inset-top, 0px) + 10px);right:10px;z-index:2147483647;' +
         'padding:9px 15px;border-radius:999px;border:0;background:#211c19;color:#fff;' +
         'font:600 14px system-ui,sans-serif;box-shadow:0 2px 10px rgba(0,0,0,.45);cursor:pointer;';
@@ -124,7 +124,9 @@ const SCRIPT: &str = r#"(function () {
 })();"#;
 
 pub fn init_script(show_cancel: bool) -> String {
-    format!("window.__RF_SHOW_CANCEL__ = {show_cancel};\n{SCRIPT}")
+    // Beschriftung des Zurück-Knopfs in der gewählten Sprache (als JS-Zeichenkette eingesetzt)
+    let back = serde_json::to_string(&rostfrei_core::i18n::tr("core.login.back")).unwrap_or_else(|_| "\"✕\"".into());
+    format!("window.__RF_SHOW_CANCEL__ = {show_cancel};\n{}", SCRIPT.replace("__RF_BACK_TEXT__", &back))
 }
 
 fn is_app_url(url: &Url) -> bool {
@@ -172,7 +174,7 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
             LOGIN_LABEL,
             WebviewUrl::External(LOGIN_URL.parse().map_err(|e| format!("{e}"))?),
         )
-        .title("Bei Discord anmelden – Rostfrei")
+        .title(rostfrei_core::i18n::tr("core.login.windowTitle"))
         .inner_size(520.0, 800.0)
         .incognito(true)
         .initialization_script(init_script(false))
@@ -185,7 +187,7 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
             }
         })
         .build()
-        .map_err(|e| format!("Anmeldefenster konnte nicht geöffnet werden: {e}"))?;
+        .map_err(|e| rostfrei_core::i18n::trf("core.login.openFailed", &[("detail", &e)]))?;
 
         let close_handle = app.clone();
         window.on_window_event(move |event| {

@@ -1,6 +1,6 @@
-// Einstellungen: Design, Schrift, App-Icon, CSS, Privatsphäre, Mitteilungen, Konto.
+// Einstellungen: Design, Schrift, App-Icon, CSS, Sprache, Privatsphäre, Mitteilungen, Konto.
 
-import { h, avatarEl, userAvatarUrl, copyText, fileToBase64, debounce } from '../util.js';
+import { h, avatarEl, userAvatarUrl, copyText, fileToBase64, debounce, formatClock } from '../util.js';
 import { icon } from '../icons.js';
 import { modal, toast, confirmDialog } from './overlay.js';
 import { store } from '../store.js';
@@ -11,18 +11,16 @@ import {
   iconFromFile, exportDesign, importDesign,
 } from '../appearance.js';
 import { getAsset, putAsset, assetBlob } from '../assets.js';
+import { t, LANGUAGES, languageName, resolveLanguage, formatNumber, formatPercent } from '../i18n.js';
 
 const ACCENTS = ['#e8590c', '#e03131', '#d6336c', '#ae3ec9', '#7048e8', '#4263eb', '#1c7ed6', '#1098ad', '#0ca678', '#37b24d', '#f59f00'];
 const PLATFORMS = { linux: 'Linux', windows: 'Windows', android: 'Android', macos: 'macOS' };
-const TABS = [
-  ['design', 'Design'], ['font', 'Schrift'], ['icon', 'App-Icon'], ['css', 'CSS'],
-  ['privacy', 'Privatsphäre'], ['notify', 'Mitteilungen'], ['account', 'Konto'],
-];
+const TABS = ['design', 'font', 'icon', 'css', 'privacy', 'notify', 'language', 'account'];
 const FONT_SUGGESTIONS = ['Inter', 'Roboto', 'Noto Sans', 'Open Sans', 'Lato', 'Ubuntu', 'Cantarell', 'Fira Sans',
   'Source Sans 3', 'IBM Plex Sans', 'Atkinson Hyperlegible', 'JetBrains Mono', 'Comic Neue', 'OpenDyslexic'];
 const REPO = 'https://github.com/ynb-apt/rostfrei';
+const MAX_CSS = 100000;
 
-const pct = (v) => `${Math.round(v * 100)} %`;
 let lastTab = 'design';
 let customIcon = null; // { url } des gespeicherten eigenen Icons, einmal aus IndexedDB geladen
 
@@ -50,18 +48,21 @@ export function openSettings({ onChange, onLogout }) {
   const update = (patch) => onChange({ ...store.settings, ...patch });
   const set = (key, value) => update({ [key]: value });
 
-  const tabBar = h('div.settings-tabs', { role: 'tablist', 'aria-label': 'Bereiche der Einstellungen' });
+  const tabBar = h('div.settings-tabs', { role: 'tablist', 'aria-label': t('settings.sections') });
   const panel = h('div.settings-panel', { role: 'tabpanel' });
 
   function show(id, keepScroll = false) {
     const body = panel.closest('.modal-body');
     const y = body ? body.scrollTop : 0;
     lastTab = id;
-    tabBar.replaceChildren(...TABS.map(([tab, label]) => h(`button${tab === id ? '.on' : ''}`, {
-      type: 'button', role: 'tab', 'aria-selected': String(tab === id), text: label,
+    tabBar.replaceChildren(...TABS.map((tab) => h(`button${tab === id ? '.on' : ''}`, {
+      type: 'button', role: 'tab', 'aria-selected': String(tab === id), text: t(`settings.tab.${tab}`),
       onClick: () => show(tab),
     })));
-    const build = { design: designTab, font: fontTab, icon: iconTab, css: cssTab, privacy: privacyTab, notify: notifyTab, account: accountTab }[id];
+    const build = {
+      design: designTab, font: fontTab, icon: iconTab, css: cssTab, privacy: privacyTab,
+      notify: notifyTab, language: languageTab, account: accountTab,
+    }[id];
     panel.replaceChildren(build());
     if (body) body.scrollTop = keepScroll ? y : 0;
   }
@@ -130,14 +131,14 @@ export function openSettings({ onChange, onLogout }) {
 
   function designTab() {
     const s = store.settings;
-    const current = THEMES.some((t) => t.id === s.theme) ? s.theme : 'dark';
-    const grid = h('div.theme-grid', { role: 'radiogroup', 'aria-label': 'Design' }, THEMES.map((t) => {
-      const on = current === t.id;
-      const { colors, accent } = themePreview(t, s);
+    const current = THEMES.some((th) => th.id === s.theme) ? s.theme : 'dark';
+    const grid = h('div.theme-grid', { role: 'radiogroup', 'aria-label': t('settings.design.title') }, THEMES.map((th) => {
+      const on = current === th.id;
+      const { colors, accent } = themePreview(th, s);
       return h(`button.theme-card${on ? '.on' : ''}`, {
         type: 'button', role: 'radio', 'aria-checked': String(on),
         onClick: () => {
-          update(t.accent ? { theme: t.id, accent: t.accent } : { theme: t.id });
+          update(th.accent ? { theme: th.id, accent: th.accent } : { theme: th.id });
           rerender();
         },
       },
@@ -148,7 +149,7 @@ export function openSettings({ onChange, onLogout }) {
           h('b', { style: { background: colors[3] } }),
           h('b.short', { style: { background: colors[3] } }),
           h('em', { style: { background: accent } }))),
-      h('span.name', { text: t.name }));
+      h('span.name', { text: t(`theme.${th.id}`) }));
     }));
 
     const colorInput = (key, label) => h('input.color-input', {
@@ -157,14 +158,14 @@ export function openSettings({ onChange, onLogout }) {
       onChange: () => rerender(),
     });
 
-    const parts = [group('Design', grid)];
+    const parts = [group(t('settings.design.title'), grid)];
     if (current === 'custom') {
-      parts.push(group('Eigene Farben',
-        row('Grundfarbe', 'Hintergrund des Chats; die übrigen Flächen leitet Rostfrei daraus ab.', colorInput('customBase', 'Grundfarbe')),
-        row('Textfarbe', null, colorInput('customText', 'Textfarbe'))));
+      parts.push(group(t('settings.design.customColors'),
+        row(t('settings.design.baseColor'), t('settings.design.baseColorHint'), colorInput('customBase', t('settings.design.baseColor'))),
+        row(t('settings.design.textColor'), null, colorInput('customText', t('settings.design.textColor')))));
     }
-    parts.push(group('Akzentfarbe', accentSwatches()));
-    parts.push(group('Hintergrund', ...backgroundControls()));
+    parts.push(group(t('settings.design.accent'), accentSwatches()));
+    parts.push(group(t('settings.bg.title'), ...backgroundControls()));
     return h('div', null, parts);
   }
 
@@ -173,14 +174,14 @@ export function openSettings({ onChange, onLogout }) {
     const custom = h('input', {
       type: 'color',
       value: get('accent'),
-      title: 'Eigene Farbe wählen',
-      'aria-label': 'Eigene Akzentfarbe',
+      title: t('settings.design.pickAccent'),
+      'aria-label': t('settings.design.customAccent'),
       onInput: () => { set('accent', custom.value); render(); },
     });
     const render = () => swatches.replaceChildren(...ACCENTS.map((color) => {
       const on = String(get('accent')).toLowerCase() === color;
       return h(`button.swatch${on ? '.on' : ''}`, {
-        type: 'button', title: color, 'aria-label': `Akzentfarbe ${color}`, 'aria-pressed': String(on),
+        type: 'button', title: color, 'aria-label': t('settings.design.accentNamed', { color }), 'aria-pressed': String(on),
         style: { background: color },
         onClick: () => { set('accent', color); custom.value = color; render(); },
       });
@@ -193,8 +194,8 @@ export function openSettings({ onChange, onLogout }) {
     const s = store.settings;
     const mode = ['gradient', 'image'].includes(s.background) ? s.background : 'none';
     const light = document.documentElement.dataset.theme === 'light';
-    const items = [row('Art', mode === 'gradient' ? 'Ein Farbverlauf aus Design und Akzentfarbe.' : null,
-      segmented('Hintergrund', [['none', 'Einfarbig'], ['gradient', 'Verlauf'], ['image', 'Bild']], mode, (v) => {
+    const items = [row(t('settings.bg.kind'), mode === 'gradient' ? t('settings.bg.gradientHint') : null,
+      segmented(t('settings.bg.title'), [['none', t('settings.bg.none')], ['gradient', t('settings.bg.gradient')], ['image', t('settings.bg.image')]], mode, (v) => {
         set('background', v);
         if (v === 'image') loadBackground().then(rerender);
         else rerender();
@@ -210,19 +211,19 @@ export function openSettings({ onChange, onLogout }) {
           toast(errorText(err), 'error');
         }
       });
-      items.push(row('Bild', url ? null : 'Noch kein Bild gewählt. Es bleibt auf diesem Gerät.',
+      items.push(row(t('settings.bg.image'), url ? null : t('settings.bg.noImage'),
         h('div.inline', null, picker,
-          url ? h('img.bg-thumb', { src: url, alt: 'Aktuelles Hintergrundbild' }) : null,
-          h('button.btn', { type: 'button', text: url ? 'Ändern …' : 'Bild wählen …', onClick: () => picker.click() }),
+          url ? h('img.bg-thumb', { src: url, alt: t('settings.bg.current') }) : null,
+          h('button.btn', { type: 'button', text: url ? t('common.change') : t('settings.chooseImage'), onClick: () => picker.click() }),
           url ? h('button.icon-btn.danger', {
-            type: 'button', title: 'Bild entfernen', 'aria-label': 'Bild entfernen',
+            type: 'button', title: t('settings.bg.remove'), 'aria-label': t('settings.bg.remove'),
             onClick: async () => { await removeBackgroundImage(); rerender(); },
           }, icon('trash')) : null)));
-      items.push(sliderRow(light ? 'Aufhellen' : 'Abdunkeln', 'backgroundDim', 0, 0.9, 0.05, pct));
-      items.push(sliderRow('Weichzeichnen', 'backgroundBlur', 0, 30, 1, (v) => `${v} px`));
+      items.push(sliderRow(light ? t('settings.bg.lighten') : t('settings.bg.darken'), 'backgroundDim', 0, 0.9, 0.05, formatPercent));
+      items.push(sliderRow(t('settings.bg.blur'), 'backgroundBlur', 0, 30, 1, (v) => `${formatNumber(v)} px`));
     }
     if (mode !== 'none') {
-      items.push(sliderRow('Deckkraft der Flächen', 'panelOpacity', 0, 1, 0.05, pct, 'Weniger Deckkraft lässt mehr vom Hintergrund durch.'));
+      items.push(sliderRow(t('settings.bg.panelOpacity'), 'panelOpacity', 0, 1, 0.05, formatPercent, t('settings.bg.panelOpacityHint')));
     }
     return items;
   }
@@ -231,22 +232,22 @@ export function openSettings({ onChange, onLogout }) {
 
   function fontTab() {
     const s = store.settings;
-    const family = FONT_CHOICES.some(([v]) => v === s.fontFamily) ? s.fontFamily : 'system';
+    const family = FONT_CHOICES.includes(s.fontFamily) ? s.fontFamily : 'system';
     const select = h('select.field.narrow', {
-      'aria-label': 'Schriftart',
+      'aria-label': t('settings.font.family'),
       onChange: () => { set('fontFamily', select.value); rerender(); },
-    }, FONT_CHOICES.map(([v, label]) => h('option', { value: v, text: label, selected: v === family })));
-    const items = [row('Schriftart', null, select)];
+    }, FONT_CHOICES.map((v) => h('option', { value: v, text: t(`font.${v}`), selected: v === family })));
+    const items = [row(t('settings.font.family'), null, select)];
 
     if (family === 'installed') {
       const input = h('input.field', {
-        type: 'text', value: s.fontName || '', placeholder: 'z. B. Inter', list: 'rf-font-suggestions',
-        spellcheck: 'false', autocomplete: 'off', 'aria-label': 'Name der Schrift',
+        type: 'text', value: s.fontName || '', placeholder: t('settings.font.namePlaceholder'), list: 'rf-font-suggestions',
+        spellcheck: 'false', autocomplete: 'off', 'aria-label': t('settings.font.name'),
       });
       input.addEventListener('input', debounce(() => set('fontName', cleanFontName(input.value)), 250));
       items.push(h('div.setting.stack', null,
-        h('div.label', null, h('b', { text: 'Name der Schrift' }),
-          h('small', { text: 'Eine auf diesem Gerät installierte Schrift. Fehlt sie, bleibt die Systemschrift.' })),
+        h('div.label', null, h('b', { text: t('settings.font.name') }),
+          h('small', { text: t('settings.font.nameHint') })),
         input,
         h('datalist', { id: 'rf-font-suggestions' }, FONT_SUGGESTIONS.map((f) => h('option', { value: f })))));
     }
@@ -256,27 +257,27 @@ export function openSettings({ onChange, onLogout }) {
         try {
           await setFontFile(file);
           update({ fontFamily: 'file', fontName: file.name.slice(0, 100) });
-          toast(`Schrift „${file.name}“ übernommen`);
+          toast(t('settings.font.applied', { name: file.name }));
           rerender();
         } catch (err) {
           toast(errorText(err), 'error');
         }
       });
-      items.push(row('Schriftdatei', s.fontName || 'TTF, OTF, WOFF oder WOFF2. Die Datei bleibt auf diesem Gerät.',
+      items.push(row(t('settings.font.file'), s.fontName || t('settings.font.fileHint'),
         h('div.inline', null, picker,
-          h('button.btn', { type: 'button', text: s.fontName ? 'Andere Datei …' : 'Datei wählen …', onClick: () => picker.click() }))));
+          h('button.btn', { type: 'button', text: s.fontName ? t('settings.font.otherFile') : t('settings.font.chooseFile'), onClick: () => picker.click() }))));
     }
 
-    items.push(sliderRow('Schriftgröße', 'fontScale', 0.85, 1.3, 0.05, pct));
+    items.push(sliderRow(t('settings.font.size'), 'fontScale', 0.85, 1.3, 0.05, formatPercent));
 
     return h('div', null,
-      group('Schrift', ...items),
-      group('Layout',
-        toggle('compact', 'Kompakte Nachrichten', 'Kleinere Avatare und weniger Abstand.'),
-        row('Form der Avatare', null, segmented('Form der Avatare',
-          [['round', 'Rund'], ['rounded', 'Abgerundet'], ['square', 'Eckig']],
+      group(t('settings.font.title'), ...items),
+      group(t('settings.layout.title'),
+        toggle('compact', t('settings.layout.compact'), t('settings.layout.compactHint')),
+        row(t('settings.layout.avatarShape'), null, segmented(t('settings.layout.avatarShape'),
+          [['round', t('settings.layout.round')], ['rounded', t('settings.layout.rounded')], ['square', t('settings.layout.square')]],
           s.avatarShape || 'round', (v) => { set('avatarShape', v); rerender(); }))),
-      group('Vorschau', lookPreview()));
+      group(t('settings.preview'), lookPreview()));
   }
 
   function lookPreview() {
@@ -285,8 +286,8 @@ export function openSettings({ onChange, onLogout }) {
     return h('div.look-preview', null,
       avatarEl(me ? userAvatarUrl(me, 64) : null, name, me ? me.id : 'rostfrei'),
       h('div', null,
-        h('div.msg-head', null, h('b', { text: name }), h('time', { text: 'Heute um 12:34' })),
-        h('div', { text: 'Zwölf Boxkämpfer jagen Viktor quer über den großen Sylter Deich. 0123456789' }),
+        h('div.msg-head', null, h('b', { text: name }), h('time', { text: t('time.todayAt', { time: formatClock(new Date(2026, 0, 1, 12, 34)) }) })),
+        h('div', { text: t('settings.font.sample') }),
         h('div.preview-code', null, h('code', { text: 'cargo build --release' }))));
   }
 
@@ -330,7 +331,7 @@ export function openSettings({ onChange, onLogout }) {
       type: 'button', role: 'radio', 'aria-checked': String(current === id), onClick,
     }, content, h('span', { text: label }));
 
-    const tiles = ICON_VARIANTS.map(([id, label]) => tile(id, label, h('img', { src: `img/icons/${id}.svg`, alt: '' }), () => choose(id)));
+    const tiles = ICON_VARIANTS.map((id) => tile(id, t(`icon.${id}`), h('img', { src: `img/icons/${id}.svg`, alt: '' }), () => choose(id)));
 
     if (!android) {
       const img = h('img', { alt: '', hidden: true });
@@ -343,37 +344,37 @@ export function openSettings({ onChange, onLogout }) {
         img.hidden = false;
         plus.hidden = true;
       });
-      tiles.push(tile('custom', 'Eigenes …', [img, plus], () => {
+      tiles.push(tile('custom', t('settings.icon.custom'), [img, plus], () => {
         if (hasCustom && current !== 'custom') choose('custom');
         else picker.click();
       }));
     }
 
     const hints = {
-      linux: 'Gilt für das Fenster und – bei installiertem Paket – für Anwendungsmenü und Taskleiste. Manche Taskleisten zeigen es erst nach einem Neustart von Rostfrei.',
-      windows: 'Gilt für Fenster und Taskleiste. Verknüpfungen auf dem Desktop und im Startmenü behalten das Standard-Icon.',
-      android: 'Das Icon wechselt, sobald du Rostfrei verlässt; der Startbildschirm braucht dafür eventuell ein paar Sekunden. Ein auf dem Startbildschirm abgelegtes Rostfrei-Symbol verschwindet dabei – lege es danach aus der App-Übersicht neu ab.',
+      linux: t('settings.icon.hintLinux'),
+      windows: t('settings.icon.hintWindows'),
+      android: t('settings.icon.hintAndroid'),
     };
 
-    const parts = [group('App-Icon',
-      h('div.icon-grid', { role: 'radiogroup', 'aria-label': 'App-Icon' }, tiles, android ? null : picker),
+    const parts = [group(t('settings.icon.title'),
+      h('div.icon-grid', { role: 'radiogroup', 'aria-label': t('settings.icon.title') }, tiles, android ? null : picker),
       h('p.hint', { text: hints[store.platform] || hints.linux }),
-      !android && current === 'custom' ? h('button.btn', { type: 'button', text: 'Anderes Bild …', onClick: () => picker.click() }) : null)];
+      !android && current === 'custom' ? h('button.btn', { type: 'button', text: t('settings.icon.otherImage'), onClick: () => picker.click() }) : null)];
 
     if (android) {
-      parts.push(group('Eigenes Bild',
-        row('Verknüpfung mit eigenem Bild', 'Android erlaubt eigene Bilder nur als zusätzliche Verknüpfung auf dem Startbildschirm.',
-          h('div.inline', null, picker, h('button.btn', { type: 'button', text: 'Bild wählen …', onClick: () => picker.click() })))));
+      parts.push(group(t('settings.icon.customImage'),
+        row(t('settings.icon.shortcut'), t('settings.icon.shortcutHint'),
+          h('div.inline', null, picker, h('button.btn', { type: 'button', text: t('settings.chooseImage'), onClick: () => picker.click() })))));
     }
     return h('div', null, parts);
   }
 
   function iconMessage(result) {
-    if (result.shortcut) return 'Bestätige die neue Verknüpfung auf deinem Startbildschirm.';
-    if (result.pending) return 'Das neue Icon erscheint, sobald du Rostfrei verlässt.';
-    if (result.launcher) return 'App-Icon geändert – auch im Anwendungsmenü.';
-    if (store.platform === 'linux') return 'Fenster-Icon geändert. Das Anwendungsmenü lässt sich nur bei installiertem Paket anpassen.';
-    return 'App-Icon geändert.';
+    if (result.shortcut) return t('settings.icon.doneShortcut');
+    if (result.pending) return t('settings.icon.donePending');
+    if (result.launcher) return t('settings.icon.doneLauncher');
+    if (store.platform === 'linux') return t('settings.icon.doneWindow');
+    return t('settings.icon.done');
   }
 
   // ----------------------------------------------------------------------- CSS
@@ -381,39 +382,39 @@ export function openSettings({ onChange, onLogout }) {
   function cssTab() {
     const status = h('small.css-status', { 'aria-live': 'polite' });
     const ta = h('textarea.field.code', {
-      spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off', rows: '10', 'aria-label': 'Eigenes CSS',
-      placeholder: '/* Beispiel */\n:root { --radius: 4px; }\n.msg-head b { letter-spacing: .02em; }',
+      spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off', rows: '10', 'aria-label': t('settings.css.title'),
+      placeholder: t('settings.css.placeholder'),
     });
     ta.value = get('customCss') || '';
     ta.addEventListener('input', debounce(() => {
-      if (ta.value.length > 100000) {
-        status.textContent = 'Zu lang – höchstens 100 000 Zeichen.';
+      if (ta.value.length > MAX_CSS) {
+        status.textContent = t('settings.css.tooLong', { max: formatNumber(MAX_CSS) });
         return;
       }
       set('customCss', ta.value);
-      status.textContent = 'Übernommen.';
+      status.textContent = t('settings.css.applied');
     }, 500));
 
     const variables = h('details.help', null,
-      h('summary', { text: 'Verfügbare Variablen und Bereiche' }),
-      h('p', { text: 'Farben: --accent, --bg-0 (Leiste) bis --bg-4, --line, --text, --text-2, --text-3, --danger, --ok, --warn' }),
-      h('p', { text: 'Schrift und Form: --font, --mono, --font-scale, --radius, --avatar-radius, --panel (Deckkraft über dem Hintergrund)' }),
-      h('p', { text: 'Bereiche: .rail, .sidebar, .chat, .chat-head, .msg, .msg-head, .composer-box, .modal' }));
+      h('summary', { text: t('settings.css.variables') }),
+      h('p', { text: t('settings.css.varsColors') }),
+      h('p', { text: t('settings.css.varsFont') }),
+      h('p', { text: t('settings.css.varsAreas') }));
 
     const pasteDesign = () => {
-      const input = h('textarea.field.code', { rows: '8', spellcheck: 'false', 'aria-label': 'Design einfügen', placeholder: '{ "format": "rostfrei-design", … }' });
+      const input = h('textarea.field.code', { rows: '8', spellcheck: 'false', 'aria-label': t('settings.share.pasteTitle'), placeholder: '{ "format": "rostfrei-design", … }' });
       const dialog = modal({
-        title: 'Design einfügen',
-        body: h('div', null, h('p', { text: 'Füge hier ein kopiertes Rostfrei-Design ein.' }), input),
+        title: t('settings.share.pasteTitle'),
+        body: h('div', null, h('p', { text: t('settings.share.pasteHint') }), input),
         footer: ({ close }) => [
-          h('button.btn.ghost', { type: 'button', text: 'Abbrechen', onClick: () => close() }),
+          h('button.btn.ghost', { type: 'button', text: t('common.cancel'), onClick: () => close() }),
           h('button.btn.primary', {
-            type: 'button', text: 'Übernehmen',
+            type: 'button', text: t('common.apply'),
             onClick: () => {
               try {
                 update(importDesign(input.value));
                 close();
-                toast('Design übernommen');
+                toast(t('settings.share.applied'));
                 rerender();
               } catch (err) {
                 toast(errorText(err), 'error');
@@ -427,26 +428,26 @@ export function openSettings({ onChange, onLogout }) {
     };
 
     return h('div', null,
-      group('Eigenes CSS',
-        h('p.hint', { text: 'Wird beim Tippen angewendet. Adressen außerhalb von Rostfrei (Bilder, Schriften, @import) blockiert die Sicherheitsrichtlinie – nimm dafür Hintergrundbild und Schriftdatei.' }),
+      group(t('settings.css.title'),
+        h('p.hint', { text: t('settings.css.hint') }),
         ta, status, variables),
-      group('Design teilen',
-        h('p.hint', { text: 'Kopiert Design, Farben, Schrift, Layout und CSS als Text. Bilder und Schriftdateien sind nicht enthalten.' }),
+      group(t('settings.share.title'),
+        h('p.hint', { text: t('settings.share.hint') }),
         h('div.inline', null,
           h('button.btn', {
             type: 'button',
-            onClick: async () => toast(await copyText(exportDesign(store.settings)) ? 'Design kopiert' : 'Kopieren nicht möglich', 'info'),
-          }, icon('copy'), 'Design kopieren'),
-          h('button.btn', { type: 'button', text: 'Design einfügen …', onClick: pasteDesign }))),
-      group('Zurücksetzen',
-        row('Aussehen zurücksetzen', 'Design, Farben, Hintergrund, Schrift, Layout und CSS auf die Standardwerte.',
+            onClick: async () => toast(await copyText(exportDesign(store.settings)) ? t('settings.share.copied') : t('common.copyFailed'), 'info'),
+          }, icon('copy'), t('settings.share.copy')),
+          h('button.btn', { type: 'button', text: t('settings.share.paste'), onClick: pasteDesign }))),
+      group(t('settings.reset.title'),
+        row(t('settings.reset.row'), t('settings.reset.rowHint'),
           h('button.btn', {
-            type: 'button', text: 'Zurücksetzen',
+            type: 'button', text: t('settings.reset.button'),
             onClick: async () => {
               const ok = await confirmDialog({
-                title: 'Aussehen zurücksetzen?',
-                text: 'Design, Farben, Hintergrund, Schrift, Layout und eigenes CSS werden auf die Standardwerte gesetzt. Das App-Icon bleibt.',
-                confirmLabel: 'Zurücksetzen',
+                title: t('settings.reset.confirmTitle'),
+                text: t('settings.reset.confirmText'),
+                confirmLabel: t('settings.reset.button'),
               });
               if (!ok) return;
               update({ ...APPEARANCE_DEFAULTS });
@@ -455,13 +456,29 @@ export function openSettings({ onChange, onLogout }) {
           }))));
   }
 
+  // ------------------------------------------------------------------ Sprache
+
+  function languageTab() {
+    const pref = get('language') || 'auto';
+    const select = h('select.field.narrow', {
+      'aria-label': t('settings.language.label'),
+      // Der Wechsel lädt die Oberfläche neu (siehe main.js)
+      onChange: () => set('language', select.value),
+    }, [['auto', t('settings.language.auto', { language: languageName(resolveLanguage('auto')) })], ...LANGUAGES]
+      .map(([code, name]) => h('option', { value: code, text: name, selected: code === pref })));
+    return group(t('settings.language.title'),
+      row(t('settings.language.label'), t('settings.language.hint'), select),
+      h('p.hint', null, `${t('settings.language.help')} `,
+        h('a', { href: `${REPO}/blob/main/docs/TRANSLATING.md`, text: t('settings.language.helpLink') })));
+  }
+
   // ------------------------------------------------------ übrige Bereiche
 
   const askNotifications = async () => {
     try {
       const result = await api.requestNotificationPermission();
       if (String(result).startsWith('denied')) {
-        toast('Das System hat Benachrichtigungen für Rostfrei abgelehnt. Du kannst sie in den Systemeinstellungen erlauben.', 'error', 6000);
+        toast(t('settings.notify.denied'), 'error', 6000);
         return false;
       }
     } catch {
@@ -471,42 +488,41 @@ export function openSettings({ onChange, onLogout }) {
   };
 
   function privacyTab() {
-    return group('Privatsphäre',
-      toggle('sendTyping', 'Tippen anzeigen', 'Andere sehen, wenn du gerade schreibst. Standardmäßig aus.'),
-      toggle('startInvisible', 'Unsichtbar sein', 'Für andere offline erscheinen, während du Rostfrei nutzt.'),
-      toggle('loadMedia', 'Medien automatisch laden', 'Bilder, Avatare und Emojis von Discords Servern laden. Aus: Bilder erst nach Antippen.'),
-      toggle('showEmbeds', 'Link-Vorschauen anzeigen', 'Vorschauen, die Discord zu Links erzeugt.'),
-      toggle('confirmLinks', 'Vor verschleierten Links warnen', 'Nachfragen, wenn der Linktext nicht dem Ziel entspricht.'));
+    return group(t('settings.privacy.title'),
+      toggle('sendTyping', t('settings.privacy.typing'), t('settings.privacy.typingHint')),
+      toggle('startInvisible', t('settings.privacy.invisible'), t('settings.privacy.invisibleHint')),
+      toggle('loadMedia', t('settings.privacy.media'), t('settings.privacy.mediaHint')),
+      toggle('showEmbeds', t('settings.privacy.embeds'), t('settings.privacy.embedsHint')),
+      toggle('confirmLinks', t('settings.privacy.links'), t('settings.privacy.linksHint')));
   }
 
   function notifyTab() {
-    return group('Benachrichtigungen',
-      toggle('notifications', 'Benachrichtigungen', store.platform === 'android'
-        ? 'Bei Erwähnungen und Direktnachrichten. Funktioniert nur, solange Rostfrei geöffnet ist (kein Google-Push).'
-        : 'Bei Erwähnungen und Direktnachrichten, wenn Rostfrei nicht im Vordergrund ist.', askNotifications),
-      toggle('notificationContent', 'Nachrichtentext anzeigen', 'Aus: Die Benachrichtigung verrät nur, von wem sie kommt.'));
+    return group(t('settings.notify.title'),
+      toggle('notifications', t('settings.notify.enable'),
+        t(store.platform === 'android' ? 'settings.notify.hintAndroid' : 'settings.notify.hint'), askNotifications),
+      toggle('notificationContent', t('settings.notify.content'), t('settings.notify.contentHint')));
   }
 
   function accountTab() {
     const me = store.me;
-    const myName = me ? (me.global_name || me.username) : 'Nicht verbunden';
+    const myName = me ? (me.global_name || me.username) : t('settings.account.notConnected');
     return h('div', null,
-      group('Konto',
+      group(t('settings.account.title'),
         h('div.setting', null,
           avatarEl(me ? userAvatarUrl(me, 64) : null, myName, me ? me.id : 'x'),
           h('div.label', null, h('b', { text: myName }), me ? h('small', { text: `@${me.username}` }) : null),
-          h('button.btn.danger', { type: 'button', onClick: () => onLogout() }, icon('logout'), 'Abmelden'))),
-      group('Über',
+          h('button.btn.danger', { type: 'button', onClick: () => onLogout() }, icon('logout'), t('account.logout')))),
+      group(t('settings.about.title'),
         h('div.about', null,
           h('p', null, h('b', { text: `Rostfrei ${store.version}` }), ` · ${PLATFORMS[store.platform] || store.platform}`),
-          h('p', { text: 'Keine Telemetrie, keine Tracker, keine Google-Dienste. Rostfrei spricht nur mit Discord selbst; Bilder kommen ausschließlich von Discords eigenen Servern. Dein Token bleibt auf diesem Gerät.' }),
-          h('p', { text: 'Inoffizieller Client, nicht mit Discord Inc. verbunden. Discords Nutzungsbedingungen erlauben keine Drittanbieter-Clients.' }),
-          h('p', null, 'Freie Software (GPL-3.0): ', h('a', { href: REPO, text: 'Quellcode auf GitHub' })))));
+          h('p', { text: t('settings.about.privacy') }),
+          h('p', { text: t('settings.about.unofficial') }),
+          h('p', null, `${t('settings.about.license')} `, h('a', { href: REPO, text: t('settings.about.source') })))));
   }
 
-  const dialog = modal({ title: 'Einstellungen', wide: true, body: h('div.settings', null, tabBar, panel) });
+  const dialog = modal({ title: t('settings.title'), wide: true, body: h('div.settings', null, tabBar, panel) });
   dialog.card.classList.add('settings-modal');
-  show(TABS.some(([t]) => t === lastTab) ? lastTab : 'design');
+  show(TABS.includes(lastTab) ? lastTab : 'design');
   return dialog;
 }
 

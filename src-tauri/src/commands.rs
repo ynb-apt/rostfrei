@@ -1,8 +1,10 @@
 //! Befehle, die die Oberfläche über `invoke` aufruft.
 
+use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 
 use base64::Engine as _;
+use rostfrei_core::i18n::{tr, trf};
 use rostfrei_core::session::{ChannelView, Snapshot};
 use rostfrei_core::{OutgoingMessage, UploadFile};
 use serde::{Deserialize, Serialize};
@@ -196,7 +198,7 @@ pub async fn send_message(
     for f in files.unwrap_or_default() {
         let data = base64::engine::general_purpose::STANDARD
             .decode(f.data.as_bytes())
-            .map_err(|_| format!("Datei {} konnte nicht gelesen werden", f.name))?;
+            .map_err(|_| trf("core.error.fileRead", &[("name", &f.name)]))?;
         let name: String = f
             .name
             .chars()
@@ -310,10 +312,10 @@ pub fn get_settings(state: State<'_, AppState>) -> Settings {
 #[tauri::command]
 pub fn save_settings(app: AppHandle, state: State<'_, AppState>, settings: Settings) -> CmdResult<()> {
     if settings.custom_css.len() > MAX_CUSTOM_CSS {
-        return Err("Das eigene CSS ist zu lang (höchstens 100 000 Zeichen).".into());
+        return Err(tr("core.error.cssTooLong"));
     }
     if settings.font_name.chars().count() > 120 {
-        return Err("Der Schriftname ist zu lang.".into());
+        return Err(tr("core.error.fontNameTooLong"));
     }
     let previous_invisible = lock(&state.settings).start_invisible;
     storage::save_settings(&app, &settings).map_err(err)?;
@@ -324,6 +326,12 @@ pub fn save_settings(app: AppHandle, state: State<'_, AppState>, settings: Setti
     }
     *lock(&state.settings) = settings;
     Ok(())
+}
+
+/// Texte für die Meldungen des Kerns in der gewählten Sprache (Schlüssel `core.*`).
+#[tauri::command]
+pub fn set_language(strings: HashMap<String, String>) {
+    rostfrei_core::i18n::set_catalog(strings);
 }
 
 #[tauri::command]
@@ -339,9 +347,9 @@ pub fn request_notification_permission(app: AppHandle) -> String {
 
 #[tauri::command]
 pub fn open_external(app: AppHandle, url: String) -> CmdResult<()> {
-    let parsed: tauri::Url = url.parse().map_err(|_| "Ungültiger Link".to_string())?;
+    let parsed: tauri::Url = url.parse().map_err(|_| tr("core.error.invalidLink"))?;
     if !matches!(parsed.scheme(), "http" | "https") {
-        return Err("Nur http- und https-Links werden geöffnet.".into());
+        return Err(tr("core.error.linkScheme"));
     }
     open_in_browser(&app, parsed.as_str());
     Ok(())

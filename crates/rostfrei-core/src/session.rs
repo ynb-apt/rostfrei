@@ -10,6 +10,7 @@ use std::collections::{HashMap, HashSet};
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 
+use crate::i18n::tr;
 use crate::permissions::{self, Overwrite};
 use crate::snowflake;
 use crate::util::{id_field, id_of, str_field, u64_of};
@@ -216,9 +217,9 @@ impl Guild {
         Some(Self {
             name: str_field(p, "name").unwrap_or_else(|| {
                 if unavailable {
-                    "Nicht verfügbar".into()
+                    tr("core.guild.unavailable")
                 } else {
-                    "Server".into()
+                    tr("core.guild.fallback")
                 }
             }),
             icon: str_field(p, "icon"),
@@ -691,7 +692,7 @@ impl Session {
             .map(|id| {
                 self.users.get(id).cloned().unwrap_or(User {
                     id: id.clone(),
-                    username: "Unbekannt".into(),
+                    username: tr("core.unknownUser"),
                     global_name: None,
                     avatar: None,
                     discriminator: None,
@@ -701,7 +702,7 @@ impl Session {
             .collect();
         let name = pc.name.clone().unwrap_or_else(|| {
             if recipients.is_empty() {
-                "Leere Gruppe".into()
+                tr("core.emptyGroup")
             } else {
                 recipients
                     .iter()
@@ -932,13 +933,13 @@ impl Session {
             .as_str()
             .map(str::to_string)
             .or_else(|| User::from_value(&msg["author"]).map(|u| u.display_name().to_string()))
-            .unwrap_or_else(|| "Jemand".into());
+            .unwrap_or_else(|| tr("core.someone"));
         let mut body: String = msg["content"].as_str().unwrap_or_default().chars().take(180).collect();
         if body.is_empty() {
             body = if msg["attachments"].as_array().is_some_and(|a| !a.is_empty()) {
-                "📎 Anhang".into()
+                tr("core.notify.attachment")
             } else {
-                "Neue Nachricht".into()
+                tr("core.notify.newMessage")
             };
         }
         if let Some(gid) = self.channel_guild.get(channel_id) {
@@ -969,7 +970,7 @@ impl Session {
             .nick
             .clone()
             .or_else(|| user.map(|u| u.display_name().to_string()))
-            .unwrap_or_else(|| "Unbekannt".into());
+            .unwrap_or_else(|| tr("core.unknownUser"));
         Some(MemberDisplay {
             user_id: user_id.to_string(),
             name,

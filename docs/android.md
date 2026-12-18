@@ -1,97 +1,97 @@
-# Rostfrei für Android bauen und installieren
+# Building and installing Rostfrei for Android
 
-Rostfrei braucht unter Android keine Google-Dienste. Die App nutzt die System-WebView
-(unter GrapheneOS: Vanadium-WebView) und spricht direkt mit Discord.
+**English** · [Deutsch](android.de.md)
 
-## 1. Voraussetzungen
+Rostfrei does not need Google services on Android. The app uses the system WebView
+(on GrapheneOS: the Vanadium WebView) and talks directly to Discord.
 
-- Android-SDK mit **NDK** (z. B. über Android Studio oder `sdkmanager "ndk;28.2.13676358"`)
-- **JDK 17 oder neuer**
-- Rust-Ziele:
+## 1. Requirements
+
+- Android SDK with the **NDK** (e.g. via Android Studio or `sdkmanager "ndk;28.2.13676358"`)
+- **JDK 17 or newer**
+- Rust targets:
 
 ```bash
 rustup target add aarch64-linux-android x86_64-linux-android
 ```
 
-- Umgebungsvariablen (Pfade anpassen):
+- Environment variables (adjust the paths):
 
 ```bash
 export ANDROID_HOME="$HOME/Android/Sdk" NDK_HOME="$HOME/Android/Sdk/ndk/28.2.13676358"
 ```
 
-## 2. Signierschlüssel anlegen (einmalig)
+## 2. Create a signing key (once)
 
-Android installiert nur signierte Apps. Updates müssen immer mit **demselben** Schlüssel
-signiert sein – bewahre ihn also sicher auf (z. B. im Passwort-Manager sichern).
+Android only installs signed apps. Updates must always be signed with the **same** key – so
+keep it safe (for example, back it up in your password manager).
 
 ```bash
 keytool -genkey -v -keystore ~/rostfrei-release.jks -keyalg RSA -keysize 4096 -validity 10000 -alias rostfrei
 ```
 
-Dann die Datei `src-tauri/gen/android/keystore.properties` anlegen (sie ist per `.gitignore`
-vom Einchecken ausgeschlossen):
+Then create the file `src-tauri/gen/android/keystore.properties` (it is excluded from commits
+by `.gitignore`):
 
 ```properties
-storeFile=/home/DEINNAME/rostfrei-release.jks
-password=DEIN_PASSWORT
+storeFile=/home/YOURNAME/rostfrei-release.jks
+password=YOUR_PASSWORD
 keyAlias=rostfrei
 ```
 
-Ohne diese Datei wird die APK mit dem **Debug-Schlüssel** dieses Rechners signiert
-(`~/.android/debug.keystore`). Das reicht zum Ausprobieren. Wechselst du später auf deinen
-eigenen Schlüssel, nimmt Android das Update aber nicht an: Rostfrei einmal deinstallieren,
-neu installieren und neu anmelden. Lege den Schlüssel deshalb am besten gleich an.
+Without this file, the APK is signed with this computer's **debug key**
+(`~/.android/debug.keystore`). That is fine for trying it out. But if you switch to your own key
+later, Android will not accept the update: uninstall Rostfrei once, install it again and sign in
+again. So it is best to create the key right away.
 
-## 3. Bauen
+## 3. Build
 
 ```bash
 cargo tauri android build --apk --target aarch64
 ```
 
-Die fertige APK liegt unter
+The finished APK is in
 `src-tauri/gen/android/app/build/outputs/apk/universal/release/`.
 
-Zum Testen im Emulator (x86_64):
+To test in the emulator (x86_64):
 
 ```bash
 cargo tauri android dev
 ```
 
-## 4. Installieren
+## 4. Install
 
-- **Per Kabel:** USB-Debugging aktivieren, dann
+- **With a cable:** enable USB debugging, then
 
   ```bash
   adb install -r src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk
   ```
 
-- **Ohne Kabel:** APK aufs Handy kopieren und mit dem Dateimanager öffnen
-  („Installation aus unbekannten Quellen“ für den Dateimanager erlauben).
-- **Mit automatischen Updates:** Releases auf GitHub veröffentlichen (der CI-Workflow erzeugt
-  Entwürfe für Tags `v*`) und in [Obtainium](https://obtainium.imranr.dev) die
-  Repository-Adresse eintragen.
+- **Without a cable:** copy the APK to your phone and open it with the file manager
+  (allow “Install unknown apps” for the file manager).
+- **With automatic updates:** publish releases on GitHub (the CI workflow creates drafts for
+  `v*` tags) and add the repository address in [Obtainium](https://obtainium.imranr.dev).
 
-## 5. CI-Signierung (optional)
+## 5. Signing in CI (optional)
 
-Für signierte APKs aus GitHub Actions drei Repository-Secrets anlegen:
+For signed APKs from GitHub Actions, create three repository secrets:
 
-| Secret | Inhalt |
+| Secret | Content |
 | --- | --- |
-| `ANDROID_KEYSTORE` | Keystore als Base64 (`base64 -w0 ~/rostfrei-release.jks`) |
-| `ANDROID_KEYSTORE_PASSWORD` | Passwort |
-| `ANDROID_KEY_ALIAS` | Alias, z. B. `rostfrei` |
+| `ANDROID_KEYSTORE` | the keystore as Base64 (`base64 -w0 ~/rostfrei-release.jks`) |
+| `ANDROID_KEYSTORE_PASSWORD` | the password |
+| `ANDROID_KEY_ALIAS` | the alias, e.g. `rostfrei` |
 
-## Hinweise
+## Notes
 
-- **Benachrichtigungen** kommen nur, solange Rostfrei geöffnet ist. Android friert Apps im
-  Hintergrund nach kurzer Zeit ein; für zuverlässige Benachrichtigungen ohne Google ist eine
-  Lösung über einen Vordergrunddienst oder UnifiedPush geplant.
-- Die **Zurück-Geste** schließt zuerst Menüs und den geöffneten Chat; auf der Startansicht
-  schickt sie Rostfrei in den Hintergrund, ohne die App zu beenden.
-- Rostfrei fordert nur zwei Berechtigungen an: **Internet** und **Benachrichtigungen**. Es
-  startet nicht von selbst beim Hochfahren.
-- Anmeldedaten und Einstellungen sind von **Backups und Gerätewechseln ausgenommen** – der
-  Token verlässt das Gerät so auch nicht über Seedvault. Nach einer Wiederherstellung einfach
-  neu anmelden.
-- Der Anmeldevorgang öffnet die echte Discord-Seite kurz in der App; oben rechts gibt es
-  „✕ Zurück zu Rostfrei“, falls du abbrechen möchtest.
+- **Notifications** only arrive while Rostfrei is open. Android freezes background apps after a
+  short time; a solution for reliable notifications without Google is planned, using a
+  foreground service or UnifiedPush.
+- The **back gesture** first closes menus and the open chat; on the start view it sends
+  Rostfrei to the background without closing the app.
+- Rostfrei only requests two permissions: **Internet** and **Notifications**. It does not start
+  by itself when the phone boots.
+- Sign-in data and settings are **excluded from backups and device transfers** – so the token
+  does not leave the device through Seedvault either. After a restore, simply sign in again.
+- Signing in briefly opens the real Discord page inside the app; at the top right there is
+  “✕ Back to Rostfrei” in case you want to cancel.

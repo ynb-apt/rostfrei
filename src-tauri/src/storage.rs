@@ -32,7 +32,7 @@ pub fn load_session(app: &AppHandle) -> Option<StoredSession> {
 }
 
 pub fn save_session(app: &AppHandle, session: &StoredSession) -> io::Result<()> {
-    let path = data_file(app, "session.json").ok_or_else(|| io::Error::other("kein Datenordner"))?;
+    let path = data_file(app, "session.json").ok_or_else(|| io::Error::other(rostfrei_core::i18n::tr("core.storage.noDataDir")))?;
     write_private(&path, &serde_json::to_vec(session)?)
 }
 
@@ -50,13 +50,13 @@ pub fn load_settings(app: &AppHandle) -> Settings {
 }
 
 pub fn save_settings(app: &AppHandle, settings: &Settings) -> io::Result<()> {
-    let path = config_file(app, "settings.json").ok_or_else(|| io::Error::other("kein Konfigurationsordner"))?;
+    let path = config_file(app, "settings.json").ok_or_else(|| io::Error::other(rostfrei_core::i18n::tr("core.storage.noConfigDir")))?;
     write_private(&path, &serde_json::to_vec_pretty(settings)?)
 }
 
 /// Schreibt atomar (temporäre Datei + Umbenennen) mit restriktiven Rechten.
 fn write_private(path: &Path, data: &[u8]) -> io::Result<()> {
-    let dir = path.parent().ok_or_else(|| io::Error::other("ungültiger Pfad"))?;
+    let dir = path.parent().ok_or_else(|| io::Error::other(rostfrei_core::i18n::tr("core.storage.badPath")))?;
     fs::create_dir_all(dir)?;
     #[cfg(unix)]
     {

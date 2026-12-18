@@ -1,6 +1,7 @@
 // Rostfrei – Einstiegspunkt der Oberfläche.
 
 import { api, listen, errorText } from './api.js';
+import { t, setLanguage, cachedLanguagePref, coreStrings, discordLocale, resolveLanguage } from './i18n.js';
 import { store, emit } from './store.js';
 import { h, settingsRef, isNarrow, debounce, compareIds } from './util.js';
 import { renderLogin } from './views/login.js';
@@ -32,13 +33,17 @@ function applySettings(s) {
 }
 
 const saveSettingsSoon = debounce(() => {
-  api.saveSettings(store.settings).catch((err) => toast(`Einstellungen konnten nicht gespeichert werden: ${errorText(err)}`, 'error'));
+  api.saveSettings(store.settings).catch((err) => toast(t('settings.saveFailed', { error: errorText(err) }), 'error'));
 }, 400);
 
 function showSettings() {
   openSettings({
     onChange(next) {
       const prev = store.settings;
+      if ((next.language || 'auto') !== (prev.language || 'auto')) {
+        changeLanguage(next);
+        return;
+      }
       applySettings(next);
       saveSettingsSoon();
       if (shell && (prev.loadMedia !== next.loadMedia || prev.showEmbeds !== next.showEmbeds)) {
@@ -50,11 +55,36 @@ function showSettings() {
   });
 }
 
+/** Neue Sprache: speichern und die Oberfläche neu laden (der Rust-Kern läuft dabei weiter). */
+async function changeLanguage(next) {
+  const settings = { ...next, locale: discordLocale(resolveLanguage(next.language)) };
+  applySettings(settings);
+  try {
+    await api.saveSettings(settings);
+  } catch (err) {
+    toast(t('settings.saveFailed', { error: errorText(err) }), 'error');
+    return;
+  }
+  await setLanguage(settings.language);
+  location.reload();
+}
+
+/** Spracheinstellung laden, dem Rust-Kern seine Texte geben und Discords Sprachcode angleichen. */
+async function syncLanguage() {
+  const code = await setLanguage(store.settings.language || 'auto');
+  api.setLanguage(coreStrings()).catch(() => {});
+  const locale = discordLocale(code);
+  if (store.settings.locale !== locale) {
+    applySettings({ ...store.settings, locale });
+    saveSettingsSoon();
+  }
+}
+
 async function logout() {
   const ok = await confirmDialog({
-    title: 'Abmelden',
-    text: 'Möchtest du dich abmelden? Der gespeicherte Zugang wird von diesem Gerät gelöscht.',
-    confirmLabel: 'Abmelden',
+    title: t('account.logout'),
+    text: t('account.logoutConfirm'),
+    confirmLabel: t('account.logout'),
     danger: true,
   });
   if (!ok) return;
@@ -74,7 +104,11 @@ function showLogin(message) {
   restored = false;
   screen = 'login';
   document.title = 'Rostfrei';
-  loginCleanup = renderLogin(root, { message });
+  loginCleanup = renderLogin(root, {
+    message,
+    language: (store.settings && store.settings.language) || 'auto',
+    onLanguage: (code) => changeLanguage({ ...store.settings, language: code }),
+  });
 }
 
 function showApp() {
@@ -98,7 +132,7 @@ function showApp() {
   root.replaceChildren(app);
   sidebar.render();
   chat.setStatus(store.status);
-  chat.showEmpty(store.me ? null : 'Verbinde mit Discord …');
+  chat.showEmpty(store.me ? null : t('chat.connecting'));
 }
 
 function applySnapshot(snapshot) {
@@ -127,7 +161,7 @@ function closeIfGone() {
   const cid = shell && shell.chat.channelId;
   if (!cid || store.channel(cid)) return;
   if (store.view.channelId === cid) store.view.channelId = null;
-  shell.chat.showEmpty('Dieser Kanal ist nicht mehr verfügbar.');
+  shell.chat.showEmpty(t('chat.channelGone'));
   document.title = 'Rostfrei';
   api.setActiveChannel(null).catch(() => {});
   if (shell.app.classList.contains('chat-open')) closeChatScreen(true);
@@ -165,7 +199,7 @@ async function selectGuild(gid) {
   const last = store.lastChannel[gid];
   const target = channels.find((c) => c.id === last && isTextual(c)) || channels.find(isTextual);
   if (target) selectChannel(target.id);
-  else shell.chat.showEmpty('In diesem Server gibt es keine sichtbaren Textkanäle.');
+  else shell.chat.showEmpty(t('chat.noTextChannels'));
 }
 
 function selectChannel(cid) {
@@ -190,7 +224,7 @@ async function openChannelById(id) {
     clearOverlays(); // z. B. Kanal-Link im Fenster mit dem Kanalthema
     return selectChannel(id);
   }
-  toast('Dieser Kanal ist für dich nicht sichtbar.');
+  toast(t('chat.channelHidden'));
   return undefined;
 }
 
@@ -226,7 +260,7 @@ async function openLink(url, masked) {
   if (internal && shell) {
     const [, guildId, channelId, messageId] = internal;
     if (guildId !== '@me') {
-      if (!store.guild(guildId)) return toast('Du bist nicht auf diesem Server.');
+      if (!store.guild(guildId)) return toast(t('chat.notInServer'));
       if (!store.channels.has(guildId)) {
         try {
           store.channels.set(guildId, await api.getChannels(guildId));
@@ -235,7 +269,7 @@ async function openLink(url, masked) {
         }
       }
     }
-    if (!store.channel(channelId)) return toast('Dieser Kanal ist für dich nicht sichtbar.');
+    if (!store.channel(channelId)) return toast(t('chat.channelHidden'));
     clearOverlays();
     await selectChannel(channelId);
     if (messageId) shell.chat.jumpTo(messageId);
@@ -243,10 +277,10 @@ async function openLink(url, masked) {
   }
   if (masked && store.settings.confirmLinks) {
     const ok = await confirmDialog({
-      title: 'Link öffnen?',
-      text: 'Der angezeigte Text dieses Links weicht vom tatsächlichen Ziel ab. Der Link führt zu:',
+      title: t('link.confirmTitle'),
+      text: t('link.confirmText'),
       detail: url,
-      confirmLabel: 'Im Browser öffnen',
+      confirmLabel: t('link.openInBrowser'),
     });
     if (!ok) return undefined;
   }
@@ -359,6 +393,7 @@ async function registerEvents() {
 // --------------------------------------------------------------------- Start
 
 async function main() {
+  await setLanguage(cachedLanguagePref());
   if (!window.__TAURI__) {
     // Browser-Vorschau ohne Rust-Kern: Beispieldaten laden
     await import('./dev/mock.js');
@@ -370,13 +405,14 @@ async function main() {
   } catch (err) {
     root.replaceChildren(h('div.login', null, h('div.login-card', null,
       h('h1', { text: 'Rostfrei' }),
-      h('p', { text: `Start fehlgeschlagen: ${errorText(err)}` }))));
+      h('p', { text: t('app.startFailed', { error: errorText(err) }) }))));
     return;
   }
   store.platform = boot.platform;
   store.version = boot.version;
   document.documentElement.dataset.platform = boot.platform;
   applySettings(boot.settings);
+  await syncLanguage();
   store.status = boot.status;
   if (boot.loggedIn) {
     showApp();

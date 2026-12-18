@@ -1,5 +1,7 @@
 # Eigenes CSS
 
+[English](customizing.md) · **Deutsch**
+
 Unter **Einstellungen → CSS** kannst du Rostfrei mit eigenem CSS umgestalten. Es wird beim
 Tippen angewendet und liegt über allen anderen Einstellungen. Bei einem Fehler im CSS hilft
 „Zurücksetzen“ im selben Reiter.
@@ -27,7 +29,8 @@ Tippen angewendet und liegt über allen anderen Einstellungen. Bei einem Fehler 
 `.modal` (Dialoge), `.userbar` (unten links).
 
 Das gewählte Design steht als `data-theme` (`dark`, `light`, `amoled`) am `<html>`-Element,
-der Hintergrund als `data-bg` (`gradient` oder `image`).
+der Hintergrund als `data-bg` (`gradient` oder `image`) und die Sprache als `lang`
+(z. B. `lang="ja"`) – praktisch für sprachspezifische Schriften.
 
 ## Beispiele
 
@@ -47,6 +50,12 @@ Akzentfarbiger Rand am Eingabefeld:
 
 ```css
 .composer-box { border: 1px solid var(--accent); }
+```
+
+Eine andere Schrift nur für Japanisch:
+
+```css
+:root:lang(ja) { --font: "Noto Sans JP", sans-serif; }
 ```
 
 ## Was nicht geht

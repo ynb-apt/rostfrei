@@ -69,6 +69,7 @@ pub fn run() {
             commands::send_typing,
             commands::get_settings,
             commands::save_settings,
+            commands::set_language,
             commands::request_notification_permission,
             commands::open_external,
             app_icon::set_app_icon,

@@ -61,7 +61,7 @@ pub fn apply_overwrites(
     let (mut allow, mut deny) = (0u64, 0u64);
     for ow in overwrites
         .iter()
-        .filter(|o| o.kind == 0 && member_roles.iter().any(|r| *r == o.id))
+        .filter(|o| o.kind == 0 && member_roles.contains(&o.id))
     {
         allow |= ow.allow;
         deny |= ow.deny;

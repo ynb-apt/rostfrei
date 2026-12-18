@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<!--
+  Vorlage der Website. tools/build-site.mjs macht daraus eine Seite pro Sprache:
+  {{schlüssel}} → Text aus site/i18n/<sprache>.json (Englisch als Ersatz),
+  {{@name}}     → vom Generator erzeugtes HTML (Sprachmenü, Symbole, Pfade …).
+-->
+<html lang="{{@lang}}" data-root="{{@isroot}}" data-langs="{{@codes}}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#120f0d">
+  <title>{{meta.title}}</title>
+  <meta name="description" content="{{meta.description}}">
+  <link rel="canonical" href="{{@canonical}}">
+{{@alternates}}
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Rostfrei">
+  <meta property="og:title" content="{{meta.title}}">
+  <meta property="og:description" content="{{meta.description}}">
+  <meta property="og:url" content="{{@canonical}}">
+  <meta property="og:image" content="{{@siteurl}}img/og.png">
+  <meta property="og:image:width" content="1280">
+  <meta property="og:image:height" content="640">
+  <meta property="og:locale" content="{{@oglocale}}">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="{{@root}}img/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="{{@root}}style.css">
+  <script src="{{@root}}site.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">{{a11y.skip}}</a>
+
+<header class="top">
+  <nav class="wrap nav">
+    <a class="brand" href="{{@home}}"><img src="{{@root}}img/icon.svg" alt="" width="34" height="34"><span>Rostfrei</span></a>
+    <div class="nav-links">
+      <a href="#features">{{nav.features}}</a>
+      <a href="#privacy">{{nav.privacy}}</a>
+      <a href="#customize">{{nav.customize}}</a>
+      <a href="#download">{{nav.download}}</a>
+    </div>
+    <div class="nav-end">
+      <details class="lang-menu">
+        <summary title="{{nav.language}}">{{@icon:globe}}<span>{{@langname}}</span>{{@icon:chevron}}</summary>
+        <ul>{{@langmenu}}</ul>
+      </details>
+      <a class="icon-link" href="{{@repo}}" title="GitHub" aria-label="GitHub">{{@icon:github}}</a>
+    </div>
+  </nav>
+</header>
+
+<main id="main">
+  <section class="hero">
+    <div class="wrap hero-text">
+      <p class="badge">{{@icon:heart}}{{hero.badge}} · GPL-3.0</p>
+      <h1>{{hero.title}}</h1>
+      <p class="lead">{{hero.lead}}</p>
+      <div class="cta">
+        <a class="btn primary" href="#download">{{@icon:download}}{{hero.download}}</a>
+        <a class="btn" href="{{@demo}}">{{@icon:play}}{{hero.demo}}</a>
+        <a class="btn ghost" href="{{@repo}}">{{@icon:github}}{{hero.source}}</a>
+      </div>
+      <ul class="plats" aria-label="Linux, Windows, Android, GrapheneOS">
+        <li>{{@icon:monitor}}Linux</li><li>{{@icon:monitor}}Windows</li><li>{{@icon:phone}}Android</li><li>{{@icon:shield}}GrapheneOS</li>
+      </ul>
+    </div>
+    <div class="wrap shots" data-reveal>
+      <figure class="window">
+        <div class="window-bar" aria-hidden="true"><i></i><i></i><i></i></div>
+        <img src="{{@root}}img/desktop-{{@shot}}.webp" width="1280" height="800" alt="{{shot.desktop}}" fetchpriority="high">
+      </figure>
+      <figure class="phone">
+        <img src="{{@root}}img/phone-{{@shot}}.webp" width="390" height="844" alt="{{shot.phone}}">
+      </figure>
+    </div>
+    <p class="wrap unofficial">{{hero.unofficial}}</p>
+  </section>
+
+  <section id="features" class="wrap section">
+    <h2 class="center">{{features.title}}</h2>
+    <div class="cards" data-reveal>
+      <article class="card"><span class="ico">{{@icon:bolt}}</span><h3>{{feature.fast.title}}</h3><p>{{feature.fast.text}}</p></article>
+      <article class="card"><span class="ico">{{@icon:lock}}</span><h3>{{feature.private.title}}</h3><p>{{feature.private.text}}</p></article>
+      <article class="card"><span class="ico">{{@icon:palette}}</span><h3>{{feature.custom.title}}</h3><p>{{feature.custom.text}}</p></article>
+      <article class="card"><span class="ico">{{@icon:devices}}</span><h3>{{feature.platforms.title}}</h3><p>{{feature.platforms.text}}</p></article>
+      <article class="card"><span class="ico">{{@icon:globe}}</span><h3>{{feature.languages.title}}</h3><p>{{feature.languages.text}}</p></article>
+      <article class="card"><span class="ico">{{@icon:code}}</span><h3>{{feature.open.title}}</h3><p>{{feature.open.text}}</p></article>
+    </div>
+
+    <div class="split" data-reveal>
+      <div class="panel">
+        <h3>{{chat.title}}</h3>
+        <ul class="checks">
+          <li>{{chat.signin}}</li>
+          <li>{{chat.servers}}</li>
+          <li>{{chat.messages}}</li>
+          <li>{{chat.files}}</li>
+          <li>{{chat.markdown}}</li>
+          <li>{{chat.rich}}</li>
+          <li>{{chat.notify}}</li>
+        </ul>
+      </div>
+      <div class="panel muted-panel">
+        <h3>{{notyet.title}}</h3>
+        <ul class="checks later">
+          <li>{{notyet.voice}}</li>
+          <li>{{notyet.push}}</li>
+          <li>{{notyet.members}}</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section id="privacy" class="wrap section">
+    <div class="privacy" data-reveal>
+      <div class="privacy-head">
+        <span class="big-ico">{{@icon:shield}}</span>
+        <h2>{{privacy.title}}</h2>
+        <p>{{privacy.lead}}</p>
+      </div>
+      <ul class="privacy-list">
+        <li>{{@icon:eye-off}}<span>{{privacy.telemetry}}</span></li>
+        <li>{{@icon:server}}<span>{{privacy.servers}}</span></li>
+        <li>{{@icon:image}}<span>{{privacy.media}}</span></li>
+        <li>{{@icon:keyboard}}<span>{{privacy.typing}}</span></li>
+        <li>{{@icon:link}}<span>{{privacy.links}}</span></li>
+        <li>{{@icon:key}}<span>{{privacy.token}}</span></li>
+      </ul>
+    </div>
+  </section>
+
+  <section id="customize" class="wrap section">
+    <div class="center narrow">
+      <h2>{{customize.title}}</h2>
+      <p class="section-lead">{{customize.text}}</p>
+    </div>
+    <div class="themes" data-reveal>
+      <div class="theme-picks" role="radiogroup" aria-label="{{customize.pick}}">{{@themepicks}}</div>
+      <figure class="window theme-view">
+        <div class="window-bar" aria-hidden="true"><i></i><i></i><i></i></div>
+        {{@themeimg}}
+      </figure>
+    </div>
+  </section>
+
+  <section id="languages" class="wrap section">
+    <div class="center narrow">
+      <h2>{{languages.title}}</h2>
+      <p class="section-lead">{{languages.text}}</p>
+    </div>
+    <ul class="chips" data-reveal>{{@langchips}}</ul>
+    <p class="center"><a class="btn ghost small" href="{{@repo}}/blob/main/docs/TRANSLATING.md">{{@icon:globe}}{{languages.cta}}</a></p>
+  </section>
+
+  <section id="download" class="wrap section">
+    <h2 class="center">{{download.title}}</h2>
+    <div class="dl" data-reveal>
+      <article class="card">
+        <span class="ico">{{@icon:monitor}}</span><h3>Linux</h3><p>{{download.linux}}</p>
+        <a class="btn primary small" href="{{@repo}}/releases">{{@icon:download}}{{download.button}}</a>
+      </article>
+      <article class="card">
+        <span class="ico">{{@icon:monitor}}</span><h3>Windows</h3><p>{{download.windows}}</p>
+        <a class="btn primary small" href="{{@repo}}/releases">{{@icon:download}}{{download.button}}</a>
+      </article>
+      <article class="card">
+        <span class="ico">{{@icon:phone}}</span><h3>Android</h3><p>{{download.android}}</p>
+        <a class="btn primary small" href="{{@repo}}/releases">{{@icon:download}}{{download.button}}</a>
+      </article>
+    </div>
+    <p class="note">{{download.note}}</p>
+    <p class="center links">
+      <a href="{{@repo}}/actions/workflows/build.yml">{{@icon:bolt}}{{download.actions}}</a>
+      <a href="{{@buildlink}}">{{@icon:code}}{{download.build}}</a>
+    </p>
+  </section>
+
+  <section class="wrap section tight">
+    <aside class="disclaimer" data-reveal>
+      <span class="ico warn">{{@icon:info}}</span>
+      <div><h3>{{disclaimer.title}}</h3><p>{{disclaimer.text}}</p></div>
+    </aside>
+  </section>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-row">
+    <a class="brand" href="{{@home}}"><img src="{{@root}}img/icon.svg" alt="" width="28" height="28"><span>Rostfrei</span></a>
+    <p>{{footer.license}} <a href="{{@repo}}">GitHub</a><br>{{footer.name}} {{footer.trademark}}</p>
+  </div>
+</footer>
+</body>
+</html>

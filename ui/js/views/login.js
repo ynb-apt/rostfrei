@@ -5,21 +5,26 @@ import { logoUrl } from '../appearance.js';
 import { icon } from '../icons.js';
 import { api, errorText } from '../api.js';
 import { on } from '../store.js';
+import { t, LANGUAGES, languageName, resolveLanguage } from '../i18n.js';
 
-export function renderLogin(root, { message } = {}) {
+/**
+ * language: aktuelle Spracheinstellung ('auto' oder ein Code);
+ * onLanguage(code) wird aufgerufen, wenn jemand eine andere Sprache wählt.
+ */
+export function renderLogin(root, { message, language = 'auto', onLanguage } = {}) {
   const errorEl = h('div.login-error', { role: 'alert', text: message || '' });
-  const setError = (t) => { errorEl.textContent = t || ''; };
+  const setError = (text) => { errorEl.textContent = text || ''; };
 
-  const webBtn = h('button.btn.primary.block', { type: 'button' }, icon('globe'), 'Mit Discord anmelden');
+  const webBtn = h('button.btn.primary.block', { type: 'button' }, icon('globe'), t('login.web'));
   const tokenInput = h('input.field', {
     type: 'password',
-    placeholder: 'Token einfügen',
+    placeholder: t('login.tokenPlaceholder'),
     autocomplete: 'off',
     spellcheck: 'false',
     autocapitalize: 'off',
-    'aria-label': 'Discord-Token',
+    'aria-label': t('login.tokenLabel'),
   });
-  const tokenBtn = h('button.btn', { type: 'submit' }, 'Anmelden');
+  const tokenBtn = h('button.btn', { type: 'submit' }, t('login.tokenSubmit'));
 
   let busy = false;
   const setBusy = (b, label) => {
@@ -33,19 +38,19 @@ export function renderLogin(root, { message } = {}) {
     if (busy) return;
     setError('');
     setBusy(true);
-    webBtn.lastChild.textContent = 'Anmeldefenster ist geöffnet …';
+    webBtn.lastChild.textContent = t('login.webOpen');
     try {
       await api.startWebLogin();
     } catch (err) {
       setError(errorText(err));
       setBusy(false);
-      webBtn.lastChild.textContent = 'Mit Discord anmelden';
+      webBtn.lastChild.textContent = t('login.web');
     }
   });
 
   const off = on('web-login', (res) => {
-    setBusy(false, 'Anmelden');
-    webBtn.lastChild.textContent = 'Mit Discord anmelden';
+    setBusy(false, t('login.tokenSubmit'));
+    webBtn.lastChild.textContent = t('login.web');
     if (res && !res.ok && res.error) setError(res.error);
   });
 
@@ -54,44 +59,52 @@ export function renderLogin(root, { message } = {}) {
       e.preventDefault();
       if (busy) return;
       const token = tokenInput.value.trim();
-      if (!token) return setError('Bitte einen Token einfügen.');
+      if (!token) return setError(t('login.tokenMissing'));
       setError('');
-      setBusy(true, 'Prüfe …');
+      setBusy(true, t('login.checking'));
       try {
         await api.loginToken(token);
         tokenInput.value = '';
       } catch (err) {
         setError(errorText(err));
-        setBusy(false, 'Anmelden');
+        setBusy(false, t('login.tokenSubmit'));
       }
     },
   },
     h('div.row', null, tokenInput, tokenBtn),
     h('details.help', null,
-      h('summary', { text: 'Wo finde ich meinen Token?' }),
+      h('summary', { text: t('login.tokenHelp') }),
       h('ol', null,
-        h('li', { text: 'Öffne discord.com/app am PC im Browser und melde dich an.' }),
-        h('li', { text: 'Entwicklerwerkzeuge öffnen (F12) → Reiter „Netzwerk“ / „Network“.' }),
-        h('li', { text: 'Seite neu laden, eine Anfrage an „api/v9/…“ anklicken.' }),
-        h('li', { text: 'Unter „Request Headers“ den Wert von „Authorization“ kopieren.' }),
+        h('li', { text: t('login.tokenStep1') }),
+        h('li', { text: t('login.tokenStep2') }),
+        h('li', { text: t('login.tokenStep3') }),
+        h('li', { text: t('login.tokenStep4') }),
       ),
-      h('p.hint', { text: 'Gib deinen Token niemals weiter – er gewährt vollen Zugriff auf dein Konto. Rostfrei speichert ihn nur lokal auf diesem Gerät.' }),
+      h('p.hint', { text: t('login.tokenWarning') }),
     ),
   );
+
+  // Sprache gleich hier wählbar – falls die erkannte nicht passt
+  const languageSelect = h('select.field', {
+    'aria-label': t('settings.language.title'),
+    onChange: () => { if (onLanguage) onLanguage(languageSelect.value); },
+  }, [['auto', t('settings.language.auto', { language: languageName(resolveLanguage('auto')) })], ...LANGUAGES]
+    .map(([code, name]) => h('option', { value: code, text: name, selected: code === language })));
 
   const card = h('div.login-card', null,
     h('div.login-head', null,
       h('img.app-logo', { src: logoUrl(), alt: '' }),
       h('h1', { text: 'Rostfrei' }),
-      h('p', { text: 'Schneller, datensparsamer Discord-Client' })),
+      h('p', { text: t('app.tagline') })),
     webBtn,
-    h('p.hint', { text: 'Öffnet die offizielle Discord-Anmeldeseite in einem abgeschotteten Fenster. Captcha, Zwei-Faktor und Passkeys funktionieren wie gewohnt.' }),
-    h('div.login-sep', { text: 'oder' }),
+    h('p.hint', { text: t('login.webHint') }),
+    h('div.login-sep', { text: t('login.or') }),
     form,
     errorEl,
     h('div.login-notice', null,
-      h('b', { text: 'Hinweis: ' }),
-      'Rostfrei ist ein inoffizieller Client. Discords Nutzungsbedingungen erlauben keine Drittanbieter-Clients – eine Sperre ist unwahrscheinlich, aber möglich. Rostfrei sendet keine Telemetrie und lädt keine Tracker.'),
+      h('b', { text: `${t('login.noticeLabel')} ` }),
+      t('login.notice')),
+    h('label.login-lang', null, icon('globe'), languageSelect),
   );
 
   root.replaceChildren(h('div.login', null, card));

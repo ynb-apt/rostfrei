@@ -47,6 +47,9 @@ pub struct Settings {
     pub show_embeds: bool,
     /// Vor dem Öffnen von Links mit abweichendem Text nachfragen
     pub confirm_links: bool,
+    /// Sprache der Oberfläche: `auto` (Systemsprache) oder ein Code wie `de`, `pt-BR`
+    pub language: String,
+    /// Discords Sprachcode (folgt der Oberflächensprache), z. B. `de`, `en-US`
     pub locale: String,
     /// Optional: überschreibt die Build-Nummer des Web-Clients
     pub build_number: Option<u64>,
@@ -77,7 +80,8 @@ impl Default for Settings {
             load_media: true,
             show_embeds: true,
             confirm_links: true,
-            locale: "de".into(),
+            language: "auto".into(),
+            locale: "en-US".into(),
             build_number: None,
         }
     }

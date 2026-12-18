@@ -7,14 +7,7 @@ import { logoUrl } from '../appearance.js';
 import { icon, channelIcon } from '../icons.js';
 import { store } from '../store.js';
 import { plainPreview } from '../markdown.js';
-
-const STATUS_TEXT = {
-  connected: 'Verbunden',
-  connecting: 'Verbinde …',
-  reconnecting: 'Verbindung unterbrochen',
-  offline: 'Offline',
-  logged_out: 'Abgemeldet',
-};
+import { t, tn } from '../i18n.js';
 
 const TEXT_KINDS = new Set([0, 5]);
 const topicCtx = { channelName: (id) => (store.channel(id) || {}).name || null };
@@ -37,7 +30,7 @@ function setBadge(holder, count) {
 }
 
 export function createSidebar({ onSelectGuild, onSelectChannel, onOpenSettings }) {
-  const rail = h('nav.rail', { 'aria-label': 'Server' });
+  const rail = h('nav.rail', { 'aria-label': t('sidebar.servers') });
   const title = h('div.title');
   const list = h('div.channel-list');
   const userbar = h('div.userbar');
@@ -52,7 +45,7 @@ export function createSidebar({ onSelectGuild, onSelectChannel, onOpenSettings }
   function renderRail() {
     clear(rail);
     railEls.clear();
-    rail.append(railItem('@me', 'Direktnachrichten', h('img.app-logo', { src: logoUrl(), alt: '' }), 'home'));
+    rail.append(railItem('@me', t('sidebar.dms'), h('img.app-logo', { src: logoUrl(), alt: '' }), 'home'));
     rail.append(h('div.rail-sep'));
     for (const g of store.guilds) {
       const url = guildIconUrl(g);
@@ -99,9 +92,9 @@ export function createSidebar({ onSelectGuild, onSelectChannel, onOpenSettings }
     clear(list);
     listEls.clear();
     if (gid === '@me') {
-      title.textContent = 'Direktnachrichten';
+      title.textContent = t('sidebar.dms');
       if (!store.me) list.append(h('div.list-empty', null, h('span.spinner')));
-      else if (!store.dms.length) list.append(h('div.list-empty', { text: 'Noch keine Direktnachrichten.' }));
+      else if (!store.dms.length) list.append(h('div.list-empty', { text: t('sidebar.noDms') }));
       for (const dm of store.dms) list.append(dmItem(dm));
       updateList();
       return;
@@ -114,7 +107,7 @@ export function createSidebar({ onSelectGuild, onSelectChannel, onOpenSettings }
       return;
     }
     if (!channels.length) {
-      list.append(h('div.list-empty', { text: 'Keine sichtbaren Kanäle.' }));
+      list.append(h('div.list-empty', { text: t('sidebar.noChannels') }));
       return;
     }
     let collapsed = false;
@@ -142,7 +135,7 @@ export function createSidebar({ onSelectGuild, onSelectChannel, onOpenSettings }
     const textual = TEXT_KINDS.has(c.kind);
     const el = h(`button.chan${textual ? '' : '.disabled'}${c.muted ? '.muted' : ''}`, {
       type: 'button',
-      title: textual ? (c.topic ? `${c.name} – ${plainPreview(c.topic, topicCtx, 200)}` : c.name) : 'Sprach-, Bühnen- und Forenkanäle werden noch nicht unterstützt',
+      title: textual ? (c.topic ? `${c.name} – ${plainPreview(c.topic, topicCtx, 200)}` : c.name) : t('sidebar.unsupportedChannel'),
       'aria-disabled': textual ? null : 'true',
       onClick: () => { if (textual) onSelectChannel(c.id); },
     },
@@ -158,7 +151,7 @@ export function createSidebar({ onSelectGuild, onSelectChannel, onOpenSettings }
     const avatar = dm.kind === 3
       ? avatarEl(groupIconUrl(dm), dm.name, dm.id)
       : avatarEl(userAvatarUrl(first, 64), dm.name, first ? first.id : dm.id);
-    const sub = dm.kind === 3 ? `${dm.recipients.length + 1} Mitglieder` : (first && first.bot ? 'Bot' : null);
+    const sub = dm.kind === 3 ? tn('sidebar.members', dm.recipients.length + 1) : (first && first.bot ? t('messages.tagBot') : null);
     const el = h(`button.chan.dm-item${dm.muted ? '.muted' : ''}`, { type: 'button', onClick: () => onSelectChannel(dm.id) },
       avatar,
       h('span.name', null, dm.name, sub ? h('span.sub', { text: sub }) : null));
@@ -189,8 +182,8 @@ export function createSidebar({ onSelectGuild, onSelectChannel, onOpenSettings }
       avatarEl(me ? userAvatarUrl(me, 64) : null, name, me ? me.id : 'x', 'sm'),
       h('div.who', null,
         h('b', { text: name }),
-        h('small', null, h(`span.dot.${state}`), STATUS_TEXT[state] || state)),
-      h('button.icon-btn', { type: 'button', title: 'Einstellungen', 'aria-label': 'Einstellungen', onClick: onOpenSettings }, icon('sliders')),
+        h('small', null, h(`span.dot.${state}`), t(`status.${state}`))),
+      h('button.icon-btn', { type: 'button', title: t('settings.title'), 'aria-label': t('settings.title'), onClick: onOpenSettings }, icon('sliders')),
     );
   }
 

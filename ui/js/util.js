@@ -1,5 +1,7 @@
 // Kleine Helfer: DOM-Aufbau ohne innerHTML, Discord-CDN-Adressen, Formate.
 
+import { t, dateFormat, relativeFormat, formatNumber } from './i18n.js';
+
 /**
  * Baut ein Element. `h('div.a.b', {onClick, text, style}, ...kinder)`
  * Texte werden immer als Textknoten eingefügt – nie als HTML.
@@ -156,10 +158,11 @@ export function compareIds(a, b) {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-const fmtTime = new Intl.DateTimeFormat('de-DE', { hour: '2-digit', minute: '2-digit' });
-const fmtDate = new Intl.DateTimeFormat('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' });
-const fmtDay = new Intl.DateTimeFormat('de-DE', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
-const fmtFull = new Intl.DateTimeFormat('de-DE', { dateStyle: 'full', timeStyle: 'short' });
+// Formate der aktuellen Sprache (i18n.js hält sie zwischengespeichert)
+const fmtTime = () => dateFormat({ timeStyle: 'short' });
+const fmtDate = () => dateFormat({ day: '2-digit', month: '2-digit', year: 'numeric' });
+const fmtDay = () => dateFormat({ weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+const fmtFull = () => dateFormat({ dateStyle: 'full', timeStyle: 'short' });
 
 function sameDay(a, b) {
   return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
@@ -169,37 +172,36 @@ export function formatMessageTime(date) {
   const now = new Date();
   const yesterday = new Date(now);
   yesterday.setDate(now.getDate() - 1);
-  if (sameDay(date, now)) return `Heute um ${fmtTime.format(date)}`;
-  if (sameDay(date, yesterday)) return `Gestern um ${fmtTime.format(date)}`;
-  return `${fmtDate.format(date)} ${fmtTime.format(date)}`;
+  if (sameDay(date, now)) return t('time.todayAt', { time: fmtTime().format(date) });
+  if (sameDay(date, yesterday)) return t('time.yesterdayAt', { time: fmtTime().format(date) });
+  return `${fmtDate().format(date)} ${fmtTime().format(date)}`;
 }
 
-export const formatClock = (d) => fmtTime.format(d);
-export const formatDay = (d) => fmtDay.format(d);
-export const formatFull = (d) => fmtFull.format(d);
+export const formatClock = (d) => fmtTime().format(d);
+export const formatDay = (d) => fmtDay().format(d);
+export const formatFull = (d) => fmtFull().format(d);
 export const isSameDay = sameDay;
 
-const rtf = new Intl.RelativeTimeFormat('de', { numeric: 'auto' });
 export function formatRelative(date) {
   const diff = (date.getTime() - Date.now()) / 1000;
   const units = [['year', 31536000], ['month', 2592000], ['week', 604800], ['day', 86400], ['hour', 3600], ['minute', 60], ['second', 1]];
   for (const [unit, secs] of units) {
-    if (Math.abs(diff) >= secs || unit === 'second') return rtf.format(Math.round(diff / secs), unit);
+    if (Math.abs(diff) >= secs || unit === 'second') return relativeFormat().format(Math.round(diff / secs), unit);
   }
   return '';
 }
 
 export function formatTimestamp(date, style) {
   const opts = {
-    t: { hour: '2-digit', minute: '2-digit' },
-    T: { hour: '2-digit', minute: '2-digit', second: '2-digit' },
+    t: { timeStyle: 'short' },
+    T: { timeStyle: 'medium' },
     d: { day: '2-digit', month: '2-digit', year: 'numeric' },
     D: { day: 'numeric', month: 'long', year: 'numeric' },
-    f: { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' },
-    F: { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' },
+    f: { dateStyle: 'long', timeStyle: 'short' },
+    F: { dateStyle: 'full', timeStyle: 'short' },
   };
   if (style === 'R') return formatRelative(date);
-  return new Intl.DateTimeFormat('de-DE', opts[style] || opts.f).format(date);
+  return dateFormat(opts[style] || opts.f).format(date);
 }
 
 export function formatBytes(n) {
@@ -207,7 +209,8 @@ export function formatBytes(n) {
   const units = ['B', 'KB', 'MB', 'GB'];
   let i = 0;
   while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
-  return `${n.toFixed(i === 0 ? 0 : 1).replace('.', ',')} ${units[i]}`;
+  const digits = i === 0 ? 0 : 1;
+  return `${formatNumber(n, { minimumFractionDigits: digits, maximumFractionDigits: digits })} ${units[i]}`;
 }
 
 export function colorHex(int) {

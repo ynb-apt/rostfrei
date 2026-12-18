@@ -3,6 +3,7 @@
 
 import { h, emojiUrl, colorHex, formatTimestamp, formatFull, settingsRef } from './util.js';
 import { icon } from './icons.js';
+import { t } from './i18n.js';
 
 /**
  * ctx: {
@@ -43,7 +44,7 @@ function parseBlocks(text, ctx, allowQuote, frag) {
 
 function codeBlock(code, lang) {
   const content = code.replace(/^\n+/, '').replace(/\n+$/, '');
-  const copyBtn = h('button.icon-btn.copy', { title: 'Code kopieren', type: 'button', dataset: { copy: content } }, icon('copy'));
+  const copyBtn = h('button.icon-btn.copy', { title: t('markdown.copyCode'), type: 'button', dataset: { copy: content } }, icon('copy'));
   return h('pre.codeblock', null, lang ? h('span.lang', { text: lang }) : null, copyBtn, h('code', { text: content }));
 }
 
@@ -192,12 +193,12 @@ function build(name, m, ctx, depth, rest) {
       return link(m[2], inner(m[1]), true);
     case 'user': {
       const id = m[1];
-      const name = (ctx.mentionNames && ctx.mentionNames[id]) || (ctx.userName && ctx.userName(id)) || 'Unbekannt';
+      const name = (ctx.mentionNames && ctx.mentionNames[id]) || (ctx.userName && ctx.userName(id)) || t('common.unknown');
       return h(`span.mention${id === ctx.meId ? '.me' : ''}`, { text: `@${name}` });
     }
     case 'role': {
       const role = ctx.roles && ctx.roles[m[1]];
-      const el = h('span.mention', { text: `@${role ? role.name : 'gelöschte Rolle'}` });
+      const el = h('span.mention', { text: `@${role ? role.name : t('markdown.deletedRole')}` });
       if (role && role.color) {
         const hex = colorHex(role.color);
         el.style.color = hex;
@@ -235,7 +236,7 @@ function build(name, m, ctx, depth, rest) {
     case 'everyone':
       return h('span.mention', { text: `@${m[1]}` });
     case 'spoiler':
-      return h('span.spoiler', { role: 'button', title: 'Spoiler anzeigen' }, inner(m[1]));
+      return h('span.spoiler', { role: 'button', title: t('markdown.showSpoiler') }, inner(m[1]));
     case 'strong':
       return h('strong', null, inner(m[1]));
     case 'underline':
@@ -286,8 +287,8 @@ export function plainPreview(text, ctx = {}, max = 120) {
   if (!text) return '';
   let s = text
     .replace(/```[\s\S]*?```/g, '[Code]')
-    .replace(/<@!?(\d+)>/g, (_, id) => '@' + ((ctx.mentionNames && ctx.mentionNames[id]) || 'Unbekannt'))
-    .replace(/<@&(\d+)>/g, (_, id) => '@' + ((ctx.roles && ctx.roles[id] && ctx.roles[id].name) || 'Rolle'))
+    .replace(/<@!?(\d+)>/g, (_, id) => '@' + ((ctx.mentionNames && ctx.mentionNames[id]) || t('common.unknown')))
+    .replace(/<@&(\d+)>/g, (_, id) => '@' + ((ctx.roles && ctx.roles[id] && ctx.roles[id].name) || t('markdown.deletedRole')))
     .replace(/<#(\d+)>/g, (_, id) => '#' + ((ctx.channelName && ctx.channelName(id)) || 'kanal'))
     .replace(/<a?:(\w+):\d+>/g, ':$1:')
     .replace(/<t:(-?\d+)(?::[tTdDfFR])?>/g, (_, t) => formatTimestamp(new Date(Number(t) * 1000), 'f'))

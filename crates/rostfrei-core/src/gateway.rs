@@ -14,6 +14,7 @@ use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::tungstenite::{self, Message};
 
+use crate::i18n::{tr, trf};
 use crate::ClientInfo;
 
 pub const GATEWAY_URL: &str = "wss://gateway.discord.gg";
@@ -261,7 +262,7 @@ impl Gateway {
 
         let mut request = match url.into_client_request() {
             Ok(r) => r,
-            Err(e) => return Outcome::reconnect(format!("Ungültige Gateway-URL: {e}"), false),
+            Err(e) => return Outcome::reconnect(trf("core.gateway.badUrl", &[("detail", &e)]), false),
         };
         if let Ok(ua) = HeaderValue::from_str(&self.info.user_agent) {
             request.headers_mut().insert("User-Agent", ua);
@@ -277,8 +278,8 @@ impl Gateway {
         .await;
         let ws = match connected {
             Ok(Ok((ws, _))) => ws,
-            Ok(Err(e)) => return Outcome::reconnect(format!("Verbindung fehlgeschlagen: {e}"), true),
-            Err(_) => return Outcome::reconnect("Zeitüberschreitung beim Verbinden", true),
+            Ok(Err(e)) => return Outcome::reconnect(trf("core.gateway.connectFailed", &[("detail", &e)]), true),
+            Err(_) => return Outcome::reconnect(tr("core.gateway.connectTimeout"), true),
         };
         let (mut sink, mut stream) = ws.split();
         let mut inflater = Inflater::new();
@@ -291,8 +292,8 @@ impl Gateway {
         .await
         {
             Ok(Some(v)) if v["op"] == 10 => v,
-            Ok(_) => return Outcome::reconnect("Kein Hello vom Gateway", true),
-            Err(_) => return Outcome::reconnect("Zeitüberschreitung (Hello)", true),
+            Ok(_) => return Outcome::reconnect(tr("core.gateway.noHello"), true),
+            Err(_) => return Outcome::reconnect(tr("core.gateway.helloTimeout"), true),
         };
         let interval_ms = hello["d"]["heartbeat_interval"]
             .as_u64()
@@ -308,7 +309,7 @@ impl Gateway {
             None => self.identify_payload(),
         };
         if sink.send(Message::text(first.to_string())).await.is_err() {
-            return Outcome::reconnect("Senden fehlgeschlagen", true);
+            return Outcome::reconnect(tr("core.gateway.sendFailed"), true);
         }
 
         // 3) Hauptschleife
@@ -326,14 +327,14 @@ impl Gateway {
                         let _ = sink.send(close_frame(4000, "zombie")).await;
                         return Outcome::Reconnect {
                             code: None, resumable: true, was_ready,
-                            reason: "Keine Antwort auf Heartbeat".into(),
+                            reason: tr("core.gateway.noHeartbeatAck"),
                             delay: Some(Duration::from_millis(500)),
                         };
                     }
                     let hb = json!({"op": 1, "d": *seq});
                     if sink.send(Message::text(hb.to_string())).await.is_err() {
                         return Outcome::Reconnect { code: None, resumable: true, was_ready,
-                            reason: "Heartbeat fehlgeschlagen".into(), delay: None };
+                            reason: tr("core.gateway.heartbeatFailed"), delay: None };
                     }
                     awaiting_ack = true;
                 }
@@ -346,16 +347,16 @@ impl Gateway {
                             Err(e) => {
                                 let _ = sink.send(close_frame(4000, "inflate")).await;
                                 return Outcome::Reconnect { code: None, resumable: false, was_ready,
-                                    reason: format!("Dekompression fehlgeschlagen: {e}"), delay: None };
+                                    reason: trf("core.gateway.decompressFailed", &[("detail", &e)]), delay: None };
                             }
                         },
                         Some(Ok(Message::Text(t))) => t.to_string(),
                         Some(Ok(Message::Close(frame))) => return close_outcome(frame, was_ready),
                         Some(Ok(_)) => continue,
                         Some(Err(e)) => return Outcome::Reconnect { code: None, resumable: true, was_ready,
-                            reason: format!("Verbindungsfehler: {e}"), delay: None },
+                            reason: trf("core.gateway.connectionError", &[("detail", &e)]), delay: None },
                         None => return Outcome::Reconnect { code: None, resumable: true, was_ready,
-                            reason: "Verbindung geschlossen".into(), delay: None },
+                            reason: tr("core.gateway.closed"), delay: None },
                     };
 
                     let mut payload: Value = match serde_json::from_str(&text) {
@@ -392,13 +393,13 @@ impl Gateway {
                         Some(7) => {
                             let _ = sink.send(close_frame(4000, "reconnect")).await;
                             return Outcome::Reconnect { code: None, resumable: true, was_ready,
-                                reason: "Server verlangt Neuverbindung".into(), delay: Some(Duration::from_millis(250)) };
+                                reason: tr("core.gateway.reconnectRequested"), delay: Some(Duration::from_millis(250)) };
                         }
                         Some(9) => {
                             let resumable = payload["d"].as_bool().unwrap_or(false);
                             let _ = sink.send(close_frame(4000, "invalid session")).await;
                             return Outcome::Reconnect { code: None, resumable, was_ready: false,
-                                reason: "Sitzung ungültig".into(),
+                                reason: tr("core.gateway.invalidSession"),
                                 delay: Some(Duration::from_millis(1000 + fastrand::u64(0..4000))) };
                         }
                         Some(11) => awaiting_ack = false,
@@ -410,7 +411,7 @@ impl Gateway {
                     Some(Command::Send(v)) => {
                         if sink.send(Message::text(v.to_string())).await.is_err() {
                             return Outcome::Reconnect { code: None, resumable: true, was_ready,
-                                reason: "Senden fehlgeschlagen".into(), delay: None };
+                                reason: tr("core.gateway.sendFailed"), delay: None };
                         }
                     }
                     Some(Command::Shutdown) | None => {
@@ -451,7 +452,7 @@ fn close_outcome(frame: Option<CloseFrame>, was_ready: bool) -> Outcome {
         .as_ref()
         .map(|f| f.reason.to_string())
         .filter(|r| !r.is_empty())
-        .unwrap_or_else(|| format!("Gateway geschlossen ({code})"));
+        .unwrap_or_else(|| trf("core.gateway.closedCode", &[("code", &code)]));
     match code {
         4004 => Outcome::AuthFailed,
         4010..=4014 => Outcome::Fatal(code, reason),

@@ -2,6 +2,7 @@
 
 import { h, clear, isTouch, isNarrow } from '../util.js';
 import { icon } from '../icons.js';
+import { t } from '../i18n.js';
 
 const root = () => document.getElementById('overlay-root');
 let escHandlers = [];
@@ -64,7 +65,7 @@ export function modal({ title, wide = false, body, footer, onClose }) {
   const card = h(`div.modal${wide ? '.wide' : ''}`, { role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
     h('div.modal-head', null,
       h('h2', { text: title }),
-      h('button.icon-btn', { title: 'Schließen', type: 'button', onClick: () => close() }, icon('x'))),
+      h('button.icon-btn', { title: t('common.close'), type: 'button', onClick: () => close() }, icon('x'))),
   );
   const overlay = h('div.overlay', {
     onMousedown: (e) => { if (e.target === overlay) close(); },
@@ -82,7 +83,7 @@ export function modal({ title, wide = false, body, footer, onClose }) {
   return api;
 }
 
-export function confirmDialog({ title, text, detail, confirmLabel = 'OK', danger = false }) {
+export function confirmDialog({ title, text, detail, confirmLabel = t('common.ok'), danger = false }) {
   return new Promise((resolve) => {
     let result = false;
     modal({
@@ -90,7 +91,7 @@ export function confirmDialog({ title, text, detail, confirmLabel = 'OK', danger
       onClose: () => resolve(result),
       body: () => h('div', null, text ? h('p', { text }) : null, detail ? h('div.url-box', { text: detail }) : null),
       footer: ({ close }) => [
-        h('button.btn.ghost', { type: 'button', text: 'Abbrechen', onClick: () => close() }),
+        h('button.btn.ghost', { type: 'button', text: t('common.cancel'), onClick: () => close() }),
         h(`button.btn.${danger ? 'danger' : 'primary'}`, {
           type: 'button',
           text: confirmLabel,
@@ -108,7 +109,7 @@ export function confirmDialog({ title, text, detail, confirmLabel = 'OK', danger
 export function menu({ items, quick = null, onQuick = null, anchor = null, onClose }) {
   const list = h('div', null,
     quick && quick.length ? h('div.quick', null, quick.map((em) =>
-      h('button', { type: 'button', text: em, title: `Mit ${em} reagieren`, onClick: () => { close(); onQuick(em); } }))) : null,
+      h('button', { type: 'button', text: em, title: t('chat.reactWith', { emoji: em }), onClick: () => { close(); onQuick(em); } }))) : null,
     items.filter(Boolean).map((it) =>
       h(`button.menu-item${it.danger ? '.danger' : ''}`, { type: 'button', onClick: () => { close(); it.action(); } },
         it.icon ? icon(it.icon) : null, it.label)),
@@ -146,10 +147,10 @@ export function lightbox(src, { originalUrl, onOpenExternal } = {}) {
     img,
     h('div.lb-actions', null,
       originalUrl && onOpenExternal ? h('button.icon-btn', {
-        type: 'button', title: 'Im Browser öffnen',
+        type: 'button', title: t('link.openInBrowser'),
         onClick: (e) => { e.stopPropagation(); onOpenExternal(originalUrl); },
       }, icon('external')) : null,
-      h('button.icon-btn', { type: 'button', title: 'Schließen', onClick: () => close() }, icon('x'))));
+      h('button.icon-btn', { type: 'button', title: t('common.close'), onClick: () => close() }, icon('x'))));
   close = mount(overlay);
   return close;
 }

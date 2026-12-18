@@ -41,7 +41,7 @@ pub async fn set_app_icon(
     png: Option<String>,
 ) -> Result<IconResult, String> {
     if icon != CUSTOM_ICON && !VARIANTS.contains(&icon.as_str()) {
-        return Err("Unbekanntes App-Icon.".into());
+        return Err(rostfrei_core::i18n::tr("core.icon.unknown"));
     }
     let custom = png.as_deref().map(decode_png).transpose()?;
     platform::apply(&app, &window, &icon, custom).await
@@ -49,13 +49,13 @@ pub async fn set_app_icon(
 
 fn decode_png(b64: &str) -> Result<Vec<u8>, String> {
     if b64.len() > MAX_PNG / 3 * 4 + 4 {
-        return Err("Das Bild ist zu groß.".into());
+        return Err(rostfrei_core::i18n::tr("core.icon.tooLarge"));
     }
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(b64.trim())
-        .map_err(|_| "Ungültige Bilddaten.".to_string())?;
+        .map_err(|_| rostfrei_core::i18n::tr("core.icon.badData"))?;
     if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        return Err("Das Icon muss ein PNG-Bild sein.".into());
+        return Err(rostfrei_core::i18n::tr("core.icon.notPng"));
     }
     Ok(bytes)
 }
@@ -129,14 +129,14 @@ mod platform {
     ) -> Result<IconResult, String> {
         if let Some(png) = custom {
             if icon != CUSTOM_ICON {
-                return Err("Ein eigenes Bild gehört zum Icon „Eigenes“.".into());
+                return Err(rostfrei_core::i18n::tr("core.icon.customOnly"));
             }
             decode(&png).ok_or("Das Bild konnte nicht gelesen werden.")?;
             let path = custom_path(app).ok_or("Kein Datenordner gefunden.")?;
             if let Some(dir) = path.parent() {
                 fs::create_dir_all(dir).map_err(|e| e.to_string())?;
             }
-            fs::write(&path, &png).map_err(|e| format!("Bild konnte nicht gespeichert werden: {e}"))?;
+            fs::write(&path, &png).map_err(|e| rostfrei_core::i18n::trf("core.icon.saveFailed", &[("detail", &e)]))?;
         }
         let png = icon_png(app, icon).ok_or("Es ist noch kein eigenes Bild gespeichert.")?;
         let image = decode(&png).ok_or("Das Bild konnte nicht gelesen werden.")?;
@@ -288,7 +288,7 @@ mod platform {
         custom: Option<Vec<u8>>,
     ) -> Result<IconResult, String> {
         if icon == CUSTOM_ICON {
-            let png = custom.ok_or("Bitte wähle zuerst ein Bild aus.")?;
+            let png = custom.ok_or_else(|| rostfrei_core::i18n::tr("core.icon.chooseImage"))?;
             let ok = call_activity(window, move |env, activity| {
                 let bytes = env.byte_array_from_slice(&png)?;
                 let label = env.new_string("Rostfrei")?;
@@ -297,7 +297,7 @@ mod platform {
             })
             .await?;
             if !ok {
-                return Err("Dein Startbildschirm unterstützt keine Verknüpfungen mit eigenem Bild.".into());
+                return Err(rostfrei_core::i18n::tr("core.icon.noShortcuts"));
             }
             return Ok(IconResult { shortcut: true, ..Default::default() });
         }
@@ -308,7 +308,7 @@ mod platform {
         })
         .await?;
         if !ok {
-            return Err("Unbekanntes App-Icon.".into());
+            return Err(rostfrei_core::i18n::tr("core.icon.unknown"));
         }
         Ok(IconResult { pending: true, ..Default::default() })
     }
@@ -334,7 +334,7 @@ mod platform {
             .map_err(|e| e.to_string())?;
         match tokio::time::timeout(Duration::from_secs(5), rx).await {
             Ok(Ok(result)) => result,
-            _ => Err("Android hat nicht rechtzeitig geantwortet.".into()),
+            _ => Err(rostfrei_core::i18n::tr("core.icon.androidTimeout")),
         }
     }
 }
@@ -346,7 +346,7 @@ mod platform {
     use super::IconResult;
 
     pub async fn apply(_: &AppHandle, _: &WebviewWindow, _: &str, _: Option<Vec<u8>>) -> Result<IconResult, String> {
-        Err("Auf diesem System lässt sich das App-Icon nicht ändern.".into())
+        Err(rostfrei_core::i18n::tr("core.icon.unsupported"))
     }
 }
 

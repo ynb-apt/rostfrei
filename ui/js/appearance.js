@@ -3,27 +3,25 @@
 // CSP); Bilder und Schriften kommen aus dem lokalen Speicher (assets.js).
 
 import { getAsset, putAsset, deleteAsset, assetBlob } from './assets.js';
+import { t } from './i18n.js';
 
 // ------------------------------------------------------------------ Vorlagen
 
-/** Eingebaute Designs: `builtin` = Farben stehen in app.css, sonst berechnet. */
+/** Eingebaute Designs: `builtin` = Farben stehen in app.css, sonst berechnet. Namen: theme.<id> in den Sprachdateien. */
 export const THEMES = [
-  { id: 'dark', name: 'Rost', builtin: true, accent: '#e8590c', preview: ['#131110', '#1a1716', '#211d1b', '#eee8e3'] },
-  { id: 'light', name: 'Hell', builtin: true, light: true, accent: '#e8590c', preview: ['#e6e0da', '#f1ece7', '#fbf9f7', '#1f1a17'] },
-  { id: 'amoled', name: 'AMOLED', builtin: true, accent: '#e8590c', preview: ['#000000', '#000000', '#000000', '#ece6e1'] },
-  { id: 'forest', name: 'Wald', base: '#16231e', text: '#e1eee7', accent: '#2fb37f' },
-  { id: 'midnight', name: 'Mitternacht', base: '#171b2d', text: '#e2e6f6', accent: '#5c7cfa' },
-  { id: 'fjord', name: 'Fjord', base: '#272d38', text: '#e5e9f0', accent: '#81b8d0' },
-  { id: 'lavender', name: 'Lavendel', base: '#201a2b', text: '#ece6f7', accent: '#b197fc' },
-  { id: 'sepia', name: 'Sepia', base: '#f4ecdb', text: '#3b2f22', accent: '#b5621b', light: true },
-  { id: 'custom', name: 'Eigenes' },
+  { id: 'dark', builtin: true, accent: '#e8590c', preview: ['#131110', '#1a1716', '#211d1b', '#eee8e3'] },
+  { id: 'light', builtin: true, light: true, accent: '#e8590c', preview: ['#e6e0da', '#f1ece7', '#fbf9f7', '#1f1a17'] },
+  { id: 'amoled', builtin: true, accent: '#e8590c', preview: ['#000000', '#000000', '#000000', '#ece6e1'] },
+  { id: 'forest', base: '#16231e', text: '#e1eee7', accent: '#2fb37f' },
+  { id: 'midnight', base: '#171b2d', text: '#e2e6f6', accent: '#5c7cfa' },
+  { id: 'fjord', base: '#272d38', text: '#e5e9f0', accent: '#81b8d0' },
+  { id: 'lavender', base: '#201a2b', text: '#ece6f7', accent: '#b197fc' },
+  { id: 'sepia', base: '#f4ecdb', text: '#3b2f22', accent: '#b5621b', light: true },
+  { id: 'custom' },
 ];
 
-/** Muss zu tools/icon-variants.py und src-tauri/src/app_icon.rs passen. */
-export const ICON_VARIANTS = [
-  ['rost', 'Rost'], ['wald', 'Wald'], ['ozean', 'Ozean'], ['lavendel', 'Lavendel'],
-  ['kirsche', 'Kirsche'], ['gold', 'Gold'], ['nacht', 'Nacht'], ['hell', 'Hell'],
-];
+/** Muss zu tools/icon-variants.py und src-tauri/src/app_icon.rs passen. Namen: icon.<id>. */
+export const ICON_VARIANTS = ['rost', 'wald', 'ozean', 'lavendel', 'kirsche', 'gold', 'nacht', 'hell'];
 
 const SYSTEM_FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", Ubuntu, Cantarell, sans-serif';
 const FONT_STACKS = {
@@ -34,10 +32,8 @@ const FONT_STACKS = {
   rounded: 'Nunito, "Varela Round", Quicksand, Comfortaa, "Arial Rounded MT Bold", ui-rounded, ' + SYSTEM_FONT,
 };
 
-export const FONT_CHOICES = [
-  ['system', 'System'], ['serif', 'Serifen'], ['mono', 'Monospace'], ['readable', 'Gut lesbar'],
-  ['rounded', 'Abgerundet'], ['installed', 'Installierte Schrift …'], ['file', 'Aus Datei …'],
-];
+/** Namen: font.<id> in den Sprachdateien. */
+export const FONT_CHOICES = ['system', 'serif', 'mono', 'readable', 'rounded', 'installed', 'file'];
 
 const CUSTOM_FONT = 'Rostfrei Eigene Schrift';
 const MAX_CSS = 100000;
@@ -153,11 +149,11 @@ function loadStoredFont() {
 
 /** Schriftdatei übernehmen (TTF, OTF, WOFF, WOFF2) und lokal speichern. */
 export async function setFontFile(file) {
-  if (file.size > 15 * 1024 * 1024) throw new Error('Die Schriftdatei ist zu groß (höchstens 15 MB).');
+  if (file.size > 15 * 1024 * 1024) throw new Error(t('error.fontTooLarge'));
   try {
     await useFontData(await file.arrayBuffer());
   } catch {
-    throw new Error('Diese Datei ist keine lesbare Schrift (TTF, OTF, WOFF oder WOFF2).');
+    throw new Error(t('error.fontInvalid'));
   }
   fontRequested = true;
   await putAsset('font', file, file.name);
@@ -218,7 +214,7 @@ async function decodeImage(file) {
     await img.decode();
   } catch {
     URL.revokeObjectURL(url);
-    throw new Error('Dieses Bild kann Rostfrei nicht lesen.');
+    throw new Error(t('error.imageUnreadable'));
   }
   return { source: img, width: img.naturalWidth, height: img.naturalHeight, done: () => URL.revokeObjectURL(url) };
 }
@@ -227,7 +223,7 @@ async function decodeImage(file) {
 async function drawImage(file, w, h, mode) {
   const img = await decodeImage(file);
   try {
-    if (!img.width || !img.height) throw new Error('Dieses Bild ist leer.');
+    if (!img.width || !img.height) throw new Error(t('error.imageEmpty'));
     let tw = w;
     let th = h;
     if (mode === 'fit') {
@@ -256,7 +252,7 @@ async function drawImage(file, w, h, mode) {
 
 function canvasBlob(canvas, type, quality) {
   return new Promise((resolve, reject) => {
-    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('Das Bild konnte nicht umgewandelt werden.'))), type, quality);
+    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error(t('error.imageConvert')))), type, quality);
   });
 }
 
@@ -338,7 +334,7 @@ export function computeLook(s) {
     vars['--bg-filter'] = blur > 0 ? `blur(${blur}px)` : 'none';
     vars['--dim-rgb'] = light ? '255 255 255' : '0 0 0';
   }
-  const logo = ICON_VARIANTS.some(([v]) => v === s.appIcon) ? `img/icons/${s.appIcon}.svg` : 'img/logo.svg';
+  const logo = ICON_VARIANTS.includes(s.appIcon) ? `img/icons/${s.appIcon}.svg` : 'img/logo.svg';
   return { theme, scheme: light ? 'light' : 'dark', vars, bg, compact: !!s.compact, logo };
 }
 
@@ -416,9 +412,9 @@ export function importDesign(text) {
   try {
     data = JSON.parse(text);
   } catch {
-    throw new Error('Das ist kein gültiges Design (kein JSON).');
+    throw new Error(t('error.designNotJson'));
   }
-  if (!data || data.format !== 'rostfrei-design') throw new Error('Das ist kein Rostfrei-Design.');
+  if (!data || data.format !== 'rostfrei-design') throw new Error(t('error.designWrongFormat'));
   const out = {};
   for (const [key, type] of Object.entries(DESIGN_KEYS)) {
     if (typeof data[key] === type) out[key] = data[key];

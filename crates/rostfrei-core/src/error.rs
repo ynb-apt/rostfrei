@@ -1,29 +1,51 @@
+use std::fmt;
+
 use serde_json::Value;
-use thiserror::Error;
 
-#[derive(Debug, Error)]
+use crate::i18n::{tr, trf};
+
+/// Fehler des Kerns. Die Meldungen erscheinen in der gewählten Sprache (siehe [`crate::i18n`]).
+#[derive(Debug)]
 pub enum Error {
-    #[error("Netzwerkfehler: {0}")]
-    Network(#[from] reqwest::Error),
-
-    #[error("{message}")]
+    Network(reqwest::Error),
     Api {
         status: u16,
         code: i64,
         message: String,
     },
-
-    #[error("Nicht angemeldet oder Token ungültig")]
     Unauthorized,
-
-    #[error("Zu viele Anfragen – bitte {0:.0} s warten")]
     RateLimited(f64),
-
-    #[error("Ungültige Eingabe: {0}")]
     Invalid(String),
-
-    #[error("{0}")]
     Other(String),
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let text = match self {
+            Error::Network(e) => trf("core.error.network", &[("detail", e)]),
+            Error::Api { message, .. } => message.clone(),
+            Error::Unauthorized => tr("core.error.unauthorized"),
+            Error::RateLimited(secs) => trf("core.error.rateLimited", &[("seconds", &format!("{secs:.0}"))]),
+            Error::Invalid(detail) => trf("core.error.invalid", &[("detail", detail)]),
+            Error::Other(message) => message.clone(),
+        };
+        f.write_str(&text)
+    }
+}
+
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Error::Network(e) => Some(e),
+            _ => None,
+        }
+    }
+}
+
+impl From<reqwest::Error> for Error {
+    fn from(e: reqwest::Error) -> Self {
+        Error::Network(e)
+    }
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -35,26 +57,25 @@ impl Error {
             return Error::Api {
                 status,
                 code: -1,
-                message: "Discord verlangt ein Captcha. Bitte nutze die Anmeldung im Browserfenster."
-                    .into(),
+                message: tr("core.error.captcha"),
             };
         }
         let code = body["code"].as_i64().unwrap_or(0);
         let detail = first_error_message(&body["errors"]);
         let message = match code {
-            50001 => "Kein Zugriff auf diesen Kanal.".to_string(),
-            50013 => "Dafür fehlt dir die Berechtigung.".to_string(),
-            50006 => "Leere Nachrichten können nicht gesendet werden.".to_string(),
-            50007 => "Diesem Nutzer können keine Nachrichten gesendet werden.".to_string(),
-            50008 => "In diesem Kanal können keine Nachrichten gesendet werden.".to_string(),
-            20016 | 20028 => "Langsamer Modus aktiv – bitte kurz warten.".to_string(),
-            40002 => "Discord verlangt, dass du dein Konto verifizierst (im Browser).".to_string(),
-            40005 | 40006 => "Die Datei ist zu groß.".to_string(),
-            10003 => "Kanal nicht gefunden.".to_string(),
-            10008 => "Nachricht nicht gefunden.".to_string(),
+            50001 => tr("core.error.noAccess"),
+            50013 => tr("core.error.noPermission"),
+            50006 => tr("core.error.emptyMessage"),
+            50007 => tr("core.error.cannotMessageUser"),
+            50008 => tr("core.error.cannotSendHere"),
+            20016 | 20028 => tr("core.error.slowmode"),
+            40002 => tr("core.error.verifyAccount"),
+            40005 | 40006 => tr("core.error.fileTooLarge"),
+            10003 => tr("core.error.unknownChannel"),
+            10008 => tr("core.error.unknownMessage"),
             _ => detail
                 .or_else(|| body["message"].as_str().map(str::to_string))
-                .unwrap_or_else(|| format!("Discord-Fehler (HTTP {status})")),
+                .unwrap_or_else(|| trf("core.error.discord", &[("status", &status)])),
         };
         Error::Api {
             status,
@@ -94,6 +115,6 @@ mod tests {
     #[test]
     fn captcha_is_explained() {
         let body = json!({"captcha_key": ["captcha-required"], "captcha_sitekey": "x"});
-        assert!(Error::from_api(400, &body).to_string().contains("Captcha"));
+        assert!(Error::from_api(400, &body).to_string().to_lowercase().contains("captcha"));
     }
 }

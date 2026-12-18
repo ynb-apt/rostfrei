@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 
 use crate::snowflake;
 use crate::util::encode_path_segment;
+use crate::i18n::{tr, trf};
 use crate::{ClientInfo, Error, Result};
 
 pub const API_BASE: &str = "https://discord.com/api/v9";
@@ -179,14 +180,14 @@ impl Http {
     pub async fn send_message(&self, channel_id: &str, msg: OutgoingMessage) -> Result<Value> {
         check_id(channel_id)?;
         if msg.content.trim().is_empty() && msg.files.is_empty() {
-            return Err(Error::Invalid("Leere Nachricht".into()));
+            return Err(Error::Invalid(tr("core.error.messageEmpty")));
         }
         if msg.content.chars().count() > 4000 {
-            return Err(Error::Invalid("Nachricht zu lang (max. 4000 Zeichen)".into()));
+            return Err(Error::Invalid(tr("core.error.messageTooLong")));
         }
         let total: usize = msg.files.iter().map(|f| f.data.len()).sum();
         if total > MAX_UPLOAD_BYTES {
-            return Err(Error::Invalid("Anhänge sind zusammen größer als 10 MB".into()));
+            return Err(Error::Invalid(tr("core.error.attachmentsTooLarge")));
         }
 
         let mut payload = json!({
@@ -280,7 +281,7 @@ impl Http {
         check_id(channel_id)?;
         check_id(message_id)?;
         if emoji.is_empty() || emoji.len() > 100 {
-            return Err(Error::Invalid("Ungültiges Emoji".into()));
+            return Err(Error::Invalid(tr("core.error.invalidEmoji")));
         }
         let path = format!(
             "/channels/{channel_id}/messages/{message_id}/reactions/{}/@me",
@@ -295,6 +296,6 @@ fn check_id(id: &str) -> Result<()> {
     if snowflake::is_valid(id) {
         Ok(())
     } else {
-        Err(Error::Invalid(format!("Ungültige ID: {id:.30}")))
+        Err(Error::Invalid(trf("core.error.invalidId", &[("id", &format!("{id:.30}"))])))
     }
 }

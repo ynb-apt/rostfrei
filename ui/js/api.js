@@ -1,9 +1,11 @@
 // Brücke zum Rust-Kern. Die Oberfläche selbst macht keine Netzwerkanfragen
 // (bis auf Bilder von Discords CDN, per CSP eingeschränkt).
 
+import { t as tr } from './i18n.js';
+
 function tauri() {
   const t = window.__TAURI__;
-  if (!t) throw new Error('Tauri-API nicht verfügbar');
+  if (!t) throw new Error('Tauri API not available');
   return t;
 }
 
@@ -36,6 +38,8 @@ export const api = {
   setReaction: (channelId, messageId, emoji, add) => invoke('set_reaction', { channelId, messageId, emoji, add }),
   sendTyping: (channelId) => invoke('send_typing', { channelId }),
   getSettings: () => invoke('get_settings'),
+  /** Texte für Meldungen des Rust-Kerns in der gewählten Sprache (Schlüssel core.*) */
+  setLanguage: (strings) => invoke('set_language', { strings }),
   saveSettings: (settings) => invoke('save_settings', { settings }),
   requestNotificationPermission: () => invoke('request_notification_permission'),
   openExternal: (url) => invoke('open_external', { url }),
@@ -45,7 +49,7 @@ export const api = {
 
 /** Fehlermeldung aus einem abgelehnten invoke() lesbar machen. */
 export function errorText(err) {
-  if (!err) return 'Unbekannter Fehler';
+  if (!err) return tr('error.unknown');
   if (typeof err === 'string') return err;
   return err.message || String(err);
 }

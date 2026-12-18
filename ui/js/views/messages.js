@@ -7,6 +7,7 @@ import {
 import { icon } from '../icons.js';
 import { renderMarkdown, isEmojiOnly, plainPreview } from '../markdown.js';
 import { store } from '../store.js';
+import { t, tn } from '../i18n.js';
 
 const GROUP_WINDOW_MS = 7 * 60 * 1000;
 const IMAGE_EXT = /\.(png|jpe?g|gif|webp|avif|bmp)$/i;
@@ -19,20 +20,20 @@ export function messageDate(m) {
 }
 
 const SYSTEM_TYPES = {
-  1: (n) => `${n} hat jemanden zur Gruppe hinzugefügt.`,
-  2: (n) => `${n} hat jemanden aus der Gruppe entfernt.`,
-  3: (n) => `${n} hat einen Anruf gestartet.`,
-  4: (n, m) => `${n} hat den Kanalnamen geändert: ${m.content}`,
-  5: (n) => `${n} hat das Gruppensymbol geändert.`,
-  6: (n) => `${n} hat eine Nachricht an diesen Kanal angeheftet.`,
-  7: (n) => `${n} ist dem Server beigetreten. Willkommen!`,
-  8: (n) => `${n} hat den Server geboostet!`,
-  9: (n) => `${n} hat den Server geboostet – Stufe 1 erreicht!`,
-  10: (n) => `${n} hat den Server geboostet – Stufe 2 erreicht!`,
-  11: (n) => `${n} hat den Server geboostet – Stufe 3 erreicht!`,
-  12: (n, m) => `${n} folgt jetzt ${m.content || 'einem Kanal'}.`,
-  18: (n, m) => `${n} hat einen Thread gestartet: ${m.content}`,
-  46: () => 'Eine Umfrage wurde beendet.',
+  1: (name) => t('system.recipientAdd', { name }),
+  2: (name) => t('system.recipientRemove', { name }),
+  3: (name) => t('system.call', { name }),
+  4: (name, m) => t('system.channelName', { name, text: m.content }),
+  5: (name) => t('system.channelIcon', { name }),
+  6: (name) => t('system.pin', { name }),
+  7: (name) => t('system.join', { name }),
+  8: (name) => t('system.boost', { name }),
+  9: (name) => t('system.boostLevel', { name, level: 1 }),
+  10: (name) => t('system.boostLevel', { name, level: 2 }),
+  11: (name) => t('system.boostLevel', { name, level: 3 }),
+  12: (name, m) => t('system.follow', { name, channel: m.content || t('system.followFallback') }),
+  18: (name, m) => t('system.thread', { name, text: m.content }),
+  46: () => t('system.pollEnded'),
 };
 
 const SYSTEM_ICONS = { 6: 'pin', 7: 'join', 18: 'thread' };
@@ -54,9 +55,9 @@ export function canGroup(prev, m) {
 }
 
 export function authorName(m, guildId) {
-  if (!m.author) return 'Unbekannt';
+  if (!m.author) return t('common.unknown');
   const member = guildId && !m.webhook_id ? store.member(guildId, m.author.id) : null;
-  return (member && member.name) || m.rf_name || m.author.global_name || m.author.username || 'Unbekannt';
+  return (member && member.name) || m.rf_name || m.author.global_name || m.author.username || t('common.unknown');
 }
 
 function authorColor(m, guildId) {
@@ -130,7 +131,7 @@ export function renderMessage(m, opts) {
     if (color) author.style.color = color;
     body.append(h('div.msg-head', null,
       author,
-      m.author && (m.author.bot || m.webhook_id) ? h('span.tag', { text: m.webhook_id ? 'App' : 'Bot' }) : null,
+      m.author && (m.author.bot || m.webhook_id) ? h('span.tag', { text: t(m.webhook_id ? 'messages.tagApp' : 'messages.tagBot') }) : null,
       h('time', { datetime: date.toISOString(), title: formatFull(date), text: formatMessageTime(date) })));
   }
 
@@ -142,21 +143,21 @@ export function renderMessage(m, opts) {
       if (isEmojiOnly(m.content)) content.classList.add('jumbo');
     }
     if (m.edited_timestamp) {
-      content.append(h('span.edited', { text: '(bearbeitet)', title: formatFull(new Date(m.edited_timestamp)) }));
+      content.append(h('span.edited', { text: t('messages.edited'), title: formatFull(new Date(m.edited_timestamp)) }));
     }
     body.append(content);
   }
 
   if (m.failed) {
     body.append(h('div.failed-actions', null,
-      h('span', { text: m.error || 'Senden fehlgeschlagen.' }),
-      h('button', { type: 'button', text: 'Erneut senden', onClick: () => opts.onRetry && opts.onRetry(m) }),
-      h('button', { type: 'button', text: 'Verwerfen', onClick: () => opts.onDiscard && opts.onDiscard(m) })));
+      h('span', { text: m.error || t('messages.sendFailed') }),
+      h('button', { type: 'button', text: t('messages.retry'), onClick: () => opts.onRetry && opts.onRetry(m) }),
+      h('button', { type: 'button', text: t('messages.discard'), onClick: () => opts.onDiscard && opts.onDiscard(m) })));
   }
 
   for (const snap of m.message_snapshots || []) {
     const inner = snap.message || {};
-    const fw = h('div.forwarded', null, h('div.fw-label', null, icon('reply'), 'Weitergeleitet'));
+    const fw = h('div.forwarded', null, h('div.fw-label', null, icon('reply'), t('messages.forwarded')));
     if (inner.content) fw.append(h('div.content', null, renderMarkdown(inner.content, markdownContext(inner, opts))));
     if (inner.attachments && inner.attachments.length) fw.append(attachments(inner.attachments));
     if (inner.embeds && inner.embeds.length && settingsRef.showEmbeds !== false) fw.append(embeds(inner.embeds, opts));
@@ -175,14 +176,14 @@ export function renderMessage(m, opts) {
 
 function replyRef(ref, guildId, opts) {
   if (!ref) {
-    return h('div.reply-ref', null, h('span.rtext', { text: 'Die ursprüngliche Nachricht wurde gelöscht.' }));
+    return h('div.reply-ref', null, h('span.rtext', { text: t('messages.replyDeleted') }));
   }
   let text = plainPreview(ref.content, markdownContext(ref), 140);
-  if (!text) text = ref.attachments && ref.attachments.length ? '📎 Anhang' : (ref.embeds && ref.embeds.length ? 'Eingebettete Inhalte' : '…');
+  if (!text) text = ref.attachments && ref.attachments.length ? t('messages.attachment') : (ref.embeds && ref.embeds.length ? t('messages.embeds') : '…');
   const name = h('span.rname', { text: authorName(ref, guildId) });
   const color = authorColor(ref, guildId);
   if (color) name.style.color = color;
-  return h('div.reply-ref', { title: 'Zur Nachricht springen', onClick: () => opts.onJumpTo && opts.onJumpTo(ref.id) },
+  return h('div.reply-ref', { title: t('messages.jumpTo'), onClick: () => opts.onJumpTo && opts.onJumpTo(ref.id) },
     authorAvatar(ref, guildId, 'xs'),
     name,
     h('span.rtext', { text }));
@@ -206,16 +207,16 @@ function mediaGate(label, build) {
 function attachments(list) {
   const wrap = h('div.attachments');
   for (const a of list) {
-    const name = a.filename || 'Datei';
+    const name = a.filename || t('messages.file');
     const type = a.content_type || '';
     const spoiler = name.startsWith('SPOILER_') || (a.flags & 8) === 8;
     const src = safeMediaUrl(a);
     if (a.local) {
       wrap.append(fileCard(name, a.size, null));
     } else if (src && (type.startsWith('image/') || IMAGE_EXT.test(name))) {
-      wrap.append(mediaGate(`Bild anzeigen (${name})`, () => imageEl(a, spoiler)));
+      wrap.append(mediaGate(t('messages.showImageNamed', { name }), () => imageEl(a, spoiler)));
     } else if (src && (type.startsWith('video/') || VIDEO_EXT.test(name))) {
-      wrap.append(mediaGate(`Video laden (${name})`, () => {
+      wrap.append(mediaGate(t('messages.loadVideoNamed', { name }), () => {
         const size = fitSize(a.width, a.height, 480, 360);
         return h('video.player', { src: a.url || src, controls: true, preload: 'metadata', width: size.width, height: size.height, playsinline: true });
       }));
@@ -239,7 +240,7 @@ function imageEl(a, spoiler) {
   const img = h('img', { src, alt: a.description || a.filename || '', loading: 'lazy', decoding: 'async', width: size.width, height: size.height });
   const btn = h(`button.media${spoiler ? '.spoilered' : ''}`, {
     type: 'button',
-    title: a.filename || 'Bild',
+    title: a.filename || t('messages.image'),
     dataset: { full: a.url || base, original: a.url || base },
   }, img);
   return btn;
@@ -249,9 +250,9 @@ function fileCard(name, size, url) {
   return h('div.file-card', null,
     icon('file'),
     h('div.meta', null,
-      url ? h('a', { href: url, title: `${name} im Browser öffnen`, text: name, dataset: { download: '1' } }) : h('b', { text: name }),
+      url ? h('a', { href: url, title: t('messages.openNamed', { name }), text: name, dataset: { download: '1' } }) : h('b', { text: name }),
       h('small', { text: formatBytes(size) })),
-    url ? h('a.icon-btn', { href: url, title: 'Herunterladen (öffnet im Browser)', dataset: { download: '1' } }, icon('download')) : null);
+    url ? h('a.icon-btn', { href: url, title: t('messages.download'), dataset: { download: '1' } }, icon('download')) : null);
 }
 
 function stickers(list) {
@@ -259,7 +260,7 @@ function stickers(list) {
   for (const s of list) {
     const url = stickerUrl(s);
     if (url && settingsRef.loadMedia !== false) wrap.append(h('div.sticker', null, h('img', { src: url, alt: s.name, title: s.name, loading: 'lazy', width: 160, height: 160 })));
-    else wrap.append(h('div.sticker-name', { text: `[Sticker: ${s.name}]` }));
+    else wrap.append(h('div.sticker-name', { text: t('messages.sticker', { name: s.name }) }));
   }
   return wrap;
 }
@@ -269,14 +270,18 @@ function poll(p) {
   const total = [...counts.values()].reduce((n, c) => n + (c.count || 0), 0);
   const expiry = p.expiry ? new Date(p.expiry) : null;
   return h('div.poll', null,
-    h('b', { text: `📊 ${(p.question && p.question.text) || 'Umfrage'}` }),
+    h('b', { text: `📊 ${(p.question && p.question.text) || t('messages.poll')}` }),
     (p.answers || []).map((a) => {
       const c = counts.get(a.answer_id);
       const media = a.poll_media || {};
       const label = `${media.emoji && media.emoji.name && !media.emoji.id ? media.emoji.name + ' ' : ''}${media.text || ''}`;
       return h('div.opt', null, h('span', { text: label }), h('span', { text: c ? `${c.count}${c.me_voted ? ' ✓' : ''}` : '' }));
     }),
-    h('small', { text: `${total} Stimme${total === 1 ? '' : 'n'}${expiry ? ` · endet ${formatMessageTime(expiry)}` : ''} · Abstimmen ist in Rostfrei noch nicht möglich` }));
+    h('small', { text: [
+      tn('messages.pollVotes', total),
+      expiry ? t('messages.pollEnds', { time: formatMessageTime(expiry) }) : null,
+      t('messages.pollNoVoting'),
+    ].filter(Boolean).join(' · ') }));
 }
 
 // ------------------------------------------------------------------- Embeds
@@ -296,7 +301,7 @@ function embed(e, opts) {
   if ((e.type === 'image' || e.type === 'gifv') && (e.thumbnail || e.image || e.video)) {
     if (e.type === 'gifv' && e.video && safeMediaUrl(e.video)) {
       const size = fitSize(e.video.width, e.video.height);
-      return mediaGate('GIF laden', () => h('video.player', {
+      return mediaGate(t('messages.loadGif'), () => h('video.player', {
         src: safeMediaUrl(e.video), autoplay: true, loop: true, muted: true, playsinline: true,
         width: size.width, height: size.height,
       }));
@@ -305,7 +310,7 @@ function embed(e, opts) {
     const src = safeMediaUrl(media);
     if (!src) return null;
     const size = fitSize(media.width, media.height);
-    return mediaGate('Bild anzeigen', () => h('button.media', { type: 'button', dataset: { full: src } },
+    return mediaGate(t('messages.showImage'), () => h('button.media', { type: 'button', dataset: { full: src } },
       h('img', { src, alt: '', loading: 'lazy', width: size.width, height: size.height })));
   }
 
@@ -344,9 +349,9 @@ function embed(e, opts) {
     const src = safeMediaUrl(big);
     if (src) {
       const size = fitSize(big.width, big.height, 480, 300);
-      card.append(h('div.e-image', null, mediaGate(isVideo ? 'Vorschau laden' : 'Bild anzeigen', () => {
+      card.append(h('div.e-image', null, mediaGate(isVideo ? t('messages.loadPreview') : t('messages.showImage'), () => {
         const btn = isVideo
-          ? h('a.media', { href: e.url, title: 'Video im Browser öffnen' })
+          ? h('a.media', { href: e.url, title: t('messages.openVideo') })
           : h('button.media', { type: 'button', dataset: { full: src } });
         btn.append(h('img', { src, alt: '', loading: 'lazy', width: size.width, height: size.height }));
         if (isVideo) btn.append(h('span.play', null, icon('play')));

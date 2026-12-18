@@ -21,3 +21,6 @@
 
 # Lokale Werkzeug-Einstellungen
 /.claude/
+
+# Website (tools/build-site.mjs)
+/_site/

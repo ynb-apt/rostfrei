@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use rostfrei_core::gateway::{self, GatewayEvent, IdentifyOptions};
 use rostfrei_core::session::{Change, NotifyInfo};
+use rostfrei_core::i18n::{tr, trf};
 use rostfrei_core::{ClientInfo, Session};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager};
@@ -58,7 +59,7 @@ async fn event_loop(app: AppHandle, generation: u64, mut rx: UnboundedReceiver<G
         }
         match event {
             GatewayEvent::Connecting { attempt } => {
-                let detail = (attempt > 1).then(|| format!("Versuch {attempt}"));
+                let detail = (attempt > 1).then(|| trf("core.status.attempt", &[("n", &attempt)]));
                 set_status(&app, "connecting", detail);
             }
             GatewayEvent::Ready(data) => on_ready(&app, data),
@@ -76,7 +77,7 @@ async fn event_loop(app: AppHandle, generation: u64, mut rx: UnboundedReceiver<G
             GatewayEvent::AuthFailed => {
                 crate::auth::logout_local(
                     &app,
-                    Some("Deine Sitzung ist abgelaufen oder wurde beendet. Bitte melde dich neu an.".into()),
+                    Some(tr("core.session.expired")),
                 );
                 break;
             }
@@ -87,7 +88,7 @@ async fn event_loop(app: AppHandle, generation: u64, mut rx: UnboundedReceiver<G
 fn on_ready(app: &AppHandle, data: Value) {
     let state = app.state::<AppState>();
     let Some(session) = Session::from_ready(&data) else {
-        set_status(app, "offline", Some("Unerwartete Antwort vom Gateway (READY)".into()));
+        set_status(app, "offline", Some(tr("core.gateway.badReady")));
         return;
     };
     let snapshot = session.snapshot();
@@ -174,7 +175,7 @@ fn on_dispatch(app: &AppHandle, name: &str, data: Value) {
                             .map(|d| d.name)
                     })
                     .or_else(|| session.user_display_name(&user_id))
-                    .unwrap_or_else(|| "Jemand".into())
+                    .unwrap_or_else(|| tr("core.someone"))
             };
             emit(app, "rf:typing", json!({"channel_id": channel_id, "user_id": user_id, "name": name}));
         }
@@ -261,7 +262,7 @@ fn maybe_notify(app: &AppHandle, msg: &Value, info: NotifyInfo) {
     let body = if settings.notification_content {
         info.body
     } else {
-        "Neue Nachricht".into()
+        tr("core.notify.newMessage")
     };
     if let Err(e) = app.notification().builder().title(info.title).body(body).show() {
         log::warn!("Benachrichtigung fehlgeschlagen: {e}");

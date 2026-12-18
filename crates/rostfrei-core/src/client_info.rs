@@ -38,7 +38,7 @@ impl ClientInfo {
             os_version: os_version.into(),
             user_agent,
             browser_version,
-            locale: if locale.is_empty() { "de".into() } else { locale.into() },
+            locale: if locale.is_empty() { "en-US".into() } else { locale.into() },
             build_number: build_number.unwrap_or(DEFAULT_BUILD_NUMBER),
         }
     }
@@ -48,6 +48,10 @@ impl ClientInfo {
         match self.locale.as_str() {
             "de" => "de-DE".into(),
             "fr" => "fr-FR".into(),
+            "ja" => "ja-JP".into(),
+            "ko" => "ko-KR".into(),
+            "uk" => "uk-UA".into(),
+            "vi" => "vi-VN".into(),
             "es-ES" | "en-US" | "en-GB" => self.locale.clone(),
             other if other.contains('-') => other.into(),
             other => format!("{other}-{}", other.to_uppercase()),

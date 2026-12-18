@@ -151,12 +151,15 @@ input.field:focus, textarea.field:focus, select.field:focus { border-color: var(
 .login-sep::before, .login-sep::after { content: ""; flex: 1; height: 1px; background: var(--line); }
 .login-token { display: grid; gap: 10px; }
 .login-token .row { display: flex; gap: 8px; }
+.login-token .row button { flex: none; white-space: nowrap; }
 .login-error { color: var(--danger); font-size: .88rem; margin-top: 10px; min-height: 1.2em; }
 .login-notice {
   margin-top: 22px; padding: 12px 14px; border-radius: 10px; background: var(--bg-1);
   color: var(--text-2); font-size: .8rem; border: 1px solid var(--line);
 }
 .login-notice b { color: var(--text); }
+.login-lang { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 16px; color: var(--text-3); }
+.login-lang select.field { width: auto; max-width: calc(100% - 28px); padding: .4em .7em; font-size: .85rem; }
 details.help { margin-top: 4px; color: var(--text-2); font-size: .85rem; }
 details.help summary { cursor: pointer; color: var(--text-2); }
 details.help ol { padding-left: 1.2em; margin: .5em 0; }
@@ -626,13 +629,15 @@ input[type="range"] { accent-color: var(--accent); }
 }
 .settings-tabs button:hover { color: var(--text); }
 .settings-tabs button.on { color: var(--text); border-bottom-color: var(--accent); }
+/* Auf großen Bildschirmen umbrechen statt abschneiden (lange Reiternamen, z. B. Deutsch oder Russisch) */
+@media (min-width: 761px) { .settings-tabs { flex-wrap: wrap; overflow-x: visible; } }
 .setting.stack { flex-direction: column; align-items: stretch; gap: 8px; }
 .inline { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .setting .range { display: flex; align-items: center; gap: 8px; }
 .setting .range input { width: min(180px, 36vw); }
 select.field.narrow { width: auto; min-width: 12em; }
 .hint { color: var(--text-3); font-size: .8rem; margin: 8px 0; }
-.theme-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px; padding: 4px 0 8px; }
+.theme-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 8px; padding: 4px 0 8px; }
 .theme-card {
   border: 2px solid var(--line); border-radius: 10px; padding: 0; background: var(--bg-1); overflow: hidden;
   text-align: left; color: var(--text);
@@ -644,13 +649,15 @@ select.field.narrow { width: auto; min-width: 12em; }
 .theme-card .pv b { position: absolute; left: 12%; top: 14px; width: 70%; height: 4px; border-radius: 2px; opacity: .75; }
 .theme-card .pv b.short { top: 24px; width: 45%; opacity: .45; }
 .theme-card .pv em { position: absolute; right: 10%; bottom: 9px; width: 12px; height: 12px; border-radius: 50%; }
-.theme-card .name { display: block; padding: 6px 9px; font-size: .8rem; font-weight: 600; }
+/* Lange Wörter (z. B. „Personalizzato“) umbrechen statt überlaufen */
+.theme-card .name { display: block; padding: 6px 9px; font-size: .8rem; font-weight: 600; overflow-wrap: anywhere; hyphens: auto; }
 .color-input { width: 44px; height: 30px; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: none; cursor: pointer; }
 .bg-thumb { width: 64px; height: 40px; border-radius: 6px; object-fit: cover; border: 1px solid var(--line); }
-.icon-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: 8px; padding: 4px 0; }
+.icon-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; padding: 4px 0; }
 .icon-choice {
   border: 2px solid transparent; border-radius: 14px; background: none; padding: 8px 4px 6px;
   display: grid; justify-items: center; gap: 4px; color: var(--text-2); font-size: .76rem;
+  min-width: 0; text-align: center; overflow-wrap: anywhere; hyphens: auto;
 }
 .icon-choice:hover { background: var(--bg-3); }
 .icon-choice.on { border-color: var(--accent); color: var(--text); background: var(--bg-1); }

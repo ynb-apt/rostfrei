@@ -2,6 +2,7 @@
 
 use std::sync::atomic::Ordering;
 
+use rostfrei_core::i18n::{tr, trf};
 use rostfrei_core::Error;
 use tauri::{AppHandle, Manager};
 
@@ -13,16 +14,16 @@ use crate::storage::{self, StoredSession};
 pub fn normalize_token(raw: &str) -> Result<String, String> {
     let token = raw.trim().trim_matches(|c| c == '"' || c == '\'').trim();
     if token.len() < 50 || token.len() > 200 {
-        return Err("Das sieht nicht nach einem Discord-Token aus (falsche Länge).".into());
+        return Err(tr("core.auth.badLength"));
     }
     if token.starts_with("Bot ") || token.starts_with("Bearer ") {
-        return Err("Bot- und OAuth-Tokens werden nicht unterstützt.".into());
+        return Err(tr("core.auth.unsupported"));
     }
     if !token
         .bytes()
         .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
     {
-        return Err("Der Token enthält ungültige Zeichen.".into());
+        return Err(tr("core.auth.badChars"));
     }
     Ok(token.to_string())
 }
@@ -36,7 +37,7 @@ pub async fn login_with_token(app: &AppHandle, raw: &str, origin: TokenOrigin) -
         Ok(_) => {}
         Err(Error::Unauthorized) => {
             state.http.set_token(None);
-            return Err("Discord hat den Token abgelehnt. Bitte prüfe ihn noch einmal.".into());
+            return Err(tr("core.auth.rejected"));
         }
         Err(e) => {
             state.http.set_token(None);
@@ -50,7 +51,7 @@ pub async fn login_with_token(app: &AppHandle, raw: &str, origin: TokenOrigin) -
             origin,
         },
     )
-    .map_err(|e| format!("Token konnte nicht gespeichert werden: {e}"))?;
+    .map_err(|e| trf("core.auth.saveFailed", &[("detail", &e)]))?;
     *lock(&state.origin) = Some(origin);
     start_gateway(app, token);
     Ok(())

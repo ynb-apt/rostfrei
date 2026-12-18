@@ -9,6 +9,7 @@ pub mod client_info;
 pub mod error;
 pub mod gateway;
 pub mod http;
+pub mod i18n;
 pub mod permissions;
 pub mod session;
 pub mod snowflake;

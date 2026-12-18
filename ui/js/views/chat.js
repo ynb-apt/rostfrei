@@ -11,6 +11,7 @@ import { store, MAX_MESSAGES } from '../store.js';
 import { renderMessage, messageDate, canGroup, isSystem, authorName, markdownContext } from './messages.js';
 import { renderMarkdown, plainPreview } from '../markdown.js';
 import { menu, modal, confirmDialog, lightbox, toast } from './overlay.js';
+import { t, tn, tNodes } from '../i18n.js';
 
 const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🎉'];
 const MAX_UPLOAD_TOTAL = 10 * 1024 * 1024;
@@ -56,8 +57,8 @@ export function createChat(app) {
 
   // ---------------------------------------------------------------- Gerüst
   const titleEl = h('div.title');
-  const topicEl = h('div.topic', { role: 'button', tabindex: '0', title: 'Kanalthema anzeigen', onClick: showTopic });
-  const backBtn = h('button.icon-btn.back', { type: 'button', title: 'Zurück', 'aria-label': 'Zurück', onClick: () => app.onBack() }, icon('back'));
+  const topicEl = h('div.topic', { role: 'button', tabindex: '0', title: t('chat.showTopic'), onClick: showTopic });
+  const backBtn = h('button.icon-btn.back', { type: 'button', title: t('common.back'), 'aria-label': t('common.back'), onClick: () => app.onBack() }, icon('back'));
   const head = h('header.chat-head', null, backBtn, titleEl, topicEl);
   const banner = h('div.conn-banner', { hidden: true, role: 'status' });
   const inner = h('div.messages-inner');
@@ -66,19 +67,19 @@ export function createChat(app) {
     type: 'button',
     hidden: true,
     onClick: () => { stick = true; scrollToBottom(); newPill.hidden = true; maybeAck(); },
-  }, icon('down'), 'Neue Nachrichten');
+  }, icon('down'), t('chat.newMessages'));
   const listWrap = h('div.messages-wrap', null, scroller, newPill);
   const typingEl = h('div.typing', { 'aria-live': 'polite' });
   const composerEl = h('div.composer');
-  const emptyText = h('p', { text: 'Wähle einen Kanal oder eine Direktnachricht.' });
+  const emptyText = h('p', { text: t('chat.pickChannel') });
   const emptyEl = h('div.empty-chat', null, h('div', null, h('img.app-logo', { src: logoUrl(), alt: '' }), emptyText));
   const el = h('section.chat', null, head, banner, listWrap, composerEl, emptyEl);
 
   // Eingabe
-  const textarea = h('textarea', { rows: 1, 'aria-label': 'Nachricht', spellcheck: 'true', autocapitalize: 'sentences' });
+  const textarea = h('textarea', { rows: 1, 'aria-label': t('chat.messageLabel'), spellcheck: 'true', autocapitalize: 'sentences' });
   const fileInput = h('input', { type: 'file', multiple: true, hidden: true });
-  const attachBtn = h('button.icon-btn', { type: 'button', title: 'Datei anhängen', 'aria-label': 'Datei anhängen', onClick: () => fileInput.click() }, icon('clip'));
-  const sendBtn = h('button.icon-btn.send', { type: 'button', title: 'Senden', 'aria-label': 'Senden', disabled: true, onClick: () => submit() }, icon('send'));
+  const attachBtn = h('button.icon-btn', { type: 'button', title: t('chat.attach'), 'aria-label': t('chat.attach'), onClick: () => fileInput.click() }, icon('clip'));
+  const sendBtn = h('button.icon-btn.send', { type: 'button', title: t('chat.send'), 'aria-label': t('chat.send'), disabled: true, onClick: () => submit() }, icon('send'));
   const barEl = h('div.composer-bar', { hidden: true });
   const filesEl = h('div.composer-files', { hidden: true });
   const counterEl = h('div.composer-hint', { hidden: true });
@@ -94,7 +95,7 @@ export function createChat(app) {
   const canReact = () => !!channel && (channel.isDm || channel.can_react);
   const canManage = () => !!channel && !channel.isDm && channel.can_manage_messages;
   const isOwn = (m) => !!(m.author && store.me && m.author.id === store.me.id);
-  const myName = () => (store.me ? store.me.global_name || store.me.username : 'Ich');
+  const myName = () => (store.me ? store.me.global_name || store.me.username : t('common.me'));
 
   // ---------------------------------------------------- Kanal öffnen
   function showEmpty(text) {
@@ -105,7 +106,7 @@ export function createChat(app) {
     listWrap.hidden = true;
     composerEl.hidden = true;
     emptyEl.hidden = false;
-    emptyText.textContent = text || 'Wähle einen Kanal oder eine Direktnachricht.';
+    emptyText.textContent = text || t('chat.pickChannel');
     clear(inner);
     nodes.clear();
   }
@@ -171,8 +172,8 @@ export function createChat(app) {
     } catch (err) {
       if (cid === channelId) {
         inner.replaceChildren(h('div.loading-row', null,
-          h('p', { text: `Nachrichten konnten nicht geladen werden: ${errorText(err)}` }),
-          h('button.btn', { type: 'button', text: 'Erneut versuchen', onClick: () => loadInitial(cid) })));
+          h('p', { text: t('chat.loadFailed', { error: errorText(err) }) }),
+          h('button.btn', { type: 'button', text: t('common.retry'), onClick: () => loadInitial(cid) })));
       }
       return;
     } finally {
@@ -199,7 +200,7 @@ export function createChat(app) {
     try {
       batch = (await api.fetchMessages(cid, oldest.id)).reverse();
     } catch (err) {
-      toast(`Ältere Nachrichten konnten nicht geladen werden: ${errorText(err)}`, 'error');
+      toast(t('chat.loadOlderFailed', { error: errorText(err) }), 'error');
       if (loader) loader.replaceChildren();
       return;
     } finally {
@@ -288,11 +289,12 @@ export function createChat(app) {
     banner.hidden = !show;
     banner.classList.toggle('offline', s === 'offline');
     if (show) {
+      const detail = next.detail;
       const text = s === 'offline'
-        ? `Offline${next.detail ? ` – ${next.detail}` : ''}`
+        ? (detail ? t('status.offlineDetail', { detail }) : t('status.offline'))
         : s === 'reconnecting'
-          ? `Verbindung unterbrochen – verbinde neu …${next.detail ? ` (${next.detail})` : ''}`
-          : `Verbinde … (${next.detail})`;
+          ? (detail ? t('status.reconnectingBannerDetail', { detail }) : t('status.reconnectingBanner'))
+          : t('status.connectingDetail', { detail });
       banner.replaceChildren(icon(s === 'offline' ? 'warn' : 'wifi'), h('span', { text }));
     }
     if ((prev === 'reconnecting' || prev === 'offline') && s === 'connected') {
@@ -348,12 +350,12 @@ export function createChat(app) {
       return h('div.chat-start', null,
         c.kind === 3 ? avatarEl(groupIconUrl(c, 128), c.name, c.id) : avatarEl(userAvatarUrl(first, 128), c.name, first ? first.id : c.id),
         h('h2', { text: c.name }),
-        h('p', { text: c.kind === 3 ? 'Das ist der Anfang dieser Gruppe.' : `Das ist der Anfang deiner Direktnachrichten mit ${c.name}.` }));
+        h('p', { text: c.kind === 3 ? t('chat.groupStart') : t('chat.dmStart', { name: c.name }) }));
     }
     return h('div.chat-start', null,
       h('div.big', null, channelIcon(c.kind)),
-      h('h2', { text: `Willkommen in #${c.name}!` }),
-      h('p', { text: `Das ist der Anfang des Kanals #${c.name}.` }));
+      h('h2', { text: t('chat.welcome', { name: c.name }) }),
+      h('p', { text: t('chat.channelStart', { name: c.name }) }));
   }
 
   function renderAll() {
@@ -583,16 +585,16 @@ export function createChat(app) {
 
   function renderTyping() {
     const map = channelId ? store.typing.get(channelId) : null;
-    const names = map ? [...map.values()].map((t) => t.name) : [];
+    const names = map ? [...map.values()].map((x) => x.name) : [];
     if (!names.length) {
       clear(typingEl);
       return;
     }
     let text;
-    if (names.length === 1) text = `${names[0]} tippt …`;
-    else if (names.length === 2) text = `${names[0]} und ${names[1]} tippen …`;
-    else if (names.length === 3) text = `${names[0]}, ${names[1]} und ${names[2]} tippen …`;
-    else text = 'Mehrere Personen tippen …';
+    if (names.length === 1) text = t('typing.one', { a: names[0] });
+    else if (names.length === 2) text = t('typing.two', { a: names[0], b: names[1] });
+    else if (names.length === 3) text = t('typing.three', { a: names[0], b: names[1], c: names[2] });
+    else text = t('typing.many');
     typingEl.replaceChildren(h('span.dots', null, h('i'), h('i'), h('i')), h('span', { text }));
   }
 
@@ -638,31 +640,31 @@ export function createChat(app) {
       anchor,
       quick: QUICK_REACTIONS,
       onQuick: (em) => react(m, { name: em }, !hasMyReaction(m, em)),
-      items: [{ label: 'Anderes Emoji …', icon: 'smile', action: () => customReaction(m) }],
+      items: [{ label: t('chat.otherEmoji'), icon: 'smile', action: () => customReaction(m) }],
     });
   }
 
   function customReaction(m) {
-    const input = h('input.field', { type: 'text', placeholder: 'z. B. 🦀 oder <:name:id>', maxlength: '80', autocomplete: 'off' });
+    const input = h('input.field', { type: 'text', placeholder: t('chat.emojiPlaceholder'), maxlength: '80', autocomplete: 'off' });
     const err = h('div.login-error');
     const apply = (close) => {
       const emoji = parseEmojiInput(input.value);
       if (!emoji) {
-        err.textContent = 'Das ist kein gültiges Emoji.';
+        err.textContent = t('chat.invalidEmoji');
         return;
       }
       close();
       react(m, emoji, true);
     };
     const dlg = modal({
-      title: 'Reaktion hinzufügen',
+      title: t('chat.addReaction'),
       body: ({ close }) => {
         input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); apply(close); } });
-        return h('div', null, h('p', { text: 'Gib ein Emoji ein oder füge es ein. Eigene Server-Emojis gehen im Format <:name:id>.' }), input, err);
+        return h('div', null, h('p', { text: t('chat.emojiHelp') }), input, err);
       },
       footer: ({ close }) => [
-        h('button.btn.ghost', { type: 'button', text: 'Abbrechen', onClick: () => close() }),
-        h('button.btn.primary', { type: 'button', text: 'Reagieren', onClick: () => apply(close) }),
+        h('button.btn.ghost', { type: 'button', text: t('common.cancel'), onClick: () => close() }),
+        h('button.btn.primary', { type: 'button', text: t('chat.react'), onClick: () => apply(close) }),
       ],
     });
     setTimeout(() => input.focus(), 30);
@@ -685,14 +687,14 @@ export function createChat(app) {
     const node = nodes.get(m.id);
     const items = [];
     if (m.failed) {
-      items.push({ label: 'Erneut senden', icon: 'send', action: () => retry(m) });
-      items.push({ label: 'Verwerfen', icon: 'trash', danger: true, action: () => discard(m) });
+      items.push({ label: t('messages.retry'), icon: 'send', action: () => retry(m) });
+      items.push({ label: t('messages.discard'), icon: 'trash', danger: true, action: () => discard(m) });
     } else if (!m.pending) {
-      if (canSend() && !isSystem(m)) items.push({ label: 'Antworten', icon: 'reply', action: () => startReply(m) });
-      if (isOwn(m) && !isSystem(m)) items.push({ label: 'Bearbeiten', icon: 'pencil', action: () => startEdit(m) });
-      if (m.content) items.push({ label: 'Text kopieren', icon: 'copy', action: async () => { if (await copyText(m.content)) toast('Text kopiert'); } });
-      items.push({ label: 'Link zur Nachricht kopieren', icon: 'external', action: async () => { if (await copyText(messageLink(m))) toast('Link kopiert'); } });
-      if (isOwn(m) || canManage()) items.push({ label: 'Löschen', icon: 'trash', danger: true, action: () => deleteMsg(m) });
+      if (canSend() && !isSystem(m)) items.push({ label: t('chat.reply'), icon: 'reply', action: () => startReply(m) });
+      if (isOwn(m) && !isSystem(m)) items.push({ label: t('chat.edit'), icon: 'pencil', action: () => startEdit(m) });
+      if (m.content) items.push({ label: t('chat.copyText'), icon: 'copy', action: async () => { if (await copyText(m.content)) toast(t('chat.textCopied')); } });
+      items.push({ label: t('chat.copyLink'), icon: 'external', action: async () => { if (await copyText(messageLink(m))) toast(t('chat.linkCopied')); } });
+      if (isOwn(m) || canManage()) items.push({ label: t('common.delete'), icon: 'trash', danger: true, action: () => deleteMsg(m) });
     }
     if (!items.length) return;
     if (node) node.classList.add('menu-open');
@@ -707,9 +709,9 @@ export function createChat(app) {
 
   async function deleteMsg(m) {
     const ok = await confirmDialog({
-      title: 'Nachricht löschen',
-      text: 'Möchtest du diese Nachricht wirklich löschen? Das lässt sich nicht rückgängig machen.',
-      confirmLabel: 'Löschen',
+      title: t('chat.deleteTitle'),
+      text: t('chat.deleteConfirm'),
+      confirmLabel: t('common.delete'),
       danger: true,
     });
     if (!ok) return false;
@@ -726,7 +728,7 @@ export function createChat(app) {
   function jumpTo(id) {
     const node = nodes.get(id);
     if (!node) {
-      toast('Diese Nachricht ist nicht geladen – scrolle nach oben, um ältere Nachrichten zu laden.');
+      toast(t('chat.notLoaded'));
       return;
     }
     stick = false;
@@ -742,10 +744,10 @@ export function createChat(app) {
     if (!channel) return;
     if (!canSend()) {
       composerEl.append(h('div.composer-locked', null, icon('lock'),
-        h('span', { text: channel.isDm ? 'Du kannst hier keine Nachrichten senden.' : 'Du hast keine Berechtigung, in diesem Kanal zu schreiben.' })));
+        h('span', { text: t(channel.isDm ? 'chat.cannotSendDm' : 'chat.cannotSend') })));
       return;
     }
-    textarea.placeholder = channel.isDm ? `Nachricht an @${channel.name}` : `Nachricht an #${channel.name}`;
+    textarea.placeholder = t(channel.isDm ? 'chat.placeholderDm' : 'chat.placeholder', { name: channel.name });
     attachBtn.hidden = !canAttach();
     composerEl.append(box, counterEl);
     renderBar();
@@ -761,11 +763,11 @@ export function createChat(app) {
       return;
     }
     barEl.hidden = false;
-    const close = h('button.icon-btn', { type: 'button', title: 'Abbrechen', 'aria-label': 'Abbrechen', onClick: () => cancelMode() }, icon('x'));
+    const close = h('button.icon-btn', { type: 'button', title: t('common.cancel'), 'aria-label': t('common.cancel'), onClick: () => cancelMode() }, icon('x'));
     if (mode.type === 'reply') {
-      barEl.replaceChildren(icon('reply'), h('span', null, 'Antwort an ', h('b', { text: authorName(mode.message, guildId()) })), close);
+      barEl.replaceChildren(icon('reply'), h('span', null, tNodes('chat.replyingTo', { name: h('b', { text: authorName(mode.message, guildId()) }) })), close);
     } else {
-      barEl.replaceChildren(icon('pencil'), h('span', { text: isTouch() ? 'Nachricht bearbeiten' : 'Nachricht bearbeiten – Esc zum Abbrechen' }), close);
+      barEl.replaceChildren(icon('pencil'), h('span', { text: t(isTouch() ? 'chat.editing' : 'chat.editingEsc') }), close);
     }
   }
 
@@ -776,8 +778,8 @@ export function createChat(app) {
       h('span', { text: f.name }),
       h('button.icon-btn', {
         type: 'button',
-        title: 'Entfernen',
-        'aria-label': `${f.name} entfernen`,
+        title: t('common.remove'),
+        'aria-label': t('chat.removeFile', { name: f.name }),
         onClick: () => { files.splice(i, 1); renderFiles(); updateSendState(); },
       }, icon('x')))));
   }
@@ -785,17 +787,17 @@ export function createChat(app) {
   function addFiles(list) {
     if (!list.length) return;
     if (!canAttach()) {
-      toast('In diesem Kanal darfst du keine Dateien hochladen.', 'error');
+      toast(t('chat.noUploads'), 'error');
       return;
     }
     for (const file of list) {
       if (files.length >= MAX_FILES) {
-        toast(`Höchstens ${MAX_FILES} Dateien pro Nachricht.`, 'error');
+        toast(tn('chat.tooManyFiles', MAX_FILES), 'error');
         break;
       }
       const total = files.reduce((n, f) => n + f.size, 0) + file.size;
       if (total > MAX_UPLOAD_TOTAL) {
-        toast(`„${file.name}“ ist zu groß – zusammen sind höchstens 10 MB möglich.`, 'error');
+        toast(t('chat.fileTooLarge', { name: file.name }), 'error');
         continue;
       }
       files.push({ file, name: file.name || 'datei', size: file.size, mime: file.type || 'application/octet-stream' });
@@ -809,7 +811,7 @@ export function createChat(app) {
     const len = textarea.value.length;
     sendBtn.disabled = !(textarea.value.trim() || files.length || (mode && mode.type === 'edit'));
     counterEl.hidden = len < 1900;
-    if (len >= 1900) counterEl.textContent = `${len} / 2000 Zeichen${len > 2000 ? ' – mehr geht nur mit Nitro' : ''}`;
+    if (len >= 1900) counterEl.textContent = t(len > 2000 ? 'chat.charCountNitro' : 'chat.charCount', { count: len });
   }
 
   function autosize() {
@@ -1034,7 +1036,7 @@ export function createChat(app) {
     }
     const copy = e.target.closest('.copy[data-copy]');
     if (copy) {
-      copyText(copy.dataset.copy).then((ok) => ok && toast('Code kopiert'));
+      copyText(copy.dataset.copy).then((ok) => ok && toast(t('chat.codeCopied')));
       return;
     }
     const media = e.target.closest('button.media');
@@ -1067,10 +1069,10 @@ export function createChat(app) {
       onClick: (ev) => { ev.stopPropagation(); action(ev.currentTarget); },
     }, icon(name));
     toolbar.replaceChildren(...[
-      !m.failed && canReact() ? btn('smile', 'Reaktion hinzufügen', (b) => reactMenu(m, b)) : null,
-      !m.failed && canSend() ? btn('reply', 'Antworten', () => startReply(m)) : null,
-      !m.failed && isOwn(m) ? btn('pencil', 'Bearbeiten', () => startEdit(m)) : null,
-      btn('dots', 'Weitere Aktionen', (b) => openMenu(m, b)),
+      !m.failed && canReact() ? btn('smile', t('chat.addReaction'), (b) => reactMenu(m, b)) : null,
+      !m.failed && canSend() ? btn('reply', t('chat.reply'), () => startReply(m)) : null,
+      !m.failed && isOwn(m) ? btn('pencil', t('chat.edit'), () => startEdit(m)) : null,
+      btn('dots', t('chat.moreActions'), (b) => openMenu(m, b)),
     ].filter(Boolean));
     node.append(toolbar);
   });
