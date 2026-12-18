@@ -106,6 +106,8 @@ function applySnapshot(snapshot) {
   store.me = snapshot.me;
   store.guilds = snapshot.guilds;
   store.dms = snapshot.dms;
+  // Kanallisten von Servern, in denen du nicht mehr bist, verwerfen
+  for (const gid of [...store.channels.keys()]) if (!store.guild(gid)) store.channels.delete(gid);
   if (!shell) return;
   if (store.view.guildId !== '@me' && !store.guild(store.view.guildId)) store.view.guildId = '@me';
   shell.sidebar.render();
@@ -116,7 +118,20 @@ function applySnapshot(snapshot) {
     selectGuild(last && (last === '@me' || store.guild(last)) ? last : '@me');
   } else {
     shell.chat.refreshChannel();
+    closeIfGone();
   }
+}
+
+/** Der offene Kanal ist weg (Server verlassen, Kanal gelöscht, Sichtrecht entzogen): Chat schließen. */
+function closeIfGone() {
+  const cid = shell && shell.chat.channelId;
+  if (!cid || store.channel(cid)) return;
+  if (store.view.channelId === cid) store.view.channelId = null;
+  shell.chat.showEmpty('Dieser Kanal ist nicht mehr verfügbar.');
+  document.title = 'Rostfrei';
+  api.setActiveChannel(null).catch(() => {});
+  if (shell.app.classList.contains('chat-open')) closeChatScreen(true);
+  shell.sidebar.updateList();
 }
 
 const refreshSnapshot = debounce(() => {
@@ -171,7 +186,10 @@ function selectChannel(cid) {
 }
 
 async function openChannelById(id) {
-  if (store.channel(id)) return selectChannel(id);
+  if (store.channel(id)) {
+    clearOverlays(); // z. B. Kanal-Link im Fenster mit dem Kanalthema
+    return selectChannel(id);
+  }
   toast('Dieser Kanal ist für dich nicht sichtbar.');
   return undefined;
 }
@@ -218,6 +236,7 @@ async function openLink(url, masked) {
       }
     }
     if (!store.channel(channelId)) return toast('Dieser Kanal ist für dich nicht sichtbar.');
+    clearOverlays();
     await selectChannel(channelId);
     if (messageId) shell.chat.jumpTo(messageId);
     return undefined;
@@ -322,6 +341,7 @@ async function registerEvents() {
       if (!shell) return;
       if (store.view.guildId === gid) shell.sidebar.renderList();
       shell.chat.refreshChannel();
+      closeIfGone();
     }),
     listen('rf:unread', onUnread),
     listen('rf:members', ({ guild_id: gid, members }) => shell && shell.chat.onMembers(gid, members)),

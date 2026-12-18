@@ -1092,7 +1092,9 @@ export function createChat(app) {
   });
 
   let press = null;
+  let pressOpened = false; // Menü per langem Drücken geöffnet, Finger liegt noch auf
   inner.addEventListener('touchstart', (e) => {
+    pressOpened = false;
     const node = e.target.closest('.msg');
     if (!node || e.touches.length !== 1 || e.target.closest('a, button, video, audio, .spoiler:not(.revealed)')) return;
     const t = e.touches[0];
@@ -1104,6 +1106,7 @@ export function createChat(app) {
         const m = findMessage(node.dataset.id);
         if (!m || isSystem(m)) return;
         lastLongPress = Date.now();
+        pressOpened = true;
         if (navigator.vibrate) navigator.vibrate(12);
         openMenu(m, null);
       }, 450),
@@ -1118,8 +1121,18 @@ export function createChat(app) {
     const t = e.touches[0];
     if (Math.abs(t.clientX - press.x) > 10 || Math.abs(t.clientY - press.y) > 10) cancelPress();
   }, { passive: true });
-  inner.addEventListener('touchend', cancelPress);
-  inner.addEventListener('touchcancel', cancelPress);
+  inner.addEventListener('touchend', (e) => {
+    cancelPress();
+    // Ist die Systemverzögerung für „Berühren und halten“ länger als unsere, wertet der
+    // Browser das Loslassen als Tippen. Der nachgebildete Mausklick würde das gerade
+    // geöffnete Menü sofort wieder schließen.
+    if (pressOpened && e.cancelable) e.preventDefault();
+    pressOpened = false;
+  });
+  inner.addEventListener('touchcancel', () => {
+    cancelPress();
+    pressOpened = false;
+  });
 
   return {
     el,
