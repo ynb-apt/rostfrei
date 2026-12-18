@@ -113,10 +113,17 @@ jobs:
         run: |
           export NDK_HOME="$ANDROID_HOME/ndk/$NDK_VERSION"
           cargo tauri android build --apk --target aarch64
+      # Wie bei Linux und Windows: Name mit Version statt „app-universal-release.apk“
+      - name: APK benennen
+        run: |
+          version=$(jq -r .version src-tauri/tauri.conf.json)
+          mkdir -p dist
+          cp src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk "dist/Rostfrei_${version}_arm64.apk"
       - uses: actions/upload-artifact@v4
         with:
           name: rostfrei-android
-          path: src-tauri/gen/android/app/build/outputs/apk/**/*.apk
+          path: dist/Rostfrei_*_arm64.apk
+          if-no-files-found: error
 
   release:
     name: Release-Entwurf
