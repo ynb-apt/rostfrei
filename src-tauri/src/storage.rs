@@ -10,12 +10,17 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
+use rostfrei_core::ClientInfo;
+
 use crate::state::{Settings, TokenOrigin};
 
 #[derive(Serialize, Deserialize)]
 pub struct StoredSession {
     pub token: String,
     pub origin: TokenOrigin,
+    /// Kennung, mit der die Sitzung begann (fehlt bei Sitzungen bis 0.3.0).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client: Option<ClientInfo>,
 }
 
 fn data_file(app: &AppHandle, name: &str) -> Option<PathBuf> {
@@ -77,4 +82,24 @@ fn write_private(path: &Path, data: &[u8]) -> io::Result<()> {
         file.sync_all()?;
     }
     fs::rename(&tmp, path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sessions_of_older_versions_stay_readable() {
+        // Format bis 0.3.0: ohne Kennung (ausgedachter Token)
+        let old: StoredSession = serde_json::from_str(r#"{"token":"abc.def","origin":"web"}"#).unwrap();
+        assert_eq!(old.origin, TokenOrigin::Web);
+        assert!(old.client.is_none());
+        assert!(!serde_json::to_string(&old).unwrap().contains("client"));
+
+        let mut info = ClientInfo::new("de", Some(698_700));
+        info.os = "Android".into();
+        let new = StoredSession { token: "abc.def".into(), origin: TokenOrigin::Web, client: Some(info.clone()) };
+        let back: StoredSession = serde_json::from_str(&serde_json::to_string(&new).unwrap()).unwrap();
+        assert_eq!(back.client, Some(info));
+    }
 }

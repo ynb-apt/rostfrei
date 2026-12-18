@@ -86,7 +86,10 @@ Programmierkenntnisse brauchst du dafür nicht.
 
 - **Keine Telemetrie**: Rostfrei sendet keine Analyse- oder Tracking-Ereignisse
   (`/science` und Co. werden nie aufgerufen) und keine überflüssigen Geräteangaben. Auch die
-  Analyse-Anfragen der Discord-Loginseite verwirft Rostfrei während der Web-Anmeldung.
+  Analyse-Anfragen der Discord-Loginseite verwirft Rostfrei während der Web-Anmeldung. Danach
+  weist es sich mit denselben Browser-Angaben aus, die die Loginseite schon an Discord geschickt
+  hat (User-Agent, Betriebssystem, Browser-Version) – Discord beendet Sitzungen, die plötzlich
+  von einem anderen Gerät zu kommen scheinen. Launch- und Heartbeat-IDs bleiben weg.
 - **Keine Google-Dienste**, kein Firebase, keine Drittanbieter-Bibliotheken in der Oberfläche.
 - **Nur Discord**: Der Rust-Kern spricht ausschließlich mit `discord.com` und Discords
   Gateway-Servern (`*.discord.gg`, andere Adressen werden abgelehnt). Die Oberfläche darf per

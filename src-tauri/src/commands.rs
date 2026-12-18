@@ -84,7 +84,7 @@ pub fn bootstrap(window: tauri::WebviewWindow, state: State<'_, AppState>) -> Bo
 
 #[tauri::command]
 pub async fn login_token(app: AppHandle, token: String) -> CmdResult<()> {
-    auth::login_with_token(&app, &token, TokenOrigin::Manual).await
+    auth::login_with_token(&app, &token, TokenOrigin::Manual, None).await
 }
 
 #[tauri::command]
@@ -317,12 +317,20 @@ pub fn save_settings(app: AppHandle, state: State<'_, AppState>, settings: Setti
     if settings.font_name.chars().count() > 120 {
         return Err(tr("core.error.fontNameTooLong"));
     }
-    let previous_invisible = lock(&state.settings).start_invisible;
+    let (previous_invisible, previous_locale, previous_build) = {
+        let current = lock(&state.settings);
+        (current.start_invisible, current.locale.clone(), current.build_number)
+    };
     storage::save_settings(&app, &settings).map_err(err)?;
     if settings.start_invisible != previous_invisible {
         if let Some(gw) = lock(&state.gateway).as_ref() {
             gw.set_status(if settings.start_invisible { "invisible" } else { "online" });
         }
+    }
+    if settings.locale != previous_locale || settings.build_number != previous_build {
+        let mut client = lock(&state.client);
+        auth::apply_settings(&mut client, &settings);
+        state.http.set_client_info(&client);
     }
     *lock(&state.settings) = settings;
     Ok(())

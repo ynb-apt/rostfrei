@@ -27,7 +27,7 @@ pub fn run() {
             let app_icon = settings.app_icon.clone();
             let info = ClientInfo::new(&settings.locale, settings.build_number);
             let http = Http::new(&info).map_err(|e| e.to_string())?;
-            app.manage(AppState::new(http, settings));
+            app.manage(AppState::new(http, settings, info));
 
             // Gespeicherte Sitzung sofort verbinden – parallel zum Laden der Oberfläche.
             auth::resume_stored_session(&handle);

@@ -6,7 +6,7 @@ use std::time::Duration;
 use rostfrei_core::gateway::{self, GatewayEvent, IdentifyOptions};
 use rostfrei_core::session::{Change, NotifyInfo};
 use rostfrei_core::i18n::{tr, trf};
-use rostfrei_core::{ClientInfo, Session};
+use rostfrei_core::Session;
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_notification::NotificationExt;
@@ -37,7 +37,7 @@ pub fn start_gateway(app: &AppHandle, token: String) {
         old.shutdown();
     }
     let settings = lock(&state.settings).clone();
-    let info = ClientInfo::new(&settings.locale, settings.build_number);
+    let info = lock(&state.client).clone();
     let options = IdentifyOptions {
         status: if settings.start_invisible { "invisible" } else { "unknown" }.into(),
     };

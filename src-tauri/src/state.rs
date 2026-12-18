@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use rostfrei_core::{GatewayHandle, Http, Session};
+use rostfrei_core::{ClientInfo, GatewayHandle, Http, Session};
 use serde::{Deserialize, Serialize};
 use tauri::Url;
 
@@ -121,6 +121,8 @@ pub struct Dirty {
 
 pub struct AppState {
     pub http: Arc<Http>,
+    /// Wie sich Rostfrei gerade gegenüber Discord ausweist (REST und Gateway).
+    pub client: Mutex<ClientInfo>,
     pub session: Mutex<Option<Session>>,
     pub gateway: Mutex<Option<GatewayHandle>>,
     pub settings: Mutex<Settings>,
@@ -143,9 +145,10 @@ pub struct AppState {
 }
 
 impl AppState {
-    pub fn new(http: Http, settings: Settings) -> Self {
+    pub fn new(http: Http, settings: Settings, client: ClientInfo) -> Self {
         Self {
             http: Arc::new(http),
+            client: Mutex::new(client),
             session: Mutex::new(None),
             gateway: Mutex::new(None),
             settings: Mutex::new(settings),

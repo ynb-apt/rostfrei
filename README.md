@@ -83,7 +83,10 @@ easy-to-edit file – see [Translating Rostfrei](docs/TRANSLATING.md). No progra
 
 - **No telemetry**: Rostfrei sends no analytics or tracking events (`/science` and the like are
   never called) and no unnecessary device information. During the web sign-in, Rostfrei also
-  drops the analytics requests of the Discord login page.
+  drops the analytics requests of the Discord login page. Afterwards it identifies itself with
+  the same browser details the login page already sent to Discord (user agent, operating
+  system, browser version) – Discord ends sessions that suddenly seem to come from another
+  device. Launch and heartbeat IDs are left out.
 - **No Google services**, no Firebase, no third-party libraries in the interface.
 - **Only Discord**: The Rust core only talks to `discord.com` and Discord's gateway servers
   (`*.discord.gg`; other addresses are refused). Via Content Security Policy, the interface may

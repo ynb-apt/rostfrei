@@ -3,7 +3,7 @@
 use std::sync::RwLock;
 use std::time::Duration;
 
-use reqwest::header::{HeaderMap, HeaderName, HeaderValue, AUTHORIZATION};
+use reqwest::header::{HeaderMap, HeaderName, HeaderValue, ACCEPT, ACCEPT_LANGUAGE, AUTHORIZATION, USER_AGENT};
 use reqwest::multipart::{Form, Part};
 use reqwest::{Method, StatusCode};
 use serde_json::{json, Value};
@@ -14,6 +14,8 @@ use crate::i18n::{tr, trf};
 use crate::{ClientInfo, Error, Result};
 
 pub const API_BASE: &str = "https://discord.com/api/v9";
+/// Die Loginseite nennt die Build-Nummer des aktuellen Web-Clients.
+const LOGIN_PAGE: &str = "https://discord.com/login";
 /// Upload-Grenze für Konten ohne Nitro.
 pub const MAX_UPLOAD_BYTES: usize = 10 * 1024 * 1024;
 
@@ -42,26 +44,13 @@ enum Body<'a> {
 pub struct Http {
     client: reqwest::Client,
     token: RwLock<Option<String>>,
+    /// Kennung des Clients (User-Agent, Super-Properties, Sprache) für jede Anfrage.
+    identity: RwLock<HeaderMap>,
 }
 
 impl Http {
     pub fn new(info: &ClientInfo) -> Result<Self> {
-        let mut headers = HeaderMap::new();
-        let pairs = [
-            ("user-agent", info.user_agent.clone()),
-            ("x-super-properties", info.super_properties()),
-            ("x-discord-locale", info.locale.clone()),
-            ("accept-language", info.accept_language()),
-            ("origin", "https://discord.com".to_string()),
-            ("referer", "https://discord.com/channels/@me".to_string()),
-        ];
-        for (name, value) in pairs {
-            if let Ok(v) = HeaderValue::from_str(&value) {
-                headers.insert(HeaderName::from_static(name), v);
-            }
-        }
         let client = reqwest::Client::builder()
-            .default_headers(headers)
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(90))
             .pool_idle_timeout(Duration::from_secs(90))
@@ -69,7 +58,17 @@ impl Http {
         Ok(Self {
             client,
             token: RwLock::new(None),
+            identity: RwLock::new(identity_headers(info)),
         })
+    }
+
+    /// Kennung wechseln, z. B. auf die des Browsers, in dem man sich angemeldet hat.
+    pub fn set_client_info(&self, info: &ClientInfo) {
+        *self.identity.write().unwrap_or_else(|e| e.into_inner()) = identity_headers(info);
+    }
+
+    fn identity(&self) -> HeaderMap {
+        self.identity.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     pub fn set_token(&self, token: Option<String>) {
@@ -89,7 +88,7 @@ impl Http {
         let mut attempt = 0u32;
         loop {
             attempt += 1;
-            let mut req = self.client.request(method.clone(), &url);
+            let mut req = self.client.request(method.clone(), &url).headers(self.identity());
             if let Some(token) = self.token() {
                 req = req.header(AUTHORIZATION, token);
             }
@@ -145,6 +144,27 @@ impl Http {
 
     pub async fn current_user(&self) -> Result<Value> {
         self.get("/users/@me").await
+    }
+
+    /// Build-Nummer des aktuellen Web-Clients, von der öffentlichen Loginseite
+    /// (ohne Token). `None`, wenn sie nicht zu ermitteln ist.
+    pub async fn web_build_number(&self) -> Option<u64> {
+        let identity = self.identity();
+        let mut req = self
+            .client
+            .get(LOGIN_PAGE)
+            .timeout(Duration::from_secs(8))
+            .header(ACCEPT, "text/html,application/xhtml+xml");
+        for name in [USER_AGENT, ACCEPT_LANGUAGE] {
+            if let Some(value) = identity.get(&name) {
+                req = req.header(name.clone(), value.clone());
+            }
+        }
+        let resp = req.send().await.ok()?;
+        if !resp.status().is_success() {
+            return None;
+        }
+        parse_build_number(&resp.text().await.ok()?)
     }
 
     /// Meldet die aktuelle Sitzung serverseitig ab (Token wird ungültig).
@@ -297,5 +317,74 @@ fn check_id(id: &str) -> Result<()> {
         Ok(())
     } else {
         Err(Error::Invalid(trf("core.error.invalidId", &[("id", &format!("{id:.30}"))])))
+    }
+}
+
+fn identity_headers(info: &ClientInfo) -> HeaderMap {
+    let mut headers = HeaderMap::new();
+    let pairs = [
+        ("user-agent", info.user_agent.clone()),
+        ("x-super-properties", info.super_properties()),
+        ("x-discord-locale", info.locale.clone()),
+        ("accept-language", info.accept_language()),
+        ("origin", "https://discord.com".to_string()),
+        ("referer", "https://discord.com/channels/@me".to_string()),
+    ];
+    for (name, value) in pairs {
+        if let Ok(v) = HeaderValue::from_str(&value) {
+            headers.insert(HeaderName::from_static(name), v);
+        }
+    }
+    headers
+}
+
+/// Liest `"BUILD_NUMBER":"123456"` aus der Loginseite.
+fn parse_build_number(html: &str) -> Option<u64> {
+    const KEY: &str = "\"BUILD_NUMBER\"";
+    let rest = &html[html.find(KEY)? + KEY.len()..];
+    let rest = rest.trim_start().strip_prefix(':')?.trim_start().strip_prefix('"')?;
+    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+    if digits == 0 || digits > 9 || !rest[digits..].starts_with('"') {
+        return None;
+    }
+    rest[..digits].parse().ok().filter(|&n| n > 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use base64::Engine as _;
+
+    #[test]
+    fn build_number_from_login_page() {
+        let page = r#"<script nonce="x">window.GLOBAL_ENV = {"NODE_ENV":"production","BUILD_NUMBER":"698700","API_VERSION":9};</script>"#;
+        assert_eq!(parse_build_number(page), Some(698_700));
+        assert_eq!(parse_build_number(r#"{"BUILD_NUMBER" : "12345"}"#), Some(12_345));
+        assert_eq!(parse_build_number("<html>nichts</html>"), None);
+        assert_eq!(parse_build_number(r#"{"BUILD_NUMBER":""}"#), None);
+        assert_eq!(parse_build_number(r#"{"BUILD_NUMBER":"12a"}"#), None);
+        assert_eq!(parse_build_number(r#"{"BUILD_NUMBER":"0"}"#), None);
+        assert_eq!(parse_build_number(r#"{"BUILD_NUMBER":"12345678901234"}"#), None);
+        assert_eq!(parse_build_number(r#"{"BUILD_NUMBER":12345}"#), None);
+    }
+
+    #[test]
+    fn identity_can_be_switched() {
+        let http = Http::new(&ClientInfo::new("de", None)).unwrap();
+        assert!(http.identity()[USER_AGENT].to_str().unwrap().contains("X11; Linux"));
+
+        let mut info = ClientInfo::new("de", Some(698_700));
+        info.os = "Android".into();
+        info.user_agent = "Mozilla/5.0 (Linux; Android 10; K) Mobile".into();
+        http.set_client_info(&info);
+        let headers = http.identity();
+        assert_eq!(headers[USER_AGENT], "Mozilla/5.0 (Linux; Android 10; K) Mobile");
+        assert_eq!(headers["x-discord-locale"], "de");
+        let raw = base64::engine::general_purpose::STANDARD
+            .decode(headers["x-super-properties"].as_bytes())
+            .unwrap();
+        let props: Value = serde_json::from_slice(&raw).unwrap();
+        assert_eq!(props["os"], "Android");
+        assert_eq!(props["client_build_number"], 698_700);
     }
 }

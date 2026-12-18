@@ -3,11 +3,11 @@
 use std::sync::atomic::Ordering;
 
 use rostfrei_core::i18n::{tr, trf};
-use rostfrei_core::Error;
+use rostfrei_core::{ClientInfo, Error};
 use tauri::{AppHandle, Manager};
 
 use crate::events::{set_status, start_gateway};
-use crate::state::{lock, AppState, TokenOrigin};
+use crate::state::{lock, AppState, Settings, TokenOrigin};
 use crate::storage::{self, StoredSession};
 
 /// Bereinigt einen eingefügten Token (Anführungszeichen, Leerzeichen).
@@ -29,9 +29,21 @@ pub fn normalize_token(raw: &str) -> Result<String, String> {
 }
 
 /// Prüft den Token bei Discord, speichert ihn und verbindet das Gateway.
-pub async fn login_with_token(app: &AppHandle, raw: &str, origin: TokenOrigin) -> Result<(), String> {
+///
+/// `browser` ist die Kennung des Browsers, in dem man sich gerade angemeldet
+/// hat. Rostfrei benutzt sie für die ganze Sitzung, schon für die erste
+/// Anfrage: Discord beendet eine Sitzung sofort, wenn sie kurz nach der
+/// Anmeldung von einem scheinbar anderen Gerät oder Browser kommt.
+pub async fn login_with_token(
+    app: &AppHandle,
+    raw: &str,
+    origin: TokenOrigin,
+    browser: Option<ClientInfo>,
+) -> Result<(), String> {
     let token = normalize_token(raw)?;
     let state = app.state::<AppState>();
+    let info = identity_for_login(&state, browser).await;
+    use_identity(&state, info.clone());
     state.http.set_token(Some(token.clone()));
     match state.http.current_user().await {
         Ok(_) => {}
@@ -49,6 +61,7 @@ pub async fn login_with_token(app: &AppHandle, raw: &str, origin: TokenOrigin) -
         &StoredSession {
             token: token.clone(),
             origin,
+            client: Some(info),
         },
     )
     .map_err(|e| trf("core.auth.saveFailed", &[("detail", &e)]))?;
@@ -57,10 +70,18 @@ pub async fn login_with_token(app: &AppHandle, raw: &str, origin: TokenOrigin) -
     Ok(())
 }
 
-/// Beim Start: gespeicherte Sitzung ohne Wartezeit wiederaufnehmen.
+/// Beim Start: gespeicherte Sitzung ohne Wartezeit wiederaufnehmen – mit
+/// derselben Kennung wie bei der Anmeldung.
 pub fn resume_stored_session(app: &AppHandle) -> bool {
     let Some(stored) = storage::load_session(app) else { return false };
     let state = app.state::<AppState>();
+    let settings = lock(&state.settings).clone();
+    // Sitzungen bis 0.3.0 haben keine gespeicherte Kennung.
+    let mut info = stored
+        .client
+        .unwrap_or_else(|| ClientInfo::new(&settings.locale, None));
+    apply_settings(&mut info, &settings);
+    use_identity(&state, info);
     state.http.set_token(Some(stored.token.clone()));
     *lock(&state.origin) = Some(stored.origin);
     start_gateway(app, stored.token);
@@ -92,8 +113,43 @@ pub fn logout_local(app: &AppHandle, reason: Option<String>) {
     *lock(&state.active_channel) = None;
     lock(&state.subscribed_guilds).clear();
     state.http.set_token(None);
+    let settings = lock(&state.settings).clone();
+    use_identity(&state, ClientInfo::new(&settings.locale, settings.build_number));
     storage::clear_session(app);
     set_status(app, "logged_out", reason);
+}
+
+/// Kennung für eine neue Sitzung: die des Browsers, in dem man sich angemeldet
+/// hat, sonst die Standardkennung mit der Build-Nummer des aktuellen Web-Clients.
+async fn identity_for_login(state: &AppState, browser: Option<ClientInfo>) -> ClientInfo {
+    let settings = lock(&state.settings).clone();
+    let mut info = match browser {
+        Some(info) => info,
+        None => {
+            let mut info = ClientInfo::new(&settings.locale, None);
+            if settings.build_number.is_none() {
+                if let Some(build) = state.http.web_build_number().await {
+                    info.build_number = build;
+                }
+            }
+            info
+        }
+    };
+    apply_settings(&mut info, &settings);
+    info
+}
+
+/// Sprache und eine eventuell fest eingestellte Build-Nummer übernehmen.
+pub fn apply_settings(info: &mut ClientInfo, settings: &Settings) {
+    info.set_locale(&settings.locale);
+    if let Some(build) = settings.build_number {
+        info.build_number = build;
+    }
+}
+
+fn use_identity(state: &AppState, info: ClientInfo) {
+    state.http.set_client_info(&info);
+    *lock(&state.client) = info;
 }
 
 #[cfg(test)]
