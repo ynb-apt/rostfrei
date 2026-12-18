@@ -41,6 +41,9 @@ Zwischenstände baut GitHub Actions bei jedem Push für Linux, Windows und Andro
 ([Actions](https://github.com/ynb-apt/rostfrei/actions) → Lauf → „Artifacts“; der Download
 dort erfordert ein GitHub-Konto). Oder du baust Rostfrei selbst, siehe unten.
 
+Android: Wie du prüfst, ob eine APK echt ist, steht in der
+[Android-Anleitung](docs/android.de.md#fertige-apk).
+
 ## Was schon geht
 
 - **Anmeldung** über die echte Discord-Loginseite in einem abgeschotteten Fenster

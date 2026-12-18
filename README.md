@@ -40,6 +40,9 @@ GitHub Actions builds every push for Linux, Windows and Android
 ([Actions](https://github.com/ynb-apt/rostfrei/actions) → run → “Artifacts”; downloading
 there requires a GitHub account). Or build Rostfrei yourself, see below.
 
+Android: how to check that an APK is genuine is explained in
+[the Android guide](docs/android.md#ready-made-apk).
+
 ## Features
 
 - **Sign in** through the real Discord login page in an isolated window (captcha,

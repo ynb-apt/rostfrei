@@ -5,6 +5,34 @@
 Rostfrei does not need Google services on Android. The app uses the system WebView
 (on GrapheneOS: the Vanadium WebView) and talks directly to Discord.
 
+## Ready-made APK
+
+Since version 0.3.0, every [release](https://github.com/ynb-apt/rostfrei/releases) contains a
+signed APK for Android 8 and newer (`Rostfrei_<version>_arm64.apk`). With
+[Obtainium](https://obtainium.imranr.dev) and the repository address
+`https://github.com/ynb-apt/rostfrei` you also get updates automatically.
+
+Official APKs are always signed with the same certificate. To check that an APK really comes from
+this project, use for example AppVerifier with the package name and fingerprint:
+
+```
+dev.rostfrei.client
+82:32:96:E9:E7:9B:3A:E8:C2:AE:76:31:3E:6B:13:7E:AC:B8:7F:B8:C4:C0:FB:D2:02:EC:CD:2D:84:C8:1D:6A
+```
+
+Or on a computer with the Android SDK (`apksigner` is in `build-tools`):
+
+```bash
+apksigner verify --print-certs Rostfrei_0.3.0_arm64.apk
+```
+
+The line `Signer #1 certificate SHA-256 digest` must show
+`823296e9e79b3ae8c2ae76313e6b137eacb87fb8c4c0fbd202eccd2d84c81d6a`. If the fingerprint is different, do not install the APK.
+
+The rest of this guide is about building Rostfrei yourself. A self-built APK is signed with your
+own key, so Android only updates it with APKs that you signed yourself – switching between your
+own build and the official APK means uninstalling first.
+
 ## 1. Requirements
 
 - Android SDK with the **NDK** (e.g. via Android Studio or `sdkmanager "ndk;28.2.13676358"`)

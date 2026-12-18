@@ -5,6 +5,34 @@
 Rostfrei braucht unter Android keine Google-Dienste. Die App nutzt die System-WebView
 (unter GrapheneOS: Vanadium-WebView) und spricht direkt mit Discord.
 
+## Fertige APK
+
+Seit Version 0.3.0 enthält jeder [Release](https://github.com/ynb-apt/rostfrei/releases) eine
+signierte APK für Android 8 und neuer (`Rostfrei_<Version>_arm64.apk`). Mit
+[Obtainium](https://obtainium.imranr.dev) und der Repo-Adresse
+`https://github.com/ynb-apt/rostfrei` bekommst du Updates auch automatisch.
+
+Offizielle APKs sind immer mit demselben Zertifikat signiert. Ob eine APK wirklich von diesem
+Projekt stammt, prüfst du zum Beispiel mit AppVerifier anhand von Paketname und Fingerabdruck:
+
+```
+dev.rostfrei.client
+82:32:96:E9:E7:9B:3A:E8:C2:AE:76:31:3E:6B:13:7E:AC:B8:7F:B8:C4:C0:FB:D2:02:EC:CD:2D:84:C8:1D:6A
+```
+
+Oder am Computer mit dem Android-SDK (`apksigner` liegt in `build-tools`):
+
+```bash
+apksigner verify --print-certs Rostfrei_0.3.0_arm64.apk
+```
+
+In der Zeile `Signer #1 certificate SHA-256 digest` muss
+`823296e9e79b3ae8c2ae76313e6b137eacb87fb8c4c0fbd202eccd2d84c81d6a` stehen. Weicht der Fingerabdruck ab, installiere die APK nicht.
+
+Der Rest dieser Anleitung ist zum Selberbauen. Eine selbst gebaute APK ist mit deinem eigenen
+Schlüssel signiert. Android aktualisiert sie deshalb nur mit APKs, die du selbst signiert hast –
+wer zwischen eigenem Build und offizieller APK wechselt, muss vorher deinstallieren.
+
 ## 1. Voraussetzungen
 
 - Android-SDK mit **NDK** (z. B. über Android Studio oder `sdkmanager "ndk;28.2.13676358"`)
