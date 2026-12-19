@@ -122,7 +122,7 @@ Programmierkenntnisse brauchst du dafür nicht.
 
 ## Tor und Proxys
 
-Unter **Einstellungen → Tor & Proxy** leitet Rostfrei den gesamten Verkehr deines Kontos über
+Unter **Einstellungen → Privatsphäre → Tor & Proxy** leitet Rostfrei den gesamten Verkehr deines Kontos über
 Tor oder einen anderen Proxy: Nachrichten, die Live-Verbindung, Bilder und Videos und die
 Loginseite. Auch alle Hostnamen löst der Proxy auf, es geht also keine DNS-Anfrage an ihm
 vorbei. Ist der Proxy nicht erreichbar, bleibt Rostfrei offline – es weicht nie auf eine direkte
@@ -173,7 +173,7 @@ cargo tauri build --bundles deb
 Das Paket liegt danach unter `target/release/bundle/deb/`. Installieren:
 
 ```bash
-sudo apt install ./target/release/bundle/deb/Rostfrei_0.3.1_amd64.deb
+sudo apt install ./target/release/bundle/deb/Rostfrei_0.4.0_amd64.deb
 ```
 
 Zum Entwickeln mit Neuladen: `cargo tauri dev`. Weitere Formate: `--bundles appimage,rpm`.

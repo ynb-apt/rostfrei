@@ -23,7 +23,7 @@ dev.rostfrei.client
 Or on a computer with the Android SDK (`apksigner` is in `build-tools`):
 
 ```bash
-apksigner verify --print-certs Rostfrei_0.3.1_arm64.apk
+apksigner verify --print-certs Rostfrei_0.4.0_arm64.apk
 ```
 
 The line `Signer #1 certificate SHA-256 digest` must show
@@ -125,4 +125,4 @@ For signed APKs from GitHub Actions, create three repository secrets:
   “✕ Back to Rostfrei” in case you want to cancel.
 - **Tor**: The most reliable way is [Orbot](https://orbot.app)'s VPN mode with Rostfrei selected
   (then choose “Direct” in Rostfrei). Alternatively, keep Orbot running and choose “Tor” under
-  **Settings → Tor & proxy** – see [Tor and proxies](../README.md#tor-and-proxies).
+  **Settings → Privacy → Tor & proxy** – see [Tor and proxies](../README.md#tor-and-proxies).

@@ -117,7 +117,7 @@ easy-to-edit file – see [Translating Rostfrei](docs/TRANSLATING.md). No progra
 
 ## Tor and proxies
 
-Under **Settings → Tor & proxy**, Rostfrei sends all traffic of your account through Tor or
+Under **Settings → Privacy → Tor & proxy**, Rostfrei sends all traffic of your account through Tor or
 another proxy: messages, the live connection, images and videos, and the sign-in page. The proxy
 also resolves all host names, so no DNS request goes past it. If the proxy is not reachable,
 Rostfrei stays offline – it never falls back to a direct connection.
@@ -165,7 +165,7 @@ cargo tauri build --bundles deb
 The package is then in `target/release/bundle/deb/`. To install it:
 
 ```bash
-sudo apt install ./target/release/bundle/deb/Rostfrei_0.3.1_amd64.deb
+sudo apt install ./target/release/bundle/deb/Rostfrei_0.4.0_amd64.deb
 ```
 
 For development with reloading: `cargo tauri dev`. Other formats: `--bundles appimage,rpm`.
