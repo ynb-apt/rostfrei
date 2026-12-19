@@ -194,7 +194,7 @@ function build(name, m, ctx, depth, rest) {
     case 'user': {
       const id = m[1];
       const name = (ctx.mentionNames && ctx.mentionNames[id]) || (ctx.userName && ctx.userName(id)) || t('common.unknown');
-      return h(`span.mention${id === ctx.meId ? '.me' : ''}`, { text: `@${name}` });
+      return h(`span.mention${id === ctx.meId ? '.me' : ''}`, { text: `@${name}`, dataset: { uid: id } });
     }
     case 'role': {
       const role = ctx.roles && ctx.roles[m[1]];

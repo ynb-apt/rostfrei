@@ -5,6 +5,7 @@
 // ?lang=xx → mit dieser Sprache starten
 
 import { language, t } from '../i18n.js';
+import { setMediaProxy } from '../util.js';
 
 window.__RF_MOCK__ = true;
 
@@ -30,6 +31,12 @@ const BOT = user('100000000000000004', 'rostbot', null, true);
 const LEA = user('100000000000000005', 'lea', 'Lea');
 const COLORS = { [MARA.id]: 0x69db7c, [JONAS.id]: 0x4dabf7, [BOT.id]: 0xffa94d };
 const ROLES = { '200000000000000001': { name: 'Moderation', color: 0x4dabf7 } };
+const PEOPLE = [ME, MARA, JONAS, BOT, LEA];
+const PROFILES = {
+  [MARA.id]: { bio: L('Rust, Kaffee und Linux. **Immer** neugierig. 🦀', 'Rust, coffee and Linux. **Always** curious. 🦀'), pronouns: L('sie/ihr', 'she/her'), accent: 0x69db7c, roles: [{ name: 'Moderation', color: 0x4dabf7 }, { name: L('Mitglied', 'Member'), color: null }] },
+  [JONAS.id]: { bio: L('Baut Dinge mit `tokio`.', 'Builds things with `tokio`.'), pronouns: null, accent: 0x4dabf7, roles: [{ name: L('Mitglied', 'Member'), color: null }] },
+  [BOT.id]: { bio: L('Ich zähle Stimmen.', 'I count votes.'), roles: [] },
+};
 
 const G1 = '300000000000000001';
 const G2 = '300000000000000002';
@@ -43,14 +50,14 @@ const guilds = [
 
 const chan = (id, name, kind, parent_id, extra = {}) => ({
   id, name, kind, parent_id, topic: null, nsfw: false, can_send: true, can_attach: true, can_react: true,
-  can_manage_messages: false, unread: false, mentions: 0, muted: false, slowmode: 0, ...extra,
+  can_manage_messages: false, can_pin: false, unread: false, mentions: 0, muted: false, slowmode: 0, ...extra,
 });
 
 const channels = {
   [G1]: [
     chan('400000000000000001', L('regeln', 'rules'), 0, null, { can_send: false, can_react: false, topic: L('Bitte lesen, bevor du loslegst.', 'Please read before you get started.') }),
     chan('400000000000000010', L('Allgemein', 'General'), 4, null),
-    chan('400000000000000011', L('allgemein', 'general'), 0, '400000000000000010', { unread: true, mentions: 2, topic: L('Alles rund um **Rust** – sei nett! Fragen gerne in <#400000000000000021>.', 'All things **Rust** – be nice! Questions go in <#400000000000000021>.') }),
+    chan('400000000000000011', L('allgemein', 'general'), 0, '400000000000000010', { unread: true, mentions: 2, can_pin: true, topic: L('Alles rund um **Rust** – sei nett! Fragen gerne in <#400000000000000021>.', 'All things **Rust** – be nice! Questions go in <#400000000000000021>.') }),
     chan('400000000000000012', L('ankündigungen', 'announcements'), 5, '400000000000000010', { can_send: false }),
     chan('400000000000000013', 'off-topic', 0, '400000000000000010', { unread: true }),
     chan('400000000000000020', L('Projekte', 'Projects'), 4, null),
@@ -132,11 +139,32 @@ function buildMessages(channelId) {
   for (let i = count; i > 12; i--) {
     const author = people[(i * 7) % people.length];
     list.push(msg(channelId, author, CHATTER[(i * 5) % CHATTER.length], i * 37 * MIN));
+    // eine alte Nachricht, die erst beim Springen nachgeladen wird
+    if (channelId === '400000000000000011' && i === 126) {
+      list.push(msg(channelId, LEA, L('Erinnerung: Der Schlüssel für den Werkraum liegt beim Hausmeister 🔑', 'Reminder: the key for the workshop is with the caretaker 🔑'), i * 37 * MIN - MIN));
+    }
   }
   if (channelId !== '400000000000000011') {
     for (let i = 12; i > 0; i--) {
       const author = people[(i * 3) % people.length];
       list.push(msg(channelId, author, CHATTER[(i * 11) % CHATTER.length], i * 9 * MIN));
+    }
+    // #distros: offene Umfrage mit Mehrfachauswahl (noch nicht abgestimmt)
+    if (channelId === '400000000000000102') {
+      list.push(msg(channelId, LEA, '', 2 * MIN, {
+        poll: {
+          question: { text: L('Welche Distribution nutzt ihr?', 'Which distribution do you use?') },
+          answers: [
+            { answer_id: 1, poll_media: { text: 'Debian', emoji: { name: '🌀' } } },
+            { answer_id: 2, poll_media: { text: 'Fedora' } },
+            { answer_id: 3, poll_media: { text: 'Arch' } },
+            { answer_id: 4, poll_media: { text: 'NixOS', emoji: { name: '❄️' } } },
+          ],
+          allow_multiselect: true,
+          results: { is_finalized: false, answer_counts: [{ id: 1, count: 5, me_voted: false }, { id: 2, count: 3, me_voted: false }, { id: 3, count: 4, me_voted: false }, { id: 4, count: 1, me_voted: false }] },
+          expiry: iso(-3 * DAY),
+        },
+      }));
     }
     return list;
   }
@@ -147,9 +175,10 @@ function buildMessages(channelId) {
   list.push(msg(channelId, JONAS, L('**Fett**, *kursiv*, __unterstrichen__, ~~durchgestrichen~~ und `Code`.\nDazu ||ein Spoiler|| und eine Erwähnung von <@100000000000000002>.', '**Bold**, *italic*, __underline__, ~~strikethrough~~ and `code`.\nPlus ||a spoiler|| and a mention of <@100000000000000002>.'), 65 * MIN, {
     rf_mention_names: { [MARA.id]: MARA.global_name },
   }));
-  list.push(msg(channelId, JONAS, L('```rust\nfn main() {\n    println!("Hallo, Rostfrei!");\n}\n```', '```rust\nfn main() {\n    println!("Hello, Rostfrei!");\n}\n```'), 64 * MIN));
+  list.push(msg(channelId, JONAS, L('```rust\nfn main() {\n    println!("Hallo, Rostfrei!");\n}\n```', '```rust\nfn main() {\n    println!("Hello, Rostfrei!");\n}\n```'), 64 * MIN, { pinned: true }));
   list.push(msg(channelId, JONAS, L('> Zitate gehen auch\n> über mehrere Zeilen\n\n# Überschrift\n- Punkt eins\n- Punkt zwei\n-# kleiner Hinweistext', '> Quotes work too\n> across several lines\n\n# Heading\n- Point one\n- Point two\n-# small subtext'), 63 * MIN));
   list.push(msg(channelId, MARA, L('Doku: https://doc.rust-lang.org/book/ und [maskierter Link](https://example.org/sehr/lang) – Treffen <t:1767283200:F>', 'Docs: https://doc.rust-lang.org/book/ and [masked link](https://example.org/very/long) – meetup <t:1767283200:F>'), 50 * MIN, {
+    pinned: true,
     embeds: [{
       type: 'rich', url: 'https://doc.rust-lang.org/book/', title: 'The Rust Programming Language', color: 0xe8590c,
       provider: { name: 'doc.rust-lang.org' },
@@ -206,6 +235,37 @@ function guildOf(channelId) {
 
 // -------------------------------------------------------------- Ereignisse
 const listeners = new Map();
+// ------------------------------------------------------------ Server-Emoji
+// Eigene kleine Bilder statt Anfragen an Discord (die IDs gibt es dort nicht).
+const svg = (body) => 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">${body}</svg>`);
+const EMOJI_IMAGES = {
+  '500000000000000001': svg('<rect x="2" y="2" width="28" height="28" rx="8" fill="#e8590c"/><path d="M11 24V8h6a5 5 0 0 1 0 10h-6m6 0 5 6" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>'),
+  '500000000000000002': svg('<ellipse cx="16" cy="19" rx="13" ry="8" fill="#f76707"/><circle cx="12" cy="11" r="3" fill="#fff"/><circle cx="20" cy="11" r="3" fill="#fff"/><circle cx="12" cy="11" r="1.4" fill="#000"/><circle cx="20" cy="11" r="1.4" fill="#000"/><path d="M3 15 1 9M29 15l2-6" stroke="#f76707" stroke-width="3" stroke-linecap="round"/>'),
+  '500000000000000003': svg('<ellipse cx="16" cy="17" rx="10" ry="13" fill="#212529"/><ellipse cx="16" cy="20" rx="6.5" ry="9" fill="#f8f9fa"/><circle cx="13" cy="10" r="1.6" fill="#fff"/><circle cx="19" cy="10" r="1.6" fill="#fff"/><path d="M13.5 13h5l-2.5 3z" fill="#fab005"/>'),
+  '500000000000000004': svg('<circle cx="16" cy="16" r="14" fill="#be4bdb"/><text x="16" y="21" font-size="13" text-anchor="middle" fill="#fff" font-family="sans-serif">GIF</text>'),
+};
+setMediaProxy((url) => {
+  const m = /^https:\/\/cdn\.discordapp\.com\/emojis\/(\d+)\./.exec(url);
+  return m && EMOJI_IMAGES[m[1]] ? EMOJI_IMAGES[m[1]] : url;
+});
+const emojiSets = () => [
+  { guild_id: G1, guild_name: L('Rostschmiede', 'Rust Workshop'), guild_icon: null, emojis: [
+    { id: '500000000000000001', name: 'rost', animated: false, available: true },
+    { id: '500000000000000002', name: 'ferris', animated: false, available: true },
+    { id: '500000000000000004', name: 'party_crab', animated: true, available: true },
+    { id: '500000000000000005', name: 'boost_only', animated: false, available: false },
+  ] },
+  { guild_id: G2, guild_name: L('Linux-Café', 'Linux Café'), guild_icon: null, emojis: [
+    { id: '500000000000000003', name: 'tux', animated: false, available: true },
+  ] },
+];
+
+// Mitglieder, die erst die Suche über das Gateway findet
+const MORE_MEMBERS = [
+  { user_id: '100000000000000006', name: 'Kai', username: 'kai.r', color: null, avatar: null },
+  { user_id: '100000000000000007', name: 'Katrin', username: 'katrin', color: 0x69db7c, avatar: null },
+];
+
 function emit(event, payload, delay = 0) {
   setTimeout(() => {
     for (const fn of listeners.get(event) || []) fn({ event, payload });
@@ -219,13 +279,14 @@ let settings = {
   theme: 'dark', accent: '#e8590c', customBase: '#1f2430', customText: '#e6e9ef',
   background: 'none', backgroundDim: 0.35, backgroundBlur: 0, panelOpacity: 0.6,
   fontFamily: 'system', fontName: '', fontScale: 1, compact: false, avatarShape: 'round', customCss: '', appIcon: 'rost',
-  sendTyping: false, startInvisible: false,
+  sendTyping: false, status: 'auto', proxyMode: 'off', proxyUrl: '',
   notifications: true, notificationContent: true, loadMedia: true, showEmbeds: true, confirmLinks: true,
   language: LANG || 'auto', locale: 'en-US', buildNumber: null,
   // Vorschau: Einstellungen überleben ein Neuladen des Tabs
   ...JSON.parse(sessionStorage.getItem(SETTINGS_KEY) || '{}'),
 };
 let activeChannel = null;
+const searchWarm = new Set();
 
 const snapshot = () => ({ me: ME, guilds, dms });
 
@@ -270,18 +331,30 @@ const handlers = {
   get_snapshot: () => (loggedIn ? snapshot() : null),
   get_channels: ({ guildId }) => channels[guildId] || [],
   set_active_channel: ({ channelId }) => { activeChannel = channelId; return null; },
-  fetch_messages: ({ channelId, before }) => {
+  fetch_messages: ({ channelId, before, after, around }) => {
     const all = channelMessages(channelId);
-    const older = before ? all.filter((m) => cmp(m.id, before) < 0) : all;
-    // Kopien, wie nach echter Serialisierung über die IPC-Brücke
-    return JSON.parse(JSON.stringify(older.slice(-50).reverse()));
+    let page;
+    if (around) {
+      const i = all.findIndex((m) => m.id === around);
+      page = i === -1 ? [] : all.slice(Math.max(0, i - 25), i + 25);
+    } else if (after) {
+      page = all.filter((m) => cmp(m.id, after) > 0).slice(0, 50);
+    } else {
+      page = (before ? all.filter((m) => cmp(m.id, before) < 0) : all).slice(-50);
+    }
+    // Kopien (wie nach echter Serialisierung über die IPC-Brücke), neueste zuerst wie bei Discord
+    return JSON.parse(JSON.stringify(page.reverse()));
   },
   send_message: ({ channelId, content, nonce, replyTo, files }) => {
     if (/!fehler/.test(content)) return fail(L('Simulierter Fehler: Nachricht konnte nicht gesendet werden.', 'Simulated error: the message could not be sent.'));
     const all = channelMessages(channelId);
     const ref = replyTo ? all.find((m) => m.id === replyTo) : null;
+    // wie Discord: erwähnte Nutzer mitliefern
+    const mentions = [...content.matchAll(/<@!?(\d+)>/g)].map(([, id]) => PEOPLE.find((u) => u.id === id)
+      || MORE_MEMBERS.filter((x) => x.user_id === id).map((x) => user(x.user_id, x.username, x.name))[0]).filter(Boolean);
     const m = msg(channelId, ME, content, 0, {
       nonce,
+      mentions,
       type: ref ? 19 : 0,
       message_reference: ref ? { message_id: ref.id, channel_id: channelId } : undefined,
       referenced_message: ref || undefined,
@@ -330,10 +403,102 @@ const handlers = {
     emit('rf:reaction', { channel_id: channelId, message_id: messageId, emoji: { id, name }, add, me: true }, 120);
     return null;
   },
+  vote_poll: ({ channelId, messageId, answerIds }) => {
+    const m = channelMessages(channelId).find((x) => x.id === messageId);
+    if (!m || !m.poll) return fail(L('Unbekannte Nachricht', 'Unknown message'));
+    m.poll.results = m.poll.results || { is_finalized: false, answer_counts: [] };
+    const counts = m.poll.results.answer_counts;
+    const vote = (id, add) => emit('rf:poll_vote', { channel_id: channelId, message_id: messageId, answer_id: id, add, me: true }, 150);
+    for (const c of counts) {
+      if (c.me_voted && !answerIds.includes(c.id)) {
+        c.me_voted = false;
+        c.count -= 1;
+        vote(c.id, false);
+      }
+    }
+    for (const id of answerIds) {
+      let c = counts.find((x) => x.id === id);
+      if (!c) {
+        c = { id, count: 0, me_voted: false };
+        counts.push(c);
+      }
+      if (!c.me_voted) {
+        c.me_voted = true;
+        c.count += 1;
+        vote(id, true);
+      }
+    }
+    return new Promise((resolve) => setTimeout(() => resolve(null), 120));
+  },
+  get_pins: ({ channelId }) => new Promise((resolve) => setTimeout(() => resolve(JSON.parse(JSON.stringify(
+    channelMessages(channelId).filter((m) => m.pinned).reverse()))), 200)),
+  set_pinned: ({ channelId, messageId, pinned }) => {
+    const all = channelMessages(channelId);
+    const m = all.find((x) => x.id === messageId);
+    if (!m) return fail(L('Unbekannte Nachricht', 'Unknown message'));
+    m.pinned = pinned;
+    emit('rf:message_update', { ...m }, 80);
+    emit('rf:pins_update', { channel_id: channelId }, 100);
+    if (pinned) {
+      const sys = msg(channelId, ME, '', 0, { type: 6, message_reference: { message_id: messageId, channel_id: channelId } });
+      all.push(sys);
+      emit('rf:message_create', { ...sys }, 120);
+    }
+    return new Promise((resolve) => setTimeout(() => resolve(null), 60));
+  },
+  search_messages: ({ guildId, channelId, content, offset }) => {
+    const q = String(content || '').trim().toLowerCase();
+    if (!q) return fail(t('core.error.searchEmpty'));
+    // Der Chat mit Jonas tut beim ersten Mal so, als baue Discord noch den Index
+    if (channelId === '500000000000000002' && !searchWarm.has(channelId)) {
+      searchWarm.add(channelId);
+      return { total: 0, messages: [], indexing: true, retry_after: 0.4 };
+    }
+    const ids = guildId && !channelId ? channels[guildId].filter((c) => c.kind === 0 || c.kind === 5).map((c) => c.id) : [channelId];
+    const hits = ids.flatMap((id) => channelMessages(id)).filter((m) => (m.content || '').toLowerCase().includes(q))
+      .sort((a, b) => cmp(b.id, a.id));
+    const page = hits.slice(offset || 0, (offset || 0) + 25);
+    return new Promise((resolve) => setTimeout(() => resolve({ total: hits.length, messages: JSON.parse(JSON.stringify(page)), indexing: false, retry_after: 0 }), 250));
+  },
+  get_emojis: () => ({ premium: false, sets: emojiSets() }),
+  search_members: ({ guildId, query }) => {
+    const q = String(query || '').toLowerCase();
+    const display = (u) => ({ user_id: u.id, name: u.global_name || u.username, username: u.username, color: COLORS[u.id] || null, avatar: null });
+    const local = PEOPLE.map(display)
+      .filter((m) => m.name.toLowerCase().startsWith(q) || m.username.toLowerCase().startsWith(q));
+    const more = MORE_MEMBERS.filter((m) => m.name.toLowerCase().startsWith(q) || m.username.toLowerCase().startsWith(q));
+    if (q && more.length) emit('rf:members', { guild_id: guildId, members: more }, 250);
+    return local;
+  },
+  get_profile: ({ userId, guildId }) => {
+    const u = PEOPLE.find((x) => x.id === userId);
+    if (!u) return fail(L('Unbekannter Nutzer', 'Unknown user'));
+    const extra = PROFILES[userId] || {};
+    const mutual = guilds.filter((g) => u.id !== ME.id && (u.id === MARA.id || g.id !== G3)).map((g) => ({ id: g.id, name: g.name, icon: null }));
+    return new Promise((resolve) => setTimeout(() => resolve({
+      id: u.id, username: u.username, global_name: u.global_name, avatar: null, banner: null,
+      accent_color: extra.accent ?? null, bot: u.bot, bio: extra.bio || null, pronouns: extra.pronouns || null,
+      nick: null, guild_avatar: null, color: guildId ? (COLORS[u.id] ?? null) : null,
+      roles: guildId ? (extra.roles || []) : [], mutual_guilds: mutual, partial: false,
+    }), 250));
+  },
+  open_dm: ({ userId }) => {
+    const u = PEOPLE.find((x) => x.id === userId);
+    if (!u) return fail(L('Unbekannter Nutzer', 'Unknown user'));
+    let dm = dms.find((d) => d.kind === 1 && d.recipients[0].id === userId);
+    if (!dm) {
+      dm = { id: sf(), kind: 1, name: u.global_name || u.username, icon: null, recipients: [u], last_message_id: null, unread: false, mentions: 0, muted: false };
+      dms.unshift(dm);
+      store.set(dm.id, []);
+      emit('rf:snapshot', snapshot(), 60);
+    }
+    return new Promise((resolve) => setTimeout(() => resolve(dm.id), 100));
+  },
   send_typing: () => null,
   get_settings: () => settings,
   set_language: () => null,
   save_settings: ({ settings: s }) => {
+    if (s.proxyMode === 'custom' && !/^((socks5h?|socks|http):\/\/)?[\w.-]+:\d{1,5}$/.test(s.proxyUrl || '')) return fail(t('core.proxy.invalid'));
     settings = { ...s };
     sessionStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
     return null;
@@ -343,6 +508,9 @@ const handlers = {
     return { window: true, launcher: icon !== 'custom', pending: false, shortcut: false };
   },
   request_notification_permission: () => 'granted',
+  check_proxy: () => (settings.proxyMode === 'off'
+    ? fail(t('core.proxy.notActive'))
+    : new Promise((resolve) => setTimeout(() => resolve({ isTor: settings.proxyMode !== 'custom', ip: '185.220.101.7' }), 600))),
   open_external: ({ url }) => {
     console.info('[Vorschau] Würde im Browser öffnen:', url);
     return null;
@@ -351,6 +519,8 @@ const handlers = {
 
 window.__TAURI__ = {
   core: {
+    // wie Tauri unter Linux
+    convertFileSrc: (path, protocol = 'asset') => `${protocol}://localhost/${encodeURIComponent(path)}`,
     invoke(cmd, args = {}) {
       const fn = handlers[cmd];
       if (!fn) return Promise.reject(`Unbekannter Befehl ${cmd}`);

@@ -52,10 +52,19 @@ Android: how to check that an APK is genuine is explained in
 - **Attach files** (up to 10 MB in total) – with the button, by pasting (Ctrl+V) or by drag and drop
 - **Discord Markdown**: bold, italic, underline, strikethrough, code, code blocks, quotes,
   spoilers, headings, lists, timestamps, mentions, server emojis
-- **Reactions**, replies, forwarded messages, link previews, stickers, polls (view only)
+- **Reactions** with an emoji picker (search, recently used, server emojis), replies, forwarded
+  messages, link previews, stickers
+- **Polls**: vote, take your vote back, see the results
+- **Search** in a channel, a direct message or a whole server – and jump straight to a result
+- **Pinned messages**: view, pin and unpin
+- **Profiles** with bio, roles and mutual servers – start a direct message from there
+- **Suggestions while typing** for `@` members, `#` channels and `:` emojis
+- **Your status**: online, idle, do not disturb or invisible
 - **Unread markers** and mention counters; muted channels and servers are respected
 - See who is typing – your own typing is **not** sent by default
 - **Notifications** for mentions and direct messages
+- **Tor and proxies**: send all of your account's traffic through Tor or another proxy – see
+  [Tor and proxies](#tor-and-proxies)
 - **Customizable**: nine themes or your own colors, a gradient or your own background image,
   any font (even from a file), eight app icons or your own, custom CSS – see
   [Customizing](#customizing)
@@ -92,7 +101,9 @@ easy-to-edit file – see [Translating Rostfrei](docs/TRANSLATING.md). No progra
   (`*.discord.gg`; other addresses are refused). Via Content Security Policy, the interface may
   only load images and videos from Discord's own servers (`cdn.discordapp.com`,
   `*.discordapp.net`). Images in link previews come through Discord's proxy, never directly
-  from third-party sites.
+  from third-party sites. With Tor or a proxy, Rostfrei loads images and videos itself (only
+  from these servers), and the interface cannot reach any server directly. The only other
+  address is `check.torproject.org` – and only when you press “Check connection”.
 - **Media can be turned off**: With “Load media automatically: off”, images only load when you
   tap them; avatars without a picture are drawn locally.
 - **Links** open in the system browser; for disguised links (`[text](target)`) Rostfrei asks first.
@@ -103,6 +114,31 @@ easy-to-edit file – see [Translating Rostfrei](docs/TRANSLATING.md). No progra
   `%APPDATA%\dev.rostfrei.client`. It is **not additionally encrypted** there; use disk
   encryption (always on with GrapheneOS). After a web sign-in, “Sign out” also ends the session
   at Discord.
+
+## Tor and proxies
+
+Under **Settings → Tor & proxy**, Rostfrei sends all traffic of your account through Tor or
+another proxy: messages, the live connection, images and videos, and the sign-in page. The proxy
+also resolves all host names, so no DNS request goes past it. If the proxy is not reachable,
+Rostfrei stays offline – it never falls back to a direct connection.
+
+- **Tor** (port 9050): the Tor service on Linux (`sudo apt install tor`) or Orbot on Android
+- **Tor Browser** (port 9150): Rostfrei uses Tor Browser's connection while it is open
+- **Custom proxy**: SOCKS5 or HTTP, e.g. `socks5://127.0.0.1:9050` or
+  `http://user:password@host:8080`
+
+**Check connection** asks `check.torproject.org` through the proxy whether your traffic arrives
+via Tor. No account data is sent.
+
+On **Android**, Orbot's VPN mode with Rostfrei selected is the most reliable option – then
+choose “Direct” in Rostfrei. Alternatively, keep Orbot running and choose “Tor”. The sign-in page
+then needs a WebView that supports proxies; if it doesn't, Rostfrei refuses to show it rather
+than bypass the proxy (use Orbot's VPN mode or a token instead).
+
+> [!WARNING]
+> Tor hides your IP address, not your account – Discord still knows who you are. Discord often
+> answers Tor with captchas, phone verification or even account locks. Links open in your
+> normal browser outside of Tor; Rostfrei warns you before it opens one.
 
 ## Building
 
@@ -251,9 +287,9 @@ deleted locally when you sign out (the browser session stays valid).
 - Background push notifications on Android: notifications only arrive while Rostfrei is open,
   because Android freezes background apps after a short time. A solution without Google is
   planned, e.g. a foreground service or UnifiedPush.
-- Member list, profiles, threads and forums, search
-- Emoji picker for server emojis (reactions: quick picks or type an emoji)
-- Voting in polls, slash commands, friend requests, server settings
+- Member list, threads and forums, friends list and friend requests
+- Skin tones in the emoji picker (emoji search uses the English names)
+- Slash commands, server settings
 
 ## Project structure
 
@@ -267,6 +303,8 @@ site                   Website (GitHub Pages)
 assets                 Source icon
 tools/icon-variants.py App icon variants (SVG, PNG, Android)
 tools/i18n-check.mjs   Checks the translations
+tools/gen-emoji.mjs    Generates the emoji list from Unicode's emoji-test.txt
+ui/licenses            Licenses of included third-party data
 ```
 
 Tests: `cargo test --workspace` and `node tools/i18n-check.mjs`
@@ -275,3 +313,7 @@ Tests: `cargo test --workspace` and `node tools/i18n-check.mjs`
 
 [GPL-3.0-or-later](LICENSE): You may use, change and share Rostfrei – changed versions must also
 remain open source under the GPL.
+
+The emoji list (`ui/js/emoji-data.js`) is generated from the Unicode Consortium's
+`emoji-test.txt` and is subject to the
+[Unicode License V3](ui/licenses/UNICODE-LICENSE-V3.txt).

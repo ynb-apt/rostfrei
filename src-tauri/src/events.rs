@@ -39,7 +39,8 @@ pub fn start_gateway(app: &AppHandle, token: String) {
     let settings = lock(&state.settings).clone();
     let info = lock(&state.client).clone();
     let options = IdentifyOptions {
-        status: if settings.start_invisible { "invisible" } else { "unknown" }.into(),
+        status: settings.identify_status().into(),
+        proxy: state.proxy(),
     };
     let (handle, gw, rx) = gateway::connect(token, info, options);
     *lock(&state.gateway) = Some(handle);
@@ -154,6 +155,21 @@ fn on_dispatch(app: &AppHandle, name: &str, data: Value) {
             );
         }
         "MESSAGE_REACTION_REMOVE_ALL" | "MESSAGE_REACTION_REMOVE_EMOJI" => emit(app, "rf:reaction_clear", &data),
+        "MESSAGE_POLL_VOTE_ADD" | "MESSAGE_POLL_VOTE_REMOVE" => {
+            let me = lock(&state.session).as_ref().map(|s| s.me.id.clone()).unwrap_or_default();
+            emit(
+                app,
+                "rf:poll_vote",
+                json!({
+                    "channel_id": data["channel_id"],
+                    "message_id": data["message_id"],
+                    "answer_id": data["answer_id"],
+                    "add": name == "MESSAGE_POLL_VOTE_ADD",
+                    "me": data["user_id"].as_str() == Some(me.as_str()),
+                }),
+            );
+        }
+        "CHANNEL_PINS_UPDATE" => emit(app, "rf:pins_update", json!({"channel_id": data["channel_id"]})),
         "TYPING_START" => {
             let user_id = data["user_id"].as_str().unwrap_or_default().to_string();
             let channel_id = data["channel_id"].as_str().unwrap_or_default().to_string();

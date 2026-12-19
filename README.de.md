@@ -53,11 +53,20 @@ Android: Wie du prüfst, ob eine APK echt ist, steht in der
 - **Dateien anhängen** (zusammen bis 10 MB) – per Knopf, Einfügen (Strg+V) oder Drag & Drop
 - **Discord-Markdown**: fett, kursiv, unterstrichen, durchgestrichen, Code, Codeblöcke,
   Zitate, Spoiler, Überschriften, Listen, Zeitstempel, Erwähnungen, Server-Emojis
-- **Reaktionen**, Antworten, weitergeleitete Nachrichten, Link-Vorschauen, Sticker,
-  Umfragen (nur ansehen)
+- **Reaktionen** mit Emoji-Auswahl (Suche, zuletzt benutzt, Server-Emojis), Antworten,
+  weitergeleitete Nachrichten, Link-Vorschauen, Sticker
+- **Umfragen**: abstimmen, Stimme zurückziehen, Ergebnisse ansehen
+- **Suche** in einem Kanal, einer Direktnachricht oder dem ganzen Server – und direkt zum
+  Treffer springen
+- **Angeheftete Nachrichten**: ansehen, anheften und lösen
+- **Profile** mit Info, Rollen und gemeinsamen Servern – von dort eine Direktnachricht starten
+- **Vorschläge beim Tippen** für `@` Mitglieder, `#` Kanäle und `:` Emojis
+- **Dein Status**: online, abwesend, bitte nicht stören oder unsichtbar
 - **Ungelesen-Markierungen** und Erwähnungszähler; Stummschaltungen werden beachtet
 - Anzeige, wer gerade tippt – dein eigenes Tippen wird standardmäßig **nicht** gesendet
 - **Benachrichtigungen** bei Erwähnungen und Direktnachrichten
+- **Tor und Proxys**: den gesamten Verkehr deines Kontos über Tor oder einen anderen Proxy
+  leiten – siehe [Tor und Proxys](#tor-und-proxys)
 - **Anpassbar**: neun Designs oder eigene Farben, Farbverlauf oder eigenes Hintergrundbild,
   Schriftart (auch aus Datei), acht App-Icons oder ein eigenes, eigenes CSS – siehe
   [Anpassen](#anpassen)
@@ -95,7 +104,10 @@ Programmierkenntnisse brauchst du dafür nicht.
   Gateway-Servern (`*.discord.gg`, andere Adressen werden abgelehnt). Die Oberfläche darf per
   Content-Security-Policy nur Bilder und Videos von Discords eigenen Servern laden
   (`cdn.discordapp.com`, `*.discordapp.net`). Bilder aus Link-Vorschauen kommen über Discords
-  Proxy, nie direkt von fremden Seiten.
+  Proxy, nie direkt von fremden Seiten. Mit Tor oder Proxy lädt Rostfrei Bilder und Videos
+  selbst (ebenfalls nur von diesen Servern), und die Oberfläche erreicht keinen Server mehr
+  direkt. Die einzige weitere Adresse ist `check.torproject.org` – und nur, wenn du
+  „Verbindung prüfen“ antippst.
 - **Medien abschaltbar**: Mit „Medien automatisch laden: aus“ werden Bilder erst nach Antippen
   geladen; Avatare ohne Bild zeichnet Rostfrei lokal.
 - **Links** öffnen im System-Browser; bei verschleierten Links (`[Text](Ziel)`) fragt
@@ -107,6 +119,33 @@ Programmierkenntnisse brauchst du dafür nicht.
   `%APPDATA%\dev.rostfrei.client`. Er ist dort **nicht zusätzlich verschlüsselt**; nutze
   Festplattenverschlüsselung (bei GrapheneOS ohnehin aktiv). Bei der Web-Anmeldung meldet
   „Abmelden“ die Sitzung auch bei Discord ab.
+
+## Tor und Proxys
+
+Unter **Einstellungen → Tor & Proxy** leitet Rostfrei den gesamten Verkehr deines Kontos über
+Tor oder einen anderen Proxy: Nachrichten, die Live-Verbindung, Bilder und Videos und die
+Loginseite. Auch alle Hostnamen löst der Proxy auf, es geht also keine DNS-Anfrage an ihm
+vorbei. Ist der Proxy nicht erreichbar, bleibt Rostfrei offline – es weicht nie auf eine direkte
+Verbindung aus.
+
+- **Tor** (Port 9050): der Tor-Dienst unter Linux (`sudo apt install tor`) oder Orbot unter
+  Android
+- **Tor Browser** (Port 9150): Rostfrei nutzt die Verbindung des Tor Browsers, solange er offen ist
+- **Eigener Proxy**: SOCKS5 oder HTTP, z. B. `socks5://127.0.0.1:9050` oder
+  `http://nutzer:passwort@host:8080`
+
+**Verbindung prüfen** fragt über den Proxy bei `check.torproject.org` nach, ob dein Verkehr über
+Tor ankommt. Dabei werden keine Kontodaten übertragen.
+
+Unter **Android** ist Orbots VPN-Modus mit ausgewähltem Rostfrei am zuverlässigsten – wähle dann
+in Rostfrei „Direkt“. Alternativ lässt du Orbot laufen und wählst „Tor“. Die Loginseite braucht
+dann eine WebView, die Proxys unterstützt; sonst zeigt Rostfrei sie gar nicht erst an, statt den
+Proxy zu umgehen (nutze dann Orbots VPN-Modus oder einen Token).
+
+> [!WARNING]
+> Tor verbirgt deine IP-Adresse, nicht dein Konto – Discord weiß weiterhin, wer du bist. Discord
+> reagiert auf Tor oft mit Captchas, Telefon-Bestätigung oder sogar Kontosperren. Links öffnen
+> in deinem normalen Browser außerhalb von Tor; Rostfrei warnt dich vorher.
 
 ## Bauen
 
@@ -256,9 +295,9 @@ eingefügter Token wird beim Abmelden nur lokal gelöscht (die Browser-Sitzung b
 - Push-Benachrichtigungen im Hintergrund unter Android: Benachrichtigungen kommen nur,
   solange Rostfrei geöffnet ist, denn Android friert Apps im Hintergrund nach kurzer Zeit ein.
   Geplant ist eine Lösung ohne Google, z. B. ein Vordergrunddienst oder UnifiedPush.
-- Mitgliederliste, Profile, Threads und Foren, Suche
-- Emoji-Auswahl für Server-Emojis (Reaktionen: Schnellauswahl oder Emoji eintippen)
-- Abstimmen in Umfragen, Slash-Befehle, Freundschaftsanfragen, Server-Einstellungen
+- Mitgliederliste, Threads und Foren, Freundesliste und Freundschaftsanfragen
+- Hautfarben in der Emoji-Auswahl (die Emoji-Suche nutzt die englischen Namen)
+- Slash-Befehle, Server-Einstellungen
 
 ## Aufbau
 
@@ -272,6 +311,8 @@ site                   Website (GitHub Pages)
 assets                 Quell-Icon
 tools/icon-variants.py App-Icon-Varianten (SVG, PNG, Android)
 tools/i18n-check.mjs   Prüft die Übersetzungen
+tools/gen-emoji.mjs    Erzeugt die Emoji-Liste aus Unicodes emoji-test.txt
+ui/licenses            Lizenzen enthaltener Daten Dritter
 ```
 
 Tests: `cargo test --workspace` und `node tools/i18n-check.mjs`
@@ -280,3 +321,7 @@ Tests: `cargo test --workspace` und `node tools/i18n-check.mjs`
 
 [GPL-3.0-or-later](LICENSE): Du darfst Rostfrei nutzen, verändern und weitergeben – veränderte
 Fassungen müssen ebenfalls unter der GPL quelloffen bleiben.
+
+Die Emoji-Liste (`ui/js/emoji-data.js`) ist aus der Datei `emoji-test.txt` des Unicode
+Consortium erzeugt und steht unter der
+[Unicode License V3](ui/licenses/UNICODE-LICENSE-V3.txt).

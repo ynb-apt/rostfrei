@@ -6,6 +6,7 @@ use std::sync::atomic::Ordering;
 use base64::Engine as _;
 use rostfrei_core::i18n::{tr, trf};
 use rostfrei_core::session::{ChannelView, Snapshot};
+use rostfrei_core::http::Page;
 use rostfrei_core::{OutgoingMessage, UploadFile};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -88,8 +89,8 @@ pub async fn login_token(app: AppHandle, token: String) -> CmdResult<()> {
 }
 
 #[tauri::command]
-pub fn start_web_login(app: AppHandle) -> CmdResult<()> {
-    web_login::start(&app)
+pub async fn start_web_login(app: AppHandle) -> CmdResult<()> {
+    web_login::start(&app).await
 }
 
 #[tauri::command]
@@ -142,38 +143,24 @@ pub fn set_active_channel(state: State<'_, AppState>, channel_id: Option<String>
 
 // ----------------------------------------------------------- Nachrichten
 
+/// Lädt 50 Nachrichten: die neuesten, vor/nach einer Nachricht oder um sie herum.
 #[tauri::command]
 pub async fn fetch_messages(
     app: AppHandle,
     state: State<'_, AppState>,
     channel_id: String,
     before: Option<String>,
+    after: Option<String>,
+    around: Option<String>,
 ) -> CmdResult<Vec<Value>> {
-    let mut messages = state
-        .http
-        .messages(&channel_id, before.as_deref(), 50)
-        .await
-        .map_err(err)?;
-    let request = {
-        let mut guard = lock(&state.session);
-        guard.as_mut().and_then(|session| {
-            let mut missing = Vec::new();
-            for m in messages.iter_mut() {
-                missing.extend(session.decorate_message(m));
-            }
-            missing.sort();
-            missing.dedup();
-            session
-                .guild_of_channel(&channel_id)
-                .map(|g| {
-                    let ids = session.take_member_requests(&g, missing);
-                    (g, ids)
-                })
-        })
+    let page = match (before.as_deref(), after.as_deref(), around.as_deref()) {
+        (Some(id), _, _) => Page::Before(id),
+        (None, Some(id), _) => Page::After(id),
+        (None, None, Some(id)) => Page::Around(id),
+        (None, None, None) => Page::Latest,
     };
-    if let Some((guild_id, ids)) = request {
-        request_members(&app, &guild_id, &ids);
-    }
+    let mut messages = state.http.messages(&channel_id, page, 50).await.map_err(err)?;
+    crate::features::decorate_messages(&app, &mut messages);
     Ok(messages)
 }
 
@@ -317,22 +304,25 @@ pub fn save_settings(app: AppHandle, state: State<'_, AppState>, settings: Setti
     if settings.font_name.chars().count() > 120 {
         return Err(tr("core.error.fontNameTooLong"));
     }
-    let (previous_invisible, previous_locale, previous_build) = {
-        let current = lock(&state.settings);
-        (current.start_invisible, current.locale.clone(), current.build_number)
-    };
+    let settings = settings.migrate();
+    // Eine ungültige Proxy-Adresse wird gar nicht erst gespeichert.
+    let proxy = settings.proxy(&state.tor_isolation)?;
+    let previous = lock(&state.settings).clone();
     storage::save_settings(&app, &settings).map_err(err)?;
-    if settings.start_invisible != previous_invisible {
+    if settings.status != previous.status {
         if let Some(gw) = lock(&state.gateway).as_ref() {
-            gw.set_status(if settings.start_invisible { "invisible" } else { "online" });
+            gw.set_status(settings.presence_status());
         }
     }
-    if settings.locale != previous_locale || settings.build_number != previous_build {
+    if settings.locale != previous.locale || settings.build_number != previous.build_number {
         let mut client = lock(&state.client);
         auth::apply_settings(&mut client, &settings);
         state.http.set_client_info(&client);
     }
     *lock(&state.settings) = settings;
+    if proxy != state.proxy() {
+        crate::network::switch_proxy(&app, proxy)?;
+    }
     Ok(())
 }
 

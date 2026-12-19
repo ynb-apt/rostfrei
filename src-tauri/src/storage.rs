@@ -50,8 +50,9 @@ pub fn clear_session(app: &AppHandle) {
 pub fn load_settings(app: &AppHandle) -> Settings {
     config_file(app, "settings.json")
         .and_then(|p| fs::read(p).ok())
-        .and_then(|raw| serde_json::from_slice(&raw).ok())
+        .and_then(|raw| serde_json::from_slice::<Settings>(&raw).ok())
         .unwrap_or_default()
+        .migrate()
 }
 
 pub fn save_settings(app: &AppHandle, settings: &Settings) -> io::Result<()> {

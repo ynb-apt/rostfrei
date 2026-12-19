@@ -3,14 +3,18 @@
 use std::sync::RwLock;
 use std::time::Duration;
 
-use reqwest::header::{HeaderMap, HeaderName, HeaderValue, ACCEPT, ACCEPT_LANGUAGE, AUTHORIZATION, USER_AGENT};
+use reqwest::header::{
+    HeaderMap, HeaderName, HeaderValue, ACCEPT, ACCEPT_ENCODING, ACCEPT_LANGUAGE, AUTHORIZATION, CONTENT_RANGE,
+    CONTENT_TYPE, RANGE, USER_AGENT,
+};
 use reqwest::multipart::{Form, Part};
 use reqwest::{Method, StatusCode};
 use serde_json::{json, Value};
 
+use crate::i18n::{tr, trf};
+use crate::proxy::Proxy;
 use crate::snowflake;
 use crate::util::encode_path_segment;
-use crate::i18n::{tr, trf};
 use crate::{ClientInfo, Error, Result};
 
 pub const API_BASE: &str = "https://discord.com/api/v9";
@@ -18,6 +22,12 @@ pub const API_BASE: &str = "https://discord.com/api/v9";
 const LOGIN_PAGE: &str = "https://discord.com/login";
 /// Upload-Grenze für Konten ohne Nitro.
 pub const MAX_UPLOAD_BYTES: usize = 10 * 1024 * 1024;
+/// Prüft auf Wunsch, ob der Verkehr wirklich über Tor geht.
+const TOR_CHECK: &str = "https://check.torproject.org/api/ip";
+/// Größter Abschnitt, den das Medien-Protokoll auf einmal lädt (Videos).
+pub const MEDIA_CHUNK: u64 = 4 * 1024 * 1024;
+/// Größte Datei, die das Medien-Protokoll am Stück lädt (Bilder).
+pub const MEDIA_MAX: u64 = 32 * 1024 * 1024;
 
 #[derive(Debug, Clone)]
 pub struct UploadFile {
@@ -35,6 +45,69 @@ pub struct OutgoingMessage {
     pub files: Vec<UploadFile>,
 }
 
+/// Welche Nachrichten eines Kanals geladen werden.
+#[derive(Debug, Clone, Copy)]
+pub enum Page<'a> {
+    Latest,
+    Before(&'a str),
+    After(&'a str),
+    Around(&'a str),
+}
+
+/// Wo gesucht wird: ganzer Server (optional nur ein Kanal) oder eine Direktnachricht.
+#[derive(Debug, Clone, Copy)]
+pub enum SearchScope<'a> {
+    Guild { guild_id: &'a str, channel_id: Option<&'a str> },
+    Channel(&'a str),
+}
+
+/// Byte-Bereich einer Medienanfrage (HTTP `Range`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ByteRange {
+    /// Ab `start`, optional bis einschließlich `end`
+    From(u64, Option<u64>),
+    /// Die letzten n Bytes
+    Last(u64),
+}
+
+impl ByteRange {
+    /// Liest `bytes=0-99`, `bytes=100-` oder `bytes=-500` (nur der erste Bereich).
+    pub fn parse(header: &str) -> Option<Self> {
+        let spec = header.trim().strip_prefix("bytes=")?.split(',').next()?.trim();
+        let (start, end) = spec.split_once('-')?;
+        let (start, end) = (start.trim(), end.trim());
+        if start.is_empty() {
+            return end.parse().ok().filter(|n| *n > 0).map(ByteRange::Last);
+        }
+        let start: u64 = start.parse().ok()?;
+        let end = if end.is_empty() { None } else { Some(end.parse().ok()?) };
+        if end.is_some_and(|e| e < start) {
+            return None;
+        }
+        Some(ByteRange::From(start, end))
+    }
+
+    /// Als `Range`-Wert, auf höchstens [`MEDIA_CHUNK`] Bytes begrenzt.
+    fn header_value(self) -> String {
+        match self {
+            ByteRange::From(start, end) => {
+                let last = start.saturating_add(MEDIA_CHUNK - 1);
+                format!("bytes={start}-{}", end.map_or(last, |e| e.min(last)))
+            }
+            ByteRange::Last(n) => format!("bytes=-{}", n.min(MEDIA_CHUNK)),
+        }
+    }
+}
+
+/// Antwort eines Medienservers für das Medien-Protokoll der Oberfläche.
+#[derive(Debug)]
+pub struct Media {
+    pub status: u16,
+    pub content_type: Option<String>,
+    pub content_range: Option<String>,
+    pub body: Vec<u8>,
+}
+
 enum Body<'a> {
     None,
     Json(&'a Value),
@@ -42,24 +115,54 @@ enum Body<'a> {
 }
 
 pub struct Http {
-    client: reqwest::Client,
+    /// Wird beim Wechsel des Proxys ersetzt.
+    client: RwLock<reqwest::Client>,
+    proxy: RwLock<Option<Proxy>>,
     token: RwLock<Option<String>>,
     /// Kennung des Clients (User-Agent, Super-Properties, Sprache) für jede Anfrage.
     identity: RwLock<HeaderMap>,
 }
 
 impl Http {
-    pub fn new(info: &ClientInfo) -> Result<Self> {
-        let client = reqwest::Client::builder()
-            .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(90))
-            .pool_idle_timeout(Duration::from_secs(90))
-            .build()?;
+    pub fn new(info: &ClientInfo, proxy: Option<Proxy>) -> Result<Self> {
         Ok(Self {
-            client,
+            client: RwLock::new(build_client(proxy.as_ref())?),
+            proxy: RwLock::new(proxy),
             token: RwLock::new(None),
             identity: RwLock::new(identity_headers(info)),
         })
+    }
+
+    /// Ab sofort alle Anfragen über diesen Proxy (oder direkt bei `None`).
+    pub fn set_proxy(&self, proxy: Option<Proxy>) -> Result<()> {
+        let client = build_client(proxy.as_ref())?;
+        *self.client.write().unwrap_or_else(|e| e.into_inner()) = client;
+        *self.proxy.write().unwrap_or_else(|e| e.into_inner()) = proxy;
+        Ok(())
+    }
+
+    pub fn proxy(&self) -> Option<Proxy> {
+        self.proxy.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    fn client(&self) -> reqwest::Client {
+        self.client.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Scheitert der Weg über den Proxy, soll die Meldung das sagen.
+    fn network_error(&self, e: reqwest::Error) -> Error {
+        let Some(proxy) = self.proxy().filter(|_| e.is_connect()) else {
+            return Error::Network(e);
+        };
+        // hyper-util reicht den eigentlichen io::Error nicht als `source` weiter.
+        if format!("{e:?}").contains("ConnectionRefused") {
+            return Error::Other(trf("core.proxy.unreachable", &[("address", &proxy.address())]));
+        }
+        let mut deepest: &(dyn std::error::Error + 'static) = &e;
+        while let Some(next) = deepest.source() {
+            deepest = next;
+        }
+        Error::Other(trf("core.proxy.failed", &[("code", &deepest)]))
     }
 
     /// Kennung wechseln, z. B. auf die des Browsers, in dem man sich angemeldet hat.
@@ -79,7 +182,7 @@ impl Http {
         self.token.read().map(|t| t.is_some()).unwrap_or(false)
     }
 
-    fn token(&self) -> Option<String> {
+    pub fn token(&self) -> Option<String> {
         self.token.read().ok().and_then(|t| t.clone())
     }
 
@@ -88,7 +191,7 @@ impl Http {
         let mut attempt = 0u32;
         loop {
             attempt += 1;
-            let mut req = self.client.request(method.clone(), &url).headers(self.identity());
+            let mut req = self.client().request(method.clone(), &url).headers(self.identity());
             if let Some(token) = self.token() {
                 req = req.header(AUTHORIZATION, token);
             }
@@ -98,7 +201,7 @@ impl Http {
                 Body::Multipart(build) => req.multipart(build()?),
             };
 
-            let resp = req.send().await?;
+            let resp = req.send().await.map_err(|e| self.network_error(e))?;
             let status = resp.status();
 
             if status == StatusCode::TOO_MANY_REQUESTS {
@@ -151,7 +254,7 @@ impl Http {
     pub async fn web_build_number(&self) -> Option<u64> {
         let identity = self.identity();
         let mut req = self
-            .client
+            .client()
             .get(LOGIN_PAGE)
             .timeout(Duration::from_secs(8))
             .header(ACCEPT, "text/html,application/xhtml+xml");
@@ -177,24 +280,181 @@ impl Http {
 
     // ------------------------------------------------------------ Nachrichten
 
-    pub async fn messages(
-        &self,
-        channel_id: &str,
-        before: Option<&str>,
-        limit: u8,
-    ) -> Result<Vec<Value>> {
+    pub async fn messages(&self, channel_id: &str, page: Page<'_>, limit: u8) -> Result<Vec<Value>> {
         check_id(channel_id)?;
         let mut path = format!("/channels/{channel_id}/messages?limit={}", limit.clamp(1, 100));
-        if let Some(before) = before {
-            check_id(before)?;
-            path.push_str("&before=");
-            path.push_str(before);
+        let anchor = match page {
+            Page::Latest => None,
+            Page::Before(id) => Some(("before", id)),
+            Page::After(id) => Some(("after", id)),
+            Page::Around(id) => Some(("around", id)),
+        };
+        if let Some((key, id)) = anchor {
+            check_id(id)?;
+            path.push_str(&format!("&{key}={id}"));
         }
         let v = self.get(&path).await?;
         match v {
             Value::Array(a) => Ok(a),
             _ => Ok(Vec::new()),
         }
+    }
+
+    /// Volltextsuche. Antwortet Discord mit `code` 110000, baut es den
+    /// Suchindex gerade auf (`retry_after` Sekunden warten).
+    pub async fn search(&self, scope: SearchScope<'_>, content: &str, author_id: Option<&str>, offset: u32) -> Result<Value> {
+        let content: String = content.trim().chars().take(512).collect();
+        let mut query = String::new();
+        if !content.is_empty() {
+            query.push_str(&format!("&content={}", encode_path_segment(&content)));
+        }
+        if let Some(author) = author_id {
+            check_id(author)?;
+            query.push_str(&format!("&author_id={author}"));
+        }
+        if query.is_empty() {
+            return Err(Error::Invalid(tr("core.error.searchEmpty")));
+        }
+        if offset > 0 {
+            query.push_str(&format!("&offset={}", offset.min(9975)));
+        }
+        let path = match scope {
+            SearchScope::Guild { guild_id, channel_id } => {
+                check_id(guild_id)?;
+                if let Some(c) = channel_id {
+                    check_id(c)?;
+                    query.push_str(&format!("&channel_id={c}"));
+                }
+                format!("/guilds/{guild_id}/messages/search?{}", &query[1..])
+            }
+            SearchScope::Channel(channel_id) => {
+                check_id(channel_id)?;
+                format!("/channels/{channel_id}/messages/search?{}", &query[1..])
+            }
+        };
+        self.get(&path).await
+    }
+
+    /// Angeheftete Nachrichten (neuere API, sonst die alte).
+    pub async fn pins(&self, channel_id: &str) -> Result<Vec<Value>> {
+        check_id(channel_id)?;
+        match self.get(&format!("/channels/{channel_id}/messages/pins?limit=50")).await {
+            Ok(v) => Ok(v["items"]
+                .as_array()
+                .map(|items| items.iter().filter_map(|i| i.get("message").cloned()).collect())
+                .unwrap_or_default()),
+            Err(e) if is_unknown_route(&e) => match self.get(&format!("/channels/{channel_id}/pins")).await? {
+                Value::Array(a) => Ok(a),
+                _ => Ok(Vec::new()),
+            },
+            Err(e) => Err(e),
+        }
+    }
+
+    pub async fn set_pinned(&self, channel_id: &str, message_id: &str, pinned: bool) -> Result<()> {
+        check_id(channel_id)?;
+        check_id(message_id)?;
+        let method = if pinned { Method::PUT } else { Method::DELETE };
+        let path = format!("/channels/{channel_id}/messages/pins/{message_id}");
+        match self.request(method.clone(), &path, Body::None).await {
+            Err(e) if is_unknown_route(&e) => self
+                .request(method, &format!("/channels/{channel_id}/pins/{message_id}"), Body::None)
+                .await
+                .map(|_| ()),
+            other => other.map(|_| ()),
+        }
+    }
+
+    /// Profil wie im Profil-Popup des Web-Clients (Bio, Pronomen, gemeinsame Server).
+    pub async fn user_profile(&self, user_id: &str, guild_id: Option<&str>) -> Result<Value> {
+        check_id(user_id)?;
+        let mut path = format!(
+            "/users/{user_id}/profile?with_mutual_guilds=true&with_mutual_friends=false&with_mutual_friends_count=false"
+        );
+        if let Some(g) = guild_id {
+            check_id(g)?;
+            path.push_str(&format!("&guild_id={g}"));
+        }
+        self.get(&path).await
+    }
+
+    /// Öffnet (oder findet) die Direktnachricht mit einem Nutzer.
+    pub async fn open_dm(&self, user_id: &str) -> Result<Value> {
+        check_id(user_id)?;
+        let body = json!({ "recipients": [user_id] });
+        self.request(Method::POST, "/users/@me/channels", Body::Json(&body)).await
+    }
+
+    /// Stimme in einer Umfrage abgeben; leere Liste nimmt die Stimme zurück.
+    pub async fn poll_vote(&self, channel_id: &str, message_id: &str, answer_ids: &[u32]) -> Result<()> {
+        check_id(channel_id)?;
+        check_id(message_id)?;
+        let ids: Vec<String> = answer_ids.iter().take(10).map(u32::to_string).collect();
+        let body = json!({ "answer_ids": ids });
+        self.request(
+            Method::PUT,
+            &format!("/channels/{channel_id}/polls/{message_id}/answers/@me"),
+            Body::Json(&body),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    // ---------------------------------------------------------------- Medien
+
+    /// Lädt ein Bild oder Video von Discords Medienservern – ohne Token,
+    /// aber auf demselben Weg (Proxy) wie alle anderen Anfragen.
+    /// `range`: höchstens [`MEDIA_CHUNK`] Bytes auf einmal (Videos).
+    pub async fn media(&self, url: &str, range: Option<ByteRange>) -> Result<Media> {
+        let url = media_url(url).ok_or_else(|| Error::Invalid(tr("core.error.invalidLink")))?;
+        let identity = self.identity();
+        let mut req = self
+            .client()
+            .get(url)
+            .timeout(Duration::from_secs(120))
+            .header(ACCEPT, "*/*")
+            .header(ACCEPT_ENCODING, "identity");
+        for name in [USER_AGENT, ACCEPT_LANGUAGE] {
+            if let Some(value) = identity.get(&name) {
+                req = req.header(name.clone(), value.clone());
+            }
+        }
+        if let Some(range) = range {
+            req = req.header(RANGE, range.header_value());
+        }
+        let mut resp = req.send().await.map_err(|e| self.network_error(e))?;
+        let header = |name| resp.headers().get(name).and_then(|v: &HeaderValue| v.to_str().ok()).map(str::to_string);
+        let content_type = header(CONTENT_TYPE);
+        let content_range = header(CONTENT_RANGE);
+        let status = resp.status().as_u16();
+        if resp.content_length().is_some_and(|len| len > MEDIA_MAX) {
+            return Err(Error::Invalid(tr("core.error.mediaTooLarge")));
+        }
+        let mut body = Vec::new();
+        while let Some(chunk) = resp.chunk().await.map_err(|e| self.network_error(e))? {
+            if (body.len() + chunk.len()) as u64 > MEDIA_MAX {
+                return Err(Error::Invalid(tr("core.error.mediaTooLarge")));
+            }
+            body.extend_from_slice(&chunk);
+        }
+        Ok(Media { status, content_type, content_range, body })
+    }
+
+    /// Fragt beim Tor-Projekt nach, ob Anfragen über Tor ankommen. Nur auf
+    /// ausdrücklichen Wunsch; schickt weder Token noch Kennung mit.
+    pub async fn tor_check(&self) -> Result<(bool, String)> {
+        let resp = self
+            .client()
+            .get(TOR_CHECK)
+            .timeout(Duration::from_secs(45))
+            .header(ACCEPT, "application/json")
+            .send()
+            .await
+            .map_err(|e| self.network_error(e))?;
+        let v: Value = resp.json().await.map_err(|e| self.network_error(e))?;
+        let ip = v["IP"].as_str().unwrap_or_default();
+        let ip: String = ip.chars().filter(|c| c.is_ascii_hexdigit() || matches!(c, '.' | ':')).take(45).collect();
+        Ok((v["IsTor"].as_bool().unwrap_or(false), ip))
     }
 
     pub async fn send_message(&self, channel_id: &str, msg: OutgoingMessage) -> Result<Value> {
@@ -312,6 +572,36 @@ impl Http {
     }
 }
 
+fn build_client(proxy: Option<&Proxy>) -> Result<reqwest::Client> {
+    let mut builder = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(if proxy.is_some() { 30 } else { 10 }))
+        .timeout(Duration::from_secs(90))
+        .pool_idle_timeout(Duration::from_secs(90));
+    if let Some(p) = proxy {
+        // Kein Rückfall auf direkte Verbindungen: Fällt der Proxy aus, scheitert die Anfrage.
+        builder = builder.proxy(reqwest::Proxy::all(p.reqwest_url())?);
+    }
+    Ok(builder.build()?)
+}
+
+/// Erlaubt nur Discords Medienserver (wie die CSP der Oberfläche).
+pub fn media_url(url: &str) -> Option<reqwest::Url> {
+    let parsed = reqwest::Url::parse(url).ok()?;
+    let host = parsed.host_str()?;
+    let allowed = host == "cdn.discordapp.com" || (host.ends_with(".discordapp.net") && host.len() > ".discordapp.net".len());
+    (parsed.scheme() == "https"
+        && allowed
+        && parsed.port().is_none()
+        && parsed.username().is_empty()
+        && parsed.password().is_none())
+    .then_some(parsed)
+}
+
+/// Discords Antwort auf Pfade, die es (noch) nicht gibt: 404/405 mit Code 0.
+fn is_unknown_route(e: &Error) -> bool {
+    matches!(e, Error::Api { status: 404 | 405, code: 0, .. })
+}
+
 fn check_id(id: &str) -> Result<()> {
     if snowflake::is_valid(id) {
         Ok(())
@@ -369,8 +659,67 @@ mod tests {
     }
 
     #[test]
+    fn only_discord_media_servers() {
+        for ok in [
+            "https://cdn.discordapp.com/avatars/1/abc.webp?size=64",
+            "https://media.discordapp.net/attachments/1/2/bild.png?ex=1&is=2&hm=3",
+            "https://images-ext-1.discordapp.net/external/abc/https/example.com/a.png",
+        ] {
+            assert!(media_url(ok).is_some(), "{ok}");
+        }
+        for bad in [
+            "http://cdn.discordapp.com/a.png",
+            "https://cdn.discordapp.com.evil.example/a.png",
+            "https://discordapp.net/a.png",
+            "https://evil.example/?https://cdn.discordapp.com/",
+            "https://cdn.discordapp.com:8443/a.png",
+            "https://user@cdn.discordapp.com/a.png",
+            "https://discord.com/api/v9/users/@me",
+            "rfmedia://localhost/x",
+        ] {
+            assert!(media_url(bad).is_none(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn byte_ranges_are_limited() {
+        assert_eq!(ByteRange::parse("bytes=0-99"), Some(ByteRange::From(0, Some(99))));
+        assert_eq!(ByteRange::parse("bytes=100-"), Some(ByteRange::From(100, None)));
+        assert_eq!(ByteRange::parse("bytes=-500"), Some(ByteRange::Last(500)));
+        assert_eq!(ByteRange::parse("bytes=5-6, 9-10"), Some(ByteRange::From(5, Some(6))));
+        for bad in ["bytes=9-1", "bytes=a-", "items=0-1", "bytes=-0", "bytes=-", ""] {
+            assert_eq!(ByteRange::parse(bad), None, "{bad}");
+        }
+        assert_eq!(ByteRange::From(0, None).header_value(), format!("bytes=0-{}", MEDIA_CHUNK - 1));
+        assert_eq!(ByteRange::From(10, Some(20)).header_value(), "bytes=10-20");
+        assert_eq!(ByteRange::From(0, Some(u64::MAX)).header_value(), format!("bytes=0-{}", MEDIA_CHUNK - 1));
+        assert_eq!(ByteRange::Last(u64::MAX).header_value(), format!("bytes=-{MEDIA_CHUNK}"));
+    }
+
+    #[test]
+    fn proxy_can_be_switched() {
+        let http = Http::new(&ClientInfo::new("de", None), None).unwrap();
+        assert!(http.proxy().is_none());
+        http.set_proxy(Some(Proxy::tor(crate::proxy::TOR_PORT, "x"))).unwrap();
+        assert_eq!(http.proxy().unwrap().address(), "127.0.0.1:9050");
+        http.set_proxy(None).unwrap();
+        assert!(http.proxy().is_none());
+    }
+
+    #[tokio::test]
+    async fn unreachable_proxy_is_named() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        let proxy = Proxy::parse(&format!("socks5://127.0.0.1:{port}")).unwrap();
+        let http = Http::new(&ClientInfo::new("de", None), Some(proxy.clone())).unwrap();
+        let err = http.current_user().await.unwrap_err().to_string();
+        assert!(err.contains(&proxy.address()), "{err}");
+    }
+
+    #[test]
     fn identity_can_be_switched() {
-        let http = Http::new(&ClientInfo::new("de", None)).unwrap();
+        let http = Http::new(&ClientInfo::new("de", None), None).unwrap();
         assert!(http.identity()[USER_AGENT].to_str().unwrap().contains("X11; Linux"));
 
         let mut info = ClientInfo::new("de", Some(698_700));
@@ -388,3 +737,4 @@ mod tests {
         assert_eq!(props["client_build_number"], 698_700);
     }
 }
+

@@ -7,7 +7,7 @@ import {
 import { icon } from '../icons.js';
 import { renderMarkdown, isEmojiOnly, plainPreview } from '../markdown.js';
 import { store } from '../store.js';
-import { t, tn } from '../i18n.js';
+import { t, tn, formatPercent } from '../i18n.js';
 
 const GROUP_WINDOW_MS = 7 * 60 * 1000;
 const IMAGE_EXT = /\.(png|jpe?g|gif|webp|avif|bmp)$/i;
@@ -92,7 +92,7 @@ export function markdownContext(m, { openChannel } = {}) {
 
 /**
  * Baut das DOM-Element einer Nachricht.
- * opts: { guildId, grouped, canReact, openChannel, onReact, onJumpTo, onRetry, onDiscard }
+ * opts: { guildId, grouped, canReact, openChannel, onReact, onVote, onJumpTo, onRetry, onDiscard }
  */
 export function renderMessage(m, opts) {
   const { guildId, grouped } = opts;
@@ -164,7 +164,7 @@ export function renderMessage(m, opts) {
     body.append(fw);
   }
 
-  if (m.poll) body.append(poll(m.poll));
+  if (m.poll) body.append(poll(m, opts));
   if (m.attachments && m.attachments.length) body.append(attachments(m.attachments));
   if (m.sticker_items && m.sticker_items.length) body.append(stickers(m.sticker_items));
   if (m.embeds && m.embeds.length && settingsRef.showEmbeds !== false) body.append(embeds(m.embeds, opts));
@@ -172,6 +172,36 @@ export function renderMessage(m, opts) {
 
   el.append(body);
   return el;
+}
+
+/**
+ * Kompakte Nachricht für Listen (Suche, Angepinnt): ohne Aktionen, mit „Springen“.
+ * opts: { guildId, channelLabel, onJump(m), extra: Element (z. B. Lösen-Knopf) }
+ */
+export function renderPreview(m, { guildId = null, channelLabel = null, onJump = null, extra = null } = {}) {
+  const date = messageDate(m);
+  const content = h('div.content');
+  if (m.content) content.append(renderMarkdown(m.content, markdownContext(m)));
+  const notes = [];
+  if (m.attachments && m.attachments.length) notes.push(tn('search.attachments', m.attachments.length));
+  if (m.poll) notes.push(`📊 ${(m.poll.question && m.poll.question.text) || t('messages.poll')}`);
+  for (const s of m.sticker_items || []) notes.push(t('messages.sticker', { name: s.name }));
+  if (m.embeds && m.embeds.length && !m.content) notes.push(t('messages.embeds'));
+  const color = authorColor(m, guildId);
+  const name = h('span.author', { text: authorName(m, guildId) });
+  if (color) name.style.color = color;
+  return h('div.preview-msg', { dataset: { id: m.id } },
+    authorAvatar(m, guildId, 'pv'),
+    h('div.msg-body', null,
+      h('div.msg-head', null,
+        name,
+        channelLabel ? h('span.pv-channel', null, icon('hash'), h('span', { text: channelLabel })) : null,
+        h('time', { datetime: date.toISOString(), title: formatFull(date), text: formatMessageTime(date) })),
+      m.content ? content : null,
+      notes.length ? h('div.pv-notes', { text: notes.join(' · ') }) : null),
+    h('div.pv-actions', null,
+      extra,
+      onJump ? h('button.btn.small', { type: 'button', text: t('search.jump'), onClick: () => onJump(m) }) : null));
 }
 
 function replyRef(ref, guildId, opts) {
@@ -265,23 +295,112 @@ function stickers(list) {
   return wrap;
 }
 
-function poll(p) {
-  const counts = new Map(((p.results && p.results.answer_counts) || []).map((c) => [c.id, c]));
+/**
+ * Umfrage: Antworten wählen und abstimmen, Stimme entfernen; Ergebnisse als Balken
+ * (wie bei Discord erst nach der eigenen Stimme, nach dem Ende oder auf Wunsch).
+ */
+function poll(m, opts) {
+  const p = m.poll;
+  const counts = new Map(((p.results && p.results.answer_counts) || []).map((c) => [Number(c.id), c]));
   const total = [...counts.values()].reduce((n, c) => n + (c.count || 0), 0);
   const expiry = p.expiry ? new Date(p.expiry) : null;
-  return h('div.poll', null,
-    h('b', { text: `📊 ${(p.question && p.question.text) || t('messages.poll')}` }),
-    (p.answers || []).map((a) => {
-      const c = counts.get(a.answer_id);
-      const media = a.poll_media || {};
-      const label = `${media.emoji && media.emoji.name && !media.emoji.id ? media.emoji.name + ' ' : ''}${media.text || ''}`;
-      return h('div.opt', null, h('span', { text: label }), h('span', { text: c ? `${c.count}${c.me_voted ? ' ✓' : ''}` : '' }));
-    }),
-    h('small', { text: [
+  const closed = !!(p.results && p.results.is_finalized) || (!!expiry && expiry.getTime() <= Date.now());
+  const voted = [...counts.values()].some((c) => c.me_voted);
+  const canVote = !closed && !m.pending && !m.failed && !!opts.onVote;
+  const multi = !!p.allow_multiselect;
+  const question = (p.question && p.question.text) || t('messages.poll');
+  const selected = new Set();
+  let peek = false;
+  let busy = false;
+
+  const el = h('div.poll');
+  const choosing = () => canVote && !voted && !peek;
+
+  function answerLabel(a) {
+    const media = a.poll_media || {};
+    const e = media.emoji;
+    let emoji = null;
+    if (e && e.id && /^\d{1,20}$/.test(String(e.id))) {
+      emoji = settingsRef.loadMedia !== false
+        ? h('img.emoji', { src: emojiUrl(e.id, e.animated, 32), alt: `:${e.name || ''}:`, draggable: 'false' })
+        : h('span', { text: `:${e.name || ''}:` });
+    } else if (e && e.name) {
+      emoji = h('span.uemoji', { text: e.name });
+    }
+    return [emoji, h('span.text', { text: media.text || '' })];
+  }
+
+  async function send(ids) {
+    if (busy) return;
+    busy = true;
+    for (const b of el.querySelectorAll('button')) b.disabled = true;
+    try {
+      await opts.onVote(m, ids);
+    } catch {
+      busy = false;
+      render();
+    }
+  }
+
+  function render() {
+    const results = !choosing();
+    const list = h('div.poll-answers', { role: choosing() ? (multi ? 'group' : 'radiogroup') : 'list', 'aria-label': question });
+    for (const a of p.answers || []) {
+      const id = Number(a.answer_id);
+      const c = counts.get(id) || { count: 0, me_voted: false };
+      const share = total ? c.count / total : 0;
+      const on = choosing() ? selected.has(id) : !!c.me_voted;
+      const row = h(`${choosing() ? 'button' : 'div'}.poll-answer${on ? '.on' : ''}${results ? '.results' : ''}`, choosing()
+        ? {
+          type: 'button',
+          role: multi ? 'checkbox' : 'radio',
+          'aria-checked': String(on),
+          onClick: () => {
+            if (selected.has(id)) selected.delete(id);
+            else {
+              if (!multi) selected.clear();
+              selected.add(id);
+            }
+            render();
+          },
+        }
+        : { role: 'listitem' },
+      results ? h('span.bar', { style: { width: `${Math.round(share * 1000) / 10}%` } }) : null,
+      h(`span.mark${multi ? '.multi' : ''}`, null, on ? icon('check') : null),
+      ...answerLabel(a),
+      results ? h('span.count', { text: `${c.count} · ${formatPercent(share)}` }) : null);
+      list.append(row);
+    }
+
+    const info = [
       tn('messages.pollVotes', total),
-      expiry ? t('messages.pollEnds', { time: formatMessageTime(expiry) }) : null,
-      t('messages.pollNoVoting'),
-    ].filter(Boolean).join(' · ') }));
+      closed ? t('messages.pollClosed') : (expiry ? t('messages.pollEnds', { time: formatMessageTime(expiry) }) : null),
+      choosing() && multi ? t('messages.pollMulti') : null,
+    ].filter(Boolean).join(' · ');
+    const actions = [];
+    if (canVote && !voted) {
+      actions.push(h('button.link-btn', {
+        type: 'button',
+        text: peek ? t('messages.pollBack') : t('messages.pollShowResults'),
+        onClick: () => { peek = !peek; render(); },
+      }));
+      if (!peek) {
+        actions.push(h('button.btn.primary.small', {
+          type: 'button', text: t('messages.pollVote'), disabled: !selected.size,
+          onClick: () => send([...selected]),
+        }));
+      }
+    } else if (canVote && voted) {
+      actions.push(h('button.link-btn', { type: 'button', text: t('messages.pollRemoveVote'), onClick: () => send([]) }));
+    }
+    el.replaceChildren(
+      h('b.poll-q', { text: question }),
+      list,
+      h('div.poll-foot', null, h('small', { text: info }), actions.length ? h('div.poll-actions', null, actions) : null));
+  }
+
+  render();
+  return el;
 }
 
 // ------------------------------------------------------------------- Embeds

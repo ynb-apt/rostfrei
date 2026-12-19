@@ -3,11 +3,12 @@
 import { api, listen, errorText } from './api.js';
 import { t, setLanguage, cachedLanguagePref, coreStrings, discordLocale, resolveLanguage } from './i18n.js';
 import { store, emit } from './store.js';
-import { h, settingsRef, isNarrow, debounce, compareIds } from './util.js';
+import { h, settingsRef, isNarrow, debounce, compareIds, setMediaProxy } from './util.js';
 import { renderLogin } from './views/login.js';
 import { createSidebar } from './views/sidebar.js';
 import { createChat } from './views/chat.js';
 import { openSettings } from './views/settings.js';
+import { openDirectMessage } from './views/profile.js';
 import { applyAppearance, applyCachedLook } from './appearance.js';
 import { toast, confirmDialog, clearOverlays, handlePopState } from './views/overlay.js';
 
@@ -32,6 +33,41 @@ function applySettings(s) {
   applyAppearance(store.settings);
 }
 
+const proxyActive = () => !!store.settings.proxyMode && store.settings.proxyMode !== 'off';
+
+/**
+ * Mit Proxy (Tor) lädt der Rust-Kern alle Bilder und Videos. Zusätzlich darf
+ * die WebView Discords Medienserver nicht mehr direkt erreichen (zweite CSP) –
+ * so geht auch ein übersehenes Bild nie an Tor vorbei.
+ */
+function routeMedia(settings) {
+  if (!settings.proxyMode || settings.proxyMode === 'off') return;
+  const core = window.__TAURI__ && window.__TAURI__.core;
+  if (core && typeof core.convertFileSrc === 'function') setMediaProxy((url) => core.convertFileSrc(url, 'rfmedia'));
+  const meta = document.createElement('meta');
+  meta.httpEquiv = 'Content-Security-Policy';
+  meta.content = "img-src 'self' data: blob: rfmedia: http://rfmedia.localhost; media-src 'self' blob: rfmedia: http://rfmedia.localhost";
+  document.head.prepend(meta);
+}
+
+/** Neuer Verbindungsweg: speichern (der Rust-Kern verbindet neu) und die Oberfläche neu laden. */
+async function changeProxy(next) {
+  try {
+    await api.saveSettings(next);
+  } catch (err) {
+    return { error: errorText(err) };
+  }
+  applySettings(next);
+  location.reload();
+  return { ok: true };
+}
+
+function setPresence(status) {
+  applySettings({ ...store.settings, status });
+  api.saveSettings(store.settings).catch((err) => toast(t('settings.saveFailed', { error: errorText(err) }), 'error'));
+  if (shell) shell.sidebar.renderUserbar();
+}
+
 const saveSettingsSoon = debounce(() => {
   api.saveSettings(store.settings).catch((err) => toast(t('settings.saveFailed', { error: errorText(err) }), 'error'));
 }, 400);
@@ -42,7 +78,10 @@ function showSettings() {
       const prev = store.settings;
       if ((next.language || 'auto') !== (prev.language || 'auto')) {
         changeLanguage(next);
-        return;
+        return undefined;
+      }
+      if ((next.proxyMode || 'off') !== (prev.proxyMode || 'off') || (next.proxyUrl || '') !== (prev.proxyUrl || '')) {
+        return changeProxy(next);
       }
       applySettings(next);
       saveSettingsSoon();
@@ -50,6 +89,8 @@ function showSettings() {
         shell.sidebar.render();
         shell.chat.rerenderAll();
       }
+      if (shell && prev.status !== next.status) shell.sidebar.renderUserbar();
+      return undefined;
     },
     onLogout: logout,
   });
@@ -108,6 +149,20 @@ function showLogin(message) {
     message,
     language: (store.settings && store.settings.language) || 'auto',
     onLanguage: (code) => changeLanguage({ ...store.settings, language: code }),
+    proxyMode: (store.settings && store.settings.proxyMode) || 'off',
+    onProxy: async (mode) => {
+      if (mode !== 'off' && !proxyActive()) {
+        const ok = await confirmDialog({
+          title: t('settings.proxy.confirmTitle'),
+          text: t('settings.proxy.confirmText'),
+          confirmLabel: t('settings.proxy.enable'),
+        });
+        if (!ok) return false;
+      }
+      const res = await changeProxy({ ...store.settings, proxyMode: mode });
+      if (res.error) toast(res.error, 'error');
+      return !res.error;
+    },
   });
 }
 
@@ -121,10 +176,13 @@ function showApp() {
     onSelectGuild: (gid) => selectGuild(gid),
     onSelectChannel: (cid) => selectChannel(cid),
     onOpenSettings: showSettings,
+    onSetStatus: setPresence,
   });
   const chat = createChat({
     onBack: () => closeChatScreen(true),
     openChannel: (id) => openChannelById(id),
+    openLink: (url) => openLink(url, false),
+    openDm: (userId) => openDm(userId),
     isFocused: () => document.hasFocus(),
   });
   const app = h('div.app', null, sidebar.rail, sidebar.sidebar, chat.el);
@@ -219,6 +277,17 @@ function selectChannel(cid) {
   return shell.chat.open(cid);
 }
 
+/** Direktnachricht mit jemandem öffnen (legt sie bei Bedarf an). */
+async function openDm(userId) {
+  const cid = await openDirectMessage(userId);
+  if (!cid || !shell) return;
+  // Der Rust-Kern meldet neue Unterhaltungen per rf:snapshot – das kann kurz nach der Antwort kommen
+  if (!store.channel(cid)) applySnapshot(await api.getSnapshot().catch(() => null));
+  if (!store.channel(cid)) return;
+  clearOverlays();
+  await selectChannel(cid);
+}
+
 async function openChannelById(id) {
   if (store.channel(id)) {
     clearOverlays(); // z. B. Kanal-Link im Fenster mit dem Kanalthema
@@ -275,10 +344,11 @@ async function openLink(url, masked) {
     if (messageId) shell.chat.jumpTo(messageId);
     return undefined;
   }
-  if (masked && store.settings.confirmLinks) {
+  // Mit Tor immer nachfragen: Der Browser öffnet den Link außerhalb von Tor.
+  if (proxyActive() || (masked && store.settings.confirmLinks)) {
     const ok = await confirmDialog({
       title: t('link.confirmTitle'),
-      text: t('link.confirmText'),
+      text: proxyActive() ? t('link.outsideTor') : t('link.confirmText'),
       detail: url,
       confirmLabel: t('link.openInBrowser'),
     });
@@ -385,6 +455,8 @@ async function registerEvents() {
     listen('rf:message_delete_bulk', ({ ids, channel_id: cid }) => shell && shell.chat.onMessageDelete(cid, ids || [])),
     listen('rf:reaction', (r) => shell && shell.chat.onReaction(r)),
     listen('rf:reaction_clear', (d) => shell && shell.chat.onReactionClear(d)),
+    listen('rf:poll_vote', (v) => shell && shell.chat.onPollVote(v)),
+    listen('rf:pins_update', (p) => shell && shell.chat.onPinsUpdate(p)),
     listen('rf:typing', (t) => shell && shell.chat.onTyping(t)),
     listen('rf:web_login', (result) => emit('web-login', result)),
   ]);
@@ -412,6 +484,7 @@ async function main() {
   store.version = boot.version;
   document.documentElement.dataset.platform = boot.platform;
   applySettings(boot.settings);
+  routeMedia(boot.settings);
   await syncLanguage();
   store.status = boot.status;
   if (boot.loggedIn) {

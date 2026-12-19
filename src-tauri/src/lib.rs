@@ -1,9 +1,14 @@
 //! Rostfrei – ein schlanker, datensparsamer Discord-Client.
 
+#[cfg(target_os = "android")]
+mod android;
 mod app_icon;
 mod auth;
 mod commands;
 mod events;
+mod features;
+mod media;
+mod network;
 mod state;
 mod storage;
 mod web_login;
@@ -20,14 +25,18 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
+        .register_asynchronous_uri_scheme_protocol(media::SCHEME, media::handle)
         .setup(|app| {
             let handle = app.handle().clone();
             let settings = storage::load_settings(&handle);
             #[cfg(desktop)]
             let app_icon = settings.app_icon.clone();
             let info = ClientInfo::new(&settings.locale, settings.build_number);
-            let http = Http::new(&info).map_err(|e| e.to_string())?;
-            app.manage(AppState::new(http, settings, info));
+            // Zufälliges SOCKS-Passwort: Tor gibt Rostfrei eigene Kreise.
+            let isolation = format!("{:016x}", fastrand::u64(..));
+            let proxy = settings.proxy_or_tor(&isolation);
+            let http = Http::new(&info, proxy).map_err(|e| e.to_string())?;
+            app.manage(AppState::new(http, settings, info, isolation));
 
             // Gespeicherte Sitzung sofort verbinden – parallel zum Laden der Oberfläche.
             auth::resume_stored_session(&handle);
@@ -43,6 +52,9 @@ pub fn run() {
                 .build()?;
             #[cfg(desktop)]
             app_icon::apply_at_start(&handle, &_window, &app_icon);
+            if let Some(proxy) = handle.state::<AppState>().proxy() {
+                network::apply_webview_proxy_later(&handle, Some(proxy));
+            }
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -73,6 +85,15 @@ pub fn run() {
             commands::request_notification_permission,
             commands::open_external,
             app_icon::set_app_icon,
+            network::check_proxy,
+            features::search_messages,
+            features::get_pins,
+            features::set_pinned,
+            features::get_profile,
+            features::open_dm,
+            features::get_emojis,
+            features::search_members,
+            features::vote_poll,
         ])
         .run(tauri::generate_context!())
         .expect("Rostfrei konnte nicht gestartet werden");

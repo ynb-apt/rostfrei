@@ -10,11 +10,11 @@ repository.workspace = true
 [dependencies]
 serde = { workspace = true }
 serde_json = { workspace = true }
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["net", "io-util"] }
 log = { workspace = true }
 # HTTP mit rustls + ring + Mozilla-Wurzelzertifikaten: läuft identisch auf
 # Linux, Windows und Android, ohne OpenSSL oder System-Abhängigkeiten.
-reqwest = { version = "0.12", default-features = false, features = ["json", "multipart", "gzip", "http2", "rustls-tls-webpki-roots"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "multipart", "gzip", "http2", "rustls-tls-webpki-roots", "socks"] }
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }

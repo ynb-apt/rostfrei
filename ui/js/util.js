@@ -19,6 +19,7 @@ export function h(tag, props, ...children) {
       else if (k === 'text') el.textContent = v;
       else if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2).toLowerCase(), v);
       else if (k === 'value' || k === 'checked' || k === 'disabled' || k === 'selected') el[k] = v;
+      else if (k === 'src' || k === 'poster') el.setAttribute(k, mediaSrc(String(v)));
       else el.setAttribute(k, v === true ? '' : String(v));
     }
   }
@@ -41,6 +42,27 @@ export function clear(el) {
 
 export const $ = (sel, root = document) => root.querySelector(sel);
 
+// ------------------------------------------------- Medien über den Rust-Kern
+
+let mediaProxy = null;
+
+/** Eigener Status: auto = der bei Discord gespeicherte */
+export const PRESENCES = ['auto', 'online', 'idle', 'dnd', 'invisible'];
+
+/**
+ * Mit Proxy (Tor) lädt Rostfrei Bilder und Videos selbst (Protokoll rfmedia),
+ * damit sie nicht direkt aus der WebView an Tor vorbei geladen werden.
+ */
+export function setMediaProxy(fn) {
+  mediaProxy = fn;
+}
+
+/** Adresse für src/poster: im Proxy-Modus über den Rust-Kern. */
+export function mediaSrc(url) {
+  if (!mediaProxy || typeof url !== 'string' || !url.startsWith('https://')) return url;
+  return mediaProxy(url);
+}
+
 // ---------------------------------------------------------------- Discord-CDN
 
 const CDN = 'https://cdn.discordapp.com';
@@ -51,6 +73,11 @@ export function userAvatarUrl(user, size = 64, guildId = null, guildAvatar = nul
   if (guildId && guildAvatar) return `${CDN}/guilds/${guildId}/users/${user.id}/avatars/${guildAvatar}.webp?size=${size}`;
   if (user.avatar) return `${CDN}/avatars/${user.id}/${user.avatar}.webp?size=${size}`;
   return null;
+}
+
+export function bannerUrl(userId, hash, size = 600) {
+  if (!hash || !/^(a_)?[0-9a-f]{32}$/.test(hash) || !/^\d{1,20}$/.test(String(userId))) return null;
+  return `${CDN}/banners/${userId}/${hash}.${hash.startsWith('a_') ? 'gif' : 'webp'}?size=${size}`;
 }
 
 export function guildIconUrl(guild, size = 96) {

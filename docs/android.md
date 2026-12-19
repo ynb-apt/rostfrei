@@ -123,3 +123,6 @@ For signed APKs from GitHub Actions, create three repository secrets:
   does not leave the device through Seedvault either. After a restore, simply sign in again.
 - Signing in briefly opens the real Discord page inside the app; at the top right there is
   “✕ Back to Rostfrei” in case you want to cancel.
+- **Tor**: The most reliable way is [Orbot](https://orbot.app)'s VPN mode with Rostfrei selected
+  (then choose “Direct” in Rostfrei). Alternatively, keep Orbot running and choose “Tor” under
+  **Settings → Tor & proxy** – see [Tor and proxies](../README.md#tor-and-proxies).

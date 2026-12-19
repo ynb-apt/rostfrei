@@ -198,8 +198,14 @@ pub fn on_main_navigation(app: &AppHandle, url: &Url) -> bool {
     false
 }
 
-pub fn start(app: &AppHandle) -> Result<(), String> {
+pub async fn start(app: &AppHandle) -> Result<(), String> {
     let state = app.state::<AppState>();
+    // Mit Proxy (Tor) muss auch die Loginseite darüber laufen – sonst gar nicht.
+    let proxy = state.proxy();
+    #[cfg(mobile)]
+    if let Some(p) = &proxy {
+        crate::network::apply_webview_proxy(app, Some(p)).await?;
+    }
     state.web_login_active.store(true, Ordering::SeqCst);
 
     #[cfg(desktop)]
@@ -210,11 +216,21 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
             return Ok(());
         }
         let nav_handle = app.clone();
-        let window = WebviewWindowBuilder::new(
+        let mut builder = WebviewWindowBuilder::new(
             app,
             LOGIN_LABEL,
             WebviewUrl::External(LOGIN_URL.parse().map_err(|e| format!("{e}"))?),
-        )
+        );
+        if let Some(p) = &proxy {
+            let url = p.webview_url().parse().map_err(|e| format!("{e}"))?;
+            builder = builder.proxy_url(url);
+            // WebView2 kann Proxy-Einstellungen nur pro Datenordner unterscheiden.
+            #[cfg(windows)]
+            if let Ok(dir) = app.path().app_local_data_dir() {
+                builder = builder.data_directory(dir.join("login-proxy"));
+            }
+        }
+        let window = builder
         .title(rostfrei_core::i18n::tr("core.login.windowTitle"))
         .inner_size(520.0, 800.0)
         .incognito(true)
@@ -349,7 +365,7 @@ async fn finish(app: AppHandle, page: Option<LoginPage>) {
     emit(&app, "rf:web_login", result);
 }
 
-fn percent_decode(s: &str) -> String {
+pub(crate) fn percent_decode(s: &str) -> String {
     let bytes = s.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;

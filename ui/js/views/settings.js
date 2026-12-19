@@ -1,6 +1,6 @@
 // Einstellungen: Design, Schrift, App-Icon, CSS, Sprache, Privatsphäre, Mitteilungen, Konto.
 
-import { h, avatarEl, userAvatarUrl, copyText, fileToBase64, debounce, formatClock } from '../util.js';
+import { h, avatarEl, userAvatarUrl, copyText, fileToBase64, debounce, formatClock, PRESENCES } from '../util.js';
 import { icon } from '../icons.js';
 import { modal, toast, confirmDialog } from './overlay.js';
 import { store } from '../store.js';
@@ -488,12 +488,108 @@ export function openSettings({ onChange, onLogout }) {
   };
 
   function privacyTab() {
-    return group(t('settings.privacy.title'),
-      toggle('sendTyping', t('settings.privacy.typing'), t('settings.privacy.typingHint')),
-      toggle('startInvisible', t('settings.privacy.invisible'), t('settings.privacy.invisibleHint')),
-      toggle('loadMedia', t('settings.privacy.media'), t('settings.privacy.mediaHint')),
-      toggle('showEmbeds', t('settings.privacy.embeds'), t('settings.privacy.embedsHint')),
-      toggle('confirmLinks', t('settings.privacy.links'), t('settings.privacy.linksHint')));
+    return h('div', null,
+      proxyGroup(),
+      group(t('settings.privacy.title'),
+        statusRow(),
+        toggle('sendTyping', t('settings.privacy.typing'), t('settings.privacy.typingHint')),
+        toggle('loadMedia', t('settings.privacy.media'), t('settings.privacy.mediaHint')),
+        toggle('showEmbeds', t('settings.privacy.embeds'), t('settings.privacy.embedsHint')),
+        toggle('confirmLinks', t('settings.privacy.links'), t('settings.privacy.linksHint'))));
+  }
+
+  function statusRow() {
+    const value = PRESENCES.includes(get('status')) ? get('status') : 'auto';
+    const select = h('select.field', { 'aria-label': t('presence.title') },
+      PRESENCES.map((p) => h('option', { value: p, text: t(`presence.${p}`), selected: p === value })));
+    select.addEventListener('change', () => set('status', select.value));
+    return row(t('presence.title'), t('presence.hint'), select);
+  }
+
+  /** Gesamten Verkehr des Kontos über Tor oder einen Proxy leiten. */
+  function proxyGroup() {
+    const mode = get('proxyMode') || 'off';
+    const modes = [
+      ['off', t('settings.proxy.off')],
+      ['tor', t('settings.proxy.tor')],
+      ['torBrowser', t('settings.proxy.torBrowser')],
+      ['custom', t('settings.proxy.custom')],
+    ];
+    const select = h('select.field', { 'aria-label': t('settings.proxy.mode') },
+      modes.map(([value, label]) => h('option', { value, text: label, selected: value === mode })));
+    const urlInput = h('input.field', {
+      type: 'text', value: get('proxyUrl') || '', placeholder: 'socks5://127.0.0.1:9050', maxlength: '300',
+      spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off', 'aria-label': t('settings.proxy.url'),
+    });
+    const error = h('div.login-error.proxy-error', { role: 'alert' });
+    const result = h('div.proxy-result', { role: 'status' });
+
+    async function apply(nextMode, nextUrl) {
+      error.textContent = '';
+      if (nextMode !== 'off' && mode === 'off') {
+        const ok = await confirmDialog({
+          title: t('settings.proxy.confirmTitle'),
+          text: t('settings.proxy.confirmText'),
+          confirmLabel: t('settings.proxy.enable'),
+        });
+        if (!ok) {
+          select.value = mode;
+          customRow.hidden = mode !== 'custom';
+          return;
+        }
+      }
+      const res = await update({ proxyMode: nextMode, proxyUrl: nextUrl });
+      if (res && res.error) {
+        error.textContent = res.error;
+        if (nextMode !== 'custom') select.value = mode;
+      }
+    }
+
+    const applyBtn = h('button.btn', { type: 'button', text: t('settings.proxy.apply'), onClick: () => apply('custom', urlInput.value.trim()) });
+    urlInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        applyBtn.click();
+      }
+    });
+    const customRow = h('div.setting.proxy-custom', { hidden: mode !== 'custom' },
+      h('div.label', null, h('b', { text: t('settings.proxy.url') }), h('small', { text: t('settings.proxy.urlHint') })),
+      h('div.proxy-url', null, urlInput, applyBtn));
+    select.addEventListener('change', () => {
+      customRow.hidden = select.value !== 'custom';
+      // Eigener Proxy erst mit „Übernehmen“, damit keine halbe Adresse gespeichert wird
+      if (select.value === 'custom') urlInput.focus();
+      else apply(select.value, get('proxyUrl') || '');
+    });
+
+    const checkBtn = h('button.btn', {
+      type: 'button',
+      text: t('settings.proxy.check'),
+      onClick: async () => {
+        checkBtn.disabled = true;
+        result.className = 'proxy-result';
+        result.textContent = t('settings.proxy.checking');
+        try {
+          const r = await api.checkProxy();
+          result.textContent = t(r.isTor ? 'settings.proxy.isTor' : 'settings.proxy.notTor', { ip: r.ip || '?' });
+          result.classList.add(r.isTor ? 'ok' : 'warn');
+        } catch (err) {
+          result.textContent = errorText(err);
+          result.classList.add('warn');
+        } finally {
+          checkBtn.disabled = false;
+        }
+      },
+    });
+
+    return group(t('settings.proxy.title'),
+      row(t('settings.proxy.mode'), t('settings.proxy.modeHint'), select),
+      customRow,
+      error,
+      mode !== 'off' ? row(t('settings.proxy.checkTitle'), t('settings.proxy.checkHint'), checkBtn) : null,
+      mode !== 'off' ? result : null,
+      h('p.hint.proxy-warning', null, icon('warn'), h('span', { text: t('settings.proxy.warning') })),
+      store.platform === 'android' ? h('p.hint', { text: t('settings.proxy.android') }) : null);
   }
 
   function notifyTab() {

@@ -18,6 +18,10 @@ import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.webkit.ProxyConfig
+import androidx.webkit.ProxyController
+import androidx.webkit.WebViewFeature
+import java.util.concurrent.Executor
 
 class MainActivity : TauriActivity() {
   companion object {
@@ -26,6 +30,9 @@ class MainActivity : TauriActivity() {
     private const val PREFS = "rostfrei_icon"
     private const val PENDING = "pending"
   }
+
+  /** Zuletzt von Android bestätigter WebView-Proxy ("" = direkt, null = offen). */
+  @Volatile private var proxyApplied: String? = null
 
   override fun onCreate(savedInstanceState: Bundle?) {
     // Helle Symbole in den Systemleisten, passend zum dunklen Rahmen.
@@ -84,6 +91,34 @@ class MainActivity : TauriActivity() {
       .build()
     return ShortcutManagerCompat.requestPinShortcut(this, shortcut, null)
   }
+
+  /**
+   * Per JNI aus Rust (src-tauri/src/network.rs): Proxy für alle WebViews der App,
+   * z. B. "socks5://127.0.0.1:9050" für Tor; leer = direkt. Die Loginseite läuft
+   * im Hauptfenster und geht damit ebenfalls über den Proxy. Ohne Rückfall auf
+   * direkte Verbindungen. Wirksam erst, wenn webViewProxy() die Regel liefert.
+   */
+  fun setWebViewProxy(rule: String): Boolean {
+    if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) return false
+    val executor = Executor { it.run() }
+    proxyApplied = null
+    return try {
+      val controller = ProxyController.getInstance()
+      if (rule.isEmpty()) {
+        controller.clearProxyOverride(executor) { proxyApplied = "" }
+      } else {
+        val config = ProxyConfig.Builder().addProxyRule(rule).build()
+        controller.setProxyOverride(config, executor) { proxyApplied = rule }
+      }
+      true
+    } catch (e: Exception) {
+      android.util.Log.w("Rostfrei", "WebView-Proxy konnte nicht gesetzt werden", e)
+      false
+    }
+  }
+
+  /** Per JNI: der zuletzt wirksam gewordene Proxy, siehe setWebViewProxy(). */
+  fun webViewProxy(): String? = proxyApplied
 
   private fun applyPendingIcon() {
     val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)

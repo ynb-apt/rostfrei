@@ -2,11 +2,12 @@
 // Ungelesen-Änderungen werden direkt an den vorhandenen Elementen
 // aktualisiert, statt alles neu aufzubauen.
 
-import { h, clear, avatarEl, userAvatarUrl, guildIconUrl, groupIconUrl, firstGrapheme } from '../util.js';
+import { h, clear, avatarEl, userAvatarUrl, guildIconUrl, groupIconUrl, firstGrapheme, PRESENCES } from '../util.js';
 import { logoUrl } from '../appearance.js';
 import { icon, channelIcon } from '../icons.js';
 import { store } from '../store.js';
 import { plainPreview } from '../markdown.js';
+import { menu } from './overlay.js';
 import { t, tn } from '../i18n.js';
 
 const TEXT_KINDS = new Set([0, 5]);
@@ -29,7 +30,7 @@ function setBadge(holder, count) {
   badge.textContent = badgeText(count);
 }
 
-export function createSidebar({ onSelectGuild, onSelectChannel, onOpenSettings }) {
+export function createSidebar({ onSelectGuild, onSelectChannel, onOpenSettings, onSetStatus }) {
   const rail = h('nav.rail', { 'aria-label': t('sidebar.servers') });
   const title = h('div.title');
   const list = h('div.channel-list');
@@ -178,13 +179,31 @@ export function createSidebar({ onSelectGuild, onSelectChannel, onOpenSettings }
     const me = store.me;
     const state = store.status.state;
     const name = me ? (me.global_name || me.username) : '…';
-    userbar.replaceChildren(
-      avatarEl(me ? userAvatarUrl(me, 64) : null, name, me ? me.id : 'x', 'sm'),
-      h('div.who', null,
-        h('b', { text: name }),
-        h('small', null, h(`span.dot.${state}`), t(`status.${state}`))),
+    const presence = PRESENCES.includes(store.settings.status) ? store.settings.status : 'auto';
+    // Verbunden: gewählter Status; sonst der Verbindungszustand
+    const line = state === 'connected' && presence !== 'auto'
+      ? [h(`span.presence.${presence}`), t(`presence.${presence}`)]
+      : [h(`span.dot.${state}`), t(`status.${state}`)];
+    const who = h('button.who', {
+      type: 'button',
+      title: t('presence.change'),
+      'aria-label': `${name} – ${t('presence.change')}`,
+      onClick: () => menu({
+        anchor: who,
+        items: PRESENCES.map((p) => ({
+          label: [h(`span.presence.${p}`), t(`presence.${p}`), p === presence ? icon('check') : null],
+          action: () => onSetStatus && onSetStatus(p),
+        })),
+      }),
+    },
+    avatarEl(me ? userAvatarUrl(me, 64) : null, name, me ? me.id : 'x', 'sm'),
+    h('span.who-text', null, h('b', { text: name }), h('small', null, line)));
+    const viaProxy = store.settings.proxyMode && store.settings.proxyMode !== 'off';
+    userbar.replaceChildren(...[
+      who,
+      viaProxy ? h('span.tor-badge', { title: t('presence.viaProxy'), role: 'img', 'aria-label': t('presence.viaProxy') }, icon('shield')) : null,
       h('button.icon-btn', { type: 'button', title: t('settings.title'), 'aria-label': t('settings.title'), onClick: onOpenSettings }, icon('sliders')),
-    );
+    ].filter(Boolean));
   }
 
   function render() {

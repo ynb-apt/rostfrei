@@ -2,7 +2,8 @@ use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use rostfrei_core::{ClientInfo, GatewayHandle, Http, Session};
+use rostfrei_core::proxy::{TOR_BROWSER_PORT, TOR_PORT};
+use rostfrei_core::{ClientInfo, GatewayHandle, Http, Proxy, Session};
 use serde::{Deserialize, Serialize};
 use tauri::Url;
 
@@ -39,6 +40,10 @@ pub struct Settings {
     pub app_icon: String,
     /// Anderen anzeigen, dass man gerade tippt
     pub send_typing: bool,
+    /// Eigener Status: `auto` (wie in Discord eingestellt), `online`, `idle`, `dnd`, `invisible`
+    pub status: String,
+    /// Veraltet (bis 0.3.1): wird beim Laden zu `status = invisible`
+    #[serde(skip_serializing)]
     pub start_invisible: bool,
     pub notifications: bool,
     pub notification_content: bool,
@@ -53,6 +58,64 @@ pub struct Settings {
     pub locale: String,
     /// Optional: überschreibt die Build-Nummer des Web-Clients
     pub build_number: Option<u64>,
+    /// Gesamter Discord-Verkehr über: `off` (direkt), `tor` (Tor-Dienst/Orbot,
+    /// Port 9050), `torBrowser` (Port 9150) oder `custom` (`proxy_url`)
+    pub proxy_mode: String,
+    /// Eigener Proxy, z. B. `socks5://127.0.0.1:9050` oder `http://127.0.0.1:8118`
+    pub proxy_url: String,
+}
+
+impl Settings {
+    /// Übernimmt Einstellungen älterer Versionen.
+    pub fn migrate(mut self) -> Self {
+        if self.start_invisible {
+            self.start_invisible = false;
+            if self.status == "auto" {
+                self.status = "invisible".into();
+            }
+        }
+        if !matches!(self.status.as_str(), "auto" | "online" | "idle" | "dnd" | "invisible") {
+            self.status = "auto".into();
+        }
+        self
+    }
+
+    /// Status für eine Änderung während der Verbindung (Opcode 3).
+    pub fn presence_status(&self) -> &str {
+        match self.status.as_str() {
+            "auto" => "online",
+            other => other,
+        }
+    }
+
+    /// Status für IDENTIFY: `unknown` übernimmt den in Discord eingestellten.
+    pub fn identify_status(&self) -> &str {
+        match self.status.as_str() {
+            "auto" => "unknown",
+            other => other,
+        }
+    }
+
+    /// Proxy laut Einstellungen. `isolation` trennt bei Tor die Tor-Kreise
+    /// von denen anderer Programme.
+    pub fn proxy(&self, isolation: &str) -> Result<Option<Proxy>, String> {
+        match self.proxy_mode.as_str() {
+            "off" | "" => Ok(None),
+            "tor" => Ok(Some(Proxy::tor(TOR_PORT, isolation))),
+            "torBrowser" => Ok(Some(Proxy::tor(TOR_BROWSER_PORT, isolation))),
+            "custom" => Proxy::parse(&self.proxy_url).map(Some).map_err(|e| e.to_string()),
+            _ => Err(rostfrei_core::i18n::tr("core.proxy.invalid")),
+        }
+    }
+
+    /// Wie [`Settings::proxy`], aber nie direkt, wenn ein Proxy gewünscht ist:
+    /// Bei ungültiger Angabe gilt Tor (Port 9050).
+    pub fn proxy_or_tor(&self, isolation: &str) -> Option<Proxy> {
+        self.proxy(isolation).unwrap_or_else(|e| {
+            log::error!("Proxy-Einstellung ungültig ({e}), verwende Tor");
+            Some(Proxy::tor(TOR_PORT, isolation))
+        })
+    }
 }
 
 impl Default for Settings {
@@ -74,6 +137,7 @@ impl Default for Settings {
             custom_css: String::new(),
             app_icon: crate::app_icon::DEFAULT_ICON.into(),
             send_typing: false,
+            status: "auto".into(),
             start_invisible: false,
             notifications: true,
             notification_content: true,
@@ -83,6 +147,8 @@ impl Default for Settings {
             language: "auto".into(),
             locale: "en-US".into(),
             build_number: None,
+            proxy_mode: "off".into(),
+            proxy_url: String::new(),
         }
     }
 }
@@ -142,10 +208,12 @@ pub struct AppState {
     pub subscriptions_ok: AtomicBool,
     /// Erhöht sich bei jedem An-/Abmelden; alte Gateway-Ereignisse werden verworfen.
     pub generation: AtomicU64,
+    /// Zufällig pro Start: eigene Tor-Kreise für Rostfrei
+    pub tor_isolation: String,
 }
 
 impl AppState {
-    pub fn new(http: Http, settings: Settings, client: ClientInfo) -> Self {
+    pub fn new(http: Http, settings: Settings, client: ClientInfo, tor_isolation: String) -> Self {
         Self {
             http: Arc::new(http),
             client: Mutex::new(client),
@@ -163,7 +231,13 @@ impl AppState {
             web_login_active: AtomicBool::new(false),
             subscriptions_ok: AtomicBool::new(true),
             generation: AtomicU64::new(0),
+            tor_isolation,
         }
+    }
+
+    /// Der Proxy, über den gerade alles läuft (oder `None` für direkt).
+    pub fn proxy(&self) -> Option<Proxy> {
+        self.http.proxy()
     }
 }
 

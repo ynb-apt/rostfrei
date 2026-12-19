@@ -10,6 +10,8 @@ pub const MANAGE_MESSAGES: u64 = 1 << 13;
 pub const ATTACH_FILES: u64 = 1 << 15;
 pub const READ_MESSAGE_HISTORY: u64 = 1 << 16;
 pub const MENTION_EVERYONE: u64 = 1 << 17;
+/// Seit 2025 eigenes Recht zum Anheften (vorher Teil von MANAGE_MESSAGES).
+pub const PIN_MESSAGES: u64 = 1 << 51;
 pub const ALL: u64 = u64::MAX;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

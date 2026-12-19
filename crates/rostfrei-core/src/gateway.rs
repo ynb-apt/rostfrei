@@ -15,6 +15,7 @@ use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::tungstenite::{self, Message};
 
 use crate::i18n::{tr, trf};
+use crate::proxy::Proxy;
 use crate::ClientInfo;
 
 pub const GATEWAY_URL: &str = "wss://gateway.discord.gg";
@@ -30,12 +31,15 @@ pub const CAPABILITIES: u64 = 1 | 4 | 8 | 16;
 pub struct IdentifyOptions {
     /// `unknown` übernimmt den zuletzt gesetzten Status, sonst z. B. `invisible`.
     pub status: String,
+    /// Verbindung über diesen Proxy aufbauen (z. B. Tor); nie am Proxy vorbei.
+    pub proxy: Option<Proxy>,
 }
 
 impl Default for IdentifyOptions {
     fn default() -> Self {
         Self {
             status: "unknown".into(),
+            proxy: None,
         }
     }
 }
@@ -93,6 +97,16 @@ impl GatewayHandle {
                 "d": { "guild_id": guild_id, "user_ids": chunk, "presences": false }
             }));
         }
+    }
+
+    /// Sucht Mitglieder eines Servers nach Namensanfang (für @-Erwähnungen).
+    /// Die Antwort kommt als GUILD_MEMBERS_CHUNK.
+    pub fn search_members(&self, guild_id: &str, query: &str, limit: u8) {
+        let query: String = query.chars().take(32).collect();
+        self.send(json!({
+            "op": 8,
+            "d": { "guild_id": [guild_id], "query": query, "limit": limit.clamp(1, 25), "presences": false }
+        }));
     }
 
     /// Abonniert Tipp-Hinweise und Threads eines Servers (Opcode 37).
@@ -271,9 +285,18 @@ impl Gateway {
             .headers_mut()
             .insert("Origin", HeaderValue::from_static("https://discord.com"));
 
+        let proxy = self.options.proxy.clone();
         let connected = tokio::time::timeout(
-            Duration::from_secs(20),
-            tokio_tungstenite::connect_async(request),
+            if proxy.is_some() { crate::proxy::CONNECT_TIMEOUT + Duration::from_secs(10) } else { Duration::from_secs(20) },
+            async move {
+                let Some(proxy) = proxy else {
+                    return tokio_tungstenite::connect_async(request).await;
+                };
+                let host = request.uri().host().unwrap_or_default().to_string();
+                let port = request.uri().port_u16().unwrap_or(443);
+                let stream = proxy.connect(&host, port).await.map_err(tungstenite::Error::Io)?;
+                tokio_tungstenite::client_async_tls_with_config(request, stream, None, None).await
+            },
         )
         .await;
         let ws = match connected {

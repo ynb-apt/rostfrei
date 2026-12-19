@@ -125,3 +125,7 @@ Für signierte APKs aus GitHub Actions drei Repository-Secrets anlegen:
   neu anmelden.
 - Der Anmeldevorgang öffnet die echte Discord-Seite kurz in der App; oben rechts gibt es
   „✕ Zurück zu Rostfrei“, falls du abbrechen möchtest.
+- **Tor**: Am zuverlässigsten ist der VPN-Modus von [Orbot](https://orbot.app) mit
+  ausgewähltem Rostfrei (in Rostfrei dann „Direkt“ wählen). Alternativ lässt du Orbot laufen
+  und wählst unter **Einstellungen → Tor & Proxy** „Tor“ – siehe
+  [Tor und Proxys](../README.de.md#tor-und-proxys).

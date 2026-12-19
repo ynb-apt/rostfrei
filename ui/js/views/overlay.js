@@ -103,6 +103,51 @@ export function confirmDialog({ title, text, detail, confirmLabel = t('common.ok
 }
 
 /**
+ * Eigener Inhalt neben einem Element (Desktop) oder als Bottom-Sheet (Touch, schmal).
+ * Liefert { close, el, reposition } – el ist der Inhaltsbehälter, reposition() nach Größenänderung.
+ */
+export function popover({ anchor = null, label = '', className = '', placement = 'side', onClose }) {
+  const el = h(`div.pop-card${className ? '.' + className : ''}`, { role: 'dialog', 'aria-label': label });
+  let close;
+  let reposition = () => {};
+  if (isTouch() || isNarrow() || !anchor) {
+    const overlay = h('div.overlay.sheet', { onMousedown: (e) => { if (e.target === overlay) close(); } },
+      h('div.menu.sheet-card', null, el));
+    close = mount(overlay, onClose);
+  } else {
+    const pop = h('div.popover.card-popover', null, el);
+    const shield = h('div', {
+      style: { position: 'fixed', inset: '0', zIndex: '59' },
+      onMousedown: () => close(),
+      onContextmenu: (e) => { e.preventDefault(); close(); },
+    });
+    close = mount(h('div', null, shield, pop), onClose);
+    reposition = () => {
+      const r = anchor.getBoundingClientRect();
+      const pw = pop.offsetWidth;
+      const ph = pop.offsetHeight;
+      if (placement === 'vertical') {
+        // über dem Element (sonst darunter), rechtsbündig
+        let top = r.top - ph - 6;
+        if (top < 8) top = Math.min(r.bottom + 6, window.innerHeight - ph - 8);
+        const left = Math.min(Math.max(8, r.right - pw), window.innerWidth - pw - 8);
+        pop.style.left = `${Math.max(8, left)}px`;
+        pop.style.top = `${Math.max(8, top)}px`;
+        return;
+      }
+      // rechts neben dem Element, sonst links davon; senkrecht im Fenster halten
+      let left = r.right + 8;
+      if (left + pw > window.innerWidth - 8) left = r.left - pw - 8;
+      if (left < 8) left = Math.min(Math.max(8, r.left), window.innerWidth - pw - 8);
+      const top = Math.min(Math.max(8, r.top - 8), Math.max(8, window.innerHeight - ph - 8));
+      pop.style.left = `${Math.max(8, left)}px`;
+      pop.style.top = `${top}px`;
+    };
+  }
+  return { close, el, reposition: () => reposition() };
+}
+
+/**
  * Kontextmenü: auf Touch-Geräten als Bottom-Sheet, sonst als Popover.
  * items: [{label, icon, danger, action}], quick: [emoji] + onQuick
  */

@@ -174,6 +174,34 @@ fn member_user_id(v: &Value) -> Option<String> {
     id_field(v, "user_id").or_else(|| id_field(&v["user"], "id"))
 }
 
+/// Eigenes Emoji eines Servers.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Emoji {
+    pub id: String,
+    pub name: String,
+    pub animated: bool,
+    /// `false`, wenn der Server die nötige Boost-Stufe verloren hat
+    pub available: bool,
+}
+
+impl Emoji {
+    fn from_value(v: &Value) -> Option<Self> {
+        let name = str_field(v, "name")?;
+        Some(Self {
+            id: id_field(v, "id")?,
+            name,
+            animated: v["animated"].as_bool().unwrap_or(false),
+            available: v["available"].as_bool().unwrap_or(true),
+        })
+    }
+
+    fn list(v: &Value) -> Vec<Self> {
+        v.as_array()
+            .map(|a| a.iter().filter_map(Emoji::from_value).collect())
+            .unwrap_or_default()
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Guild {
     pub id: String,
@@ -183,6 +211,7 @@ pub struct Guild {
     pub joined_at_ms: u64,
     pub roles: HashMap<String, Role>,
     pub channels: HashMap<String, Channel>,
+    pub emojis: Vec<Emoji>,
     pub unavailable: bool,
 }
 
@@ -230,6 +259,7 @@ impl Guild {
                 .unwrap_or(0),
             roles,
             channels,
+            emojis: Emoji::list(&g["emojis"]),
             unavailable,
             id,
         })
@@ -292,6 +322,7 @@ pub struct ChannelView {
     pub can_attach: bool,
     pub can_react: bool,
     pub can_manage_messages: bool,
+    pub can_pin: bool,
     pub unread: bool,
     pub mentions: u32,
     pub muted: bool,
@@ -325,8 +356,34 @@ pub struct UnreadChange {
 pub struct MemberDisplay {
     pub user_id: String,
     pub name: String,
+    /// Eindeutiger Nutzername (für @-Erwähnungen)
+    pub username: String,
     pub color: Option<u32>,
     pub avatar: Option<String>,
+}
+
+/// Emojis eines Servers für Emoji-Auswahl und Vervollständigung.
+#[derive(Debug, Clone, Serialize)]
+pub struct EmojiSet {
+    pub guild_id: String,
+    pub guild_name: String,
+    pub guild_icon: Option<String>,
+    pub emojis: Vec<Emoji>,
+}
+
+/// Rolle für die Anzeige im Profil.
+#[derive(Debug, Clone, Serialize)]
+pub struct RoleView {
+    pub name: String,
+    pub color: Option<u32>,
+}
+
+/// Server für die Anzeige (z. B. gemeinsame Server im Profil).
+#[derive(Debug, Clone, Serialize)]
+pub struct GuildRef {
+    pub id: String,
+    pub name: String,
+    pub icon: Option<String>,
 }
 
 /// Was sich durch ein Gateway-Event geändert hat.
@@ -356,6 +413,8 @@ pub struct NotifyInfo {
 
 pub struct Session {
     pub me: User,
+    /// Nitro: eigene Emojis überall, animierte Emojis
+    pub premium: bool,
     guilds: HashMap<String, Guild>,
     guild_order: Vec<String>,
     private_channels: HashMap<String, PrivateChannel>,
@@ -381,6 +440,7 @@ impl Session {
         let me = User::from_value(&d["user"])?;
         let mut s = Session {
             me: me.clone(),
+            premium: d["user"]["premium_type"].as_u64().unwrap_or(0) > 0,
             guilds: HashMap::new(),
             guild_order: Vec::new(),
             private_channels: HashMap::new(),
@@ -782,6 +842,7 @@ impl Session {
             can_attach: can_send && perms & permissions::ATTACH_FILES != 0,
             can_react: perms & permissions::ADD_REACTIONS != 0,
             can_manage_messages: perms & permissions::MANAGE_MESSAGES != 0,
+            can_pin: is_text_kind(ch.kind) && perms & (permissions::MANAGE_MESSAGES | permissions::PIN_MESSAGES) != 0,
             unread,
             mentions,
             muted: self.guild_muted(&guild.id) || self.channel_muted(&guild.id, ch),
@@ -974,9 +1035,84 @@ impl Session {
         Some(MemberDisplay {
             user_id: user_id.to_string(),
             name,
+            username: user.map(|u| u.username.clone()).unwrap_or_default(),
             color: self.role_color(guild_id, member),
             avatar: member.avatar.clone(),
         })
+    }
+
+    /// Bekannte Mitglieder eines Servers, deren Name, Spitzname oder Nutzername
+    /// mit `query` beginnt (für @-Erwähnungen, ohne Netzwerk).
+    pub fn find_members(&self, guild_id: &str, query: &str, limit: usize) -> Vec<MemberDisplay> {
+        let q = query.to_lowercase();
+        let Some(members) = self.members.get(guild_id) else { return Vec::new() };
+        let mut found: Vec<MemberDisplay> = members
+            .keys()
+            .filter_map(|uid| self.member_display(guild_id, uid))
+            .filter(|m| m.name.to_lowercase().starts_with(&q) || m.username.to_lowercase().starts_with(&q))
+            .collect();
+        found.sort_by_key(|m| m.name.to_lowercase());
+        found.truncate(limit);
+        found
+    }
+
+    /// Emojis aller Server in der Reihenfolge der Serverliste.
+    pub fn emoji_sets(&self) -> Vec<EmojiSet> {
+        self.guild_order
+            .iter()
+            .filter_map(|id| self.guilds.get(id))
+            .filter(|g| !g.emojis.is_empty())
+            .map(|g| EmojiSet {
+                guild_id: g.id.clone(),
+                guild_name: g.name.clone(),
+                guild_icon: g.icon.clone(),
+                emojis: g.emojis.clone(),
+            })
+            .collect()
+    }
+
+    /// Rollen (höchste zuerst, ohne @everyone) zu Rollen-IDs eines Servers.
+    pub fn role_views(&self, guild_id: &str, role_ids: &[String]) -> Vec<RoleView> {
+        let Some(guild) = self.guilds.get(guild_id) else { return Vec::new() };
+        let mut roles: Vec<&Role> = role_ids
+            .iter()
+            .filter(|id| *id != guild_id)
+            .filter_map(|id| guild.roles.get(id))
+            .collect();
+        roles.sort_by_key(|r| (std::cmp::Reverse(r.position), snowflake_of(&r.id)));
+        roles
+            .into_iter()
+            .map(|r| RoleView { name: r.name.clone(), color: (r.color != 0).then_some(r.color) })
+            .collect()
+    }
+
+    /// Rollen-IDs eines bekannten Mitglieds.
+    pub fn member_roles(&self, guild_id: &str, user_id: &str) -> Vec<String> {
+        self.member(guild_id, user_id).map(|m| m.roles.clone()).unwrap_or_default()
+    }
+
+    pub fn guild_refs(&self, ids: &[String]) -> Vec<GuildRef> {
+        ids.iter()
+            .filter_map(|id| self.guilds.get(id))
+            .map(|g| GuildRef { id: g.id.clone(), name: g.name.clone(), icon: g.icon.clone() })
+            .collect()
+    }
+
+    pub fn user(&self, user_id: &str) -> Option<&User> {
+        self.users.get(user_id)
+    }
+
+    /// Bestehende Direktnachricht (keine Gruppe) mit diesem Nutzer.
+    pub fn dm_with(&self, user_id: &str) -> Option<String> {
+        self.private_channels
+            .values()
+            .find(|pc| pc.kind == DM && pc.recipients.len() == 1 && pc.recipients[0] == user_id)
+            .map(|pc| pc.id.clone())
+    }
+
+    /// Nimmt eine gerade geöffnete Direktnachricht auf (Antwort der REST-API).
+    pub fn add_private_channel(&mut self, channel: &Value) -> Option<String> {
+        self.upsert_private_channel(channel)
     }
 
     fn role_color(&self, guild_id: &str, member: &Member) -> Option<u32> {
@@ -1163,6 +1299,9 @@ impl Session {
                         if let Some(o) = id_field(p, "owner_id") {
                             g.owner_id = Some(o);
                         }
+                        if d["emojis"].is_array() {
+                            g.emojis = Emoji::list(&d["emojis"]);
+                        }
                         if let Some(roles) = d["roles"].as_array() {
                             g.roles = roles
                                 .iter()
@@ -1191,6 +1330,11 @@ impl Session {
                         self.members.remove(&gid);
                     }
                     changes.push(Change::Structure);
+                }
+            }
+            "GUILD_EMOJIS_UPDATE" => {
+                if let Some(g) = id_field(d, "guild_id").and_then(|gid| self.guilds.get_mut(&gid)) {
+                    g.emojis = Emoji::list(&d["emojis"]);
                 }
             }
             "GUILD_ROLE_CREATE" | "GUILD_ROLE_UPDATE" => {
@@ -1315,6 +1459,9 @@ impl Session {
             "USER_UPDATE" => {
                 if let Some(u) = User::from_value(d) {
                     if u.id == self.me.id {
+                        if let Some(p) = d["premium_type"].as_u64() {
+                            self.premium = p > 0;
+                        }
                         self.me = u.clone();
                         self.users.insert(u.id.clone(), u);
                         changes.push(Change::Me);
@@ -1449,6 +1596,55 @@ mod tests {
         assert_eq!(names, vec!["regeln", "Allgemein", "chat", "Sprache"]);
         assert!(channels[2].can_send);
         assert!(!channels[3].can_send, "Sprachkanal ist kein Textkanal");
+    }
+
+    #[test]
+    fn emojis_members_roles_and_new_dms() {
+        let mut ready = ready_new();
+        ready["user"]["premium_type"] = json!(0);
+        ready["guilds"][0]["emojis"] = json!([
+            {"id": "900", "name": "ferris", "animated": false},
+            {"id": "901", "name": "tanz", "animated": true, "available": false},
+            {"id": "x"}
+        ]);
+        ready["merged_members"] = json!([[
+            {"user_id": ME, "roles": ["50"], "nick": "Nicki"},
+            {"user": {"id": "200", "username": "freundin", "global_name": "Freundin"}, "roles": []},
+            {"user": {"id": "201", "username": "nina_k", "global_name": null}, "roles": [], "nick": "Nina"}
+        ]]);
+        let mut s = Session::from_ready(&ready).expect("READY");
+        assert!(!s.premium);
+
+        let sets = s.emoji_sets();
+        assert_eq!(sets.len(), 1);
+        assert_eq!(sets[0].guild_name, "Rust-Treff");
+        let names: Vec<&str> = sets[0].emojis.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, vec!["ferris", "tanz"]);
+        assert!(!sets[0].emojis[1].available);
+
+        s.apply("GUILD_EMOJIS_UPDATE", &json!({"guild_id": "1", "emojis": [{"id": "902", "name": "neu"}]}));
+        assert_eq!(s.emoji_sets()[0].emojis[0].name, "neu");
+
+        let found: Vec<String> = s.find_members("1", "n", 10).into_iter().map(|m| m.username).collect();
+        assert_eq!(found, vec!["ich".to_string(), "nina_k".to_string()], "Nicki vor Nina");
+        assert_eq!(s.find_members("1", "FREUND", 10)[0].name, "Freundin");
+        assert!(s.find_members("2", "a", 10).is_empty());
+
+        let roles = s.role_views("1", &s.member_roles("1", ME));
+        assert_eq!(roles.len(), 1);
+        assert_eq!((roles[0].name.as_str(), roles[0].color), ("Mods", Some(16_711_680)));
+        assert!(s.role_views("1", &["1".to_string()]).is_empty(), "@everyone wird nicht gezeigt");
+        assert_eq!(s.guild_refs(&["1".into(), "404".into()]).len(), 1);
+
+        let channels = s.guild_channels("1");
+        assert!(channels.iter().all(|c| !c.can_pin), "ohne Recht kein Anheften");
+
+        let id = s.add_private_channel(&json!({"id": "301", "type": 1, "recipients": [{"id": "201", "username": "nina_k"}]}));
+        assert_eq!(id.as_deref(), Some("301"));
+        assert!(s.snapshot().dms.iter().any(|d| d.id == "301"));
+
+        s.apply("USER_UPDATE", &json!({"id": ME, "username": "ich", "premium_type": 2}));
+        assert!(s.premium);
     }
 
     #[test]

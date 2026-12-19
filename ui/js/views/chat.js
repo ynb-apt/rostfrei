@@ -2,7 +2,7 @@
 
 import {
   h, clear, avatarEl, userAvatarUrl, groupIconUrl, makeNonce, compareIds, formatDay, isSameDay,
-  isTouch, debounce, copyText, fileToBase64, formatBytes, colorHex,
+  isTouch, debounce, copyText, fileToBase64, formatBytes, colorHex, emojiUrl,
 } from '../util.js';
 import { logoUrl } from '../appearance.js';
 import { icon, channelIcon } from '../icons.js';
@@ -11,6 +11,11 @@ import { store, MAX_MESSAGES } from '../store.js';
 import { renderMessage, messageDate, canGroup, isSystem, authorName, markdownContext } from './messages.js';
 import { renderMarkdown, plainPreview } from '../markdown.js';
 import { menu, modal, confirmDialog, lightbox, toast } from './overlay.js';
+import { openProfile } from './profile.js';
+import { showPins, showSearch } from './panels.js';
+import { openEmojiPicker } from './emojipicker.js';
+import { createAutocomplete } from './autocomplete.js';
+import { loadEmoji, searchEmoji, searchCustom, serverEmoji, exactEmoji, emojiKey, rememberEmoji } from '../emoji.js';
 import { t, tn, tNodes } from '../i18n.js';
 
 const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🎉'];
@@ -40,7 +45,7 @@ function insertSorted(list, m) {
 }
 
 export function createChat(app) {
-  // app: { onBack(), openChannel(id), isFocused() }
+  // app: { onBack(), openChannel(id), openLink(url), openDm(userId), isFocused() }
   let channelId = null;
   let channel = null;
   let stick = true;
@@ -59,7 +64,9 @@ export function createChat(app) {
   const titleEl = h('div.title');
   const topicEl = h('div.topic', { role: 'button', tabindex: '0', title: t('chat.showTopic'), onClick: showTopic });
   const backBtn = h('button.icon-btn.back', { type: 'button', title: t('common.back'), 'aria-label': t('common.back'), onClick: () => app.onBack() }, icon('back'));
-  const head = h('header.chat-head', null, backBtn, titleEl, topicEl);
+  const searchBtn = h('button.icon-btn', { type: 'button', title: t('search.title'), 'aria-label': t('search.title'), onClick: () => openSearch() }, icon('search'));
+  const pinsBtn = h('button.icon-btn', { type: 'button', title: t('pins.title'), 'aria-label': t('pins.title'), onClick: () => openPins() }, icon('pin'));
+  const head = h('header.chat-head', null, backBtn, titleEl, topicEl, h('div.head-actions', null, searchBtn, pinsBtn));
   const banner = h('div.conn-banner', { hidden: true, role: 'status' });
   const inner = h('div.messages-inner');
   const scroller = h('div.messages', { tabindex: '-1' }, inner);
@@ -68,7 +75,13 @@ export function createChat(app) {
     hidden: true,
     onClick: () => { stick = true; scrollToBottom(); newPill.hidden = true; maybeAck(); },
   }, icon('down'), t('chat.newMessages'));
-  const listWrap = h('div.messages-wrap', null, scroller, newPill);
+  // Ältere Nachrichten angezeigt (nach einem Sprung): zurück zu den neuesten
+  const presentPill = h('button.new-pill.present', {
+    type: 'button',
+    hidden: true,
+    onClick: () => jumpToPresent(),
+  }, icon('down'), t('chat.jumpToPresent'));
+  const listWrap = h('div.messages-wrap', null, scroller, newPill, presentPill);
   const typingEl = h('div.typing', { 'aria-live': 'polite' });
   const composerEl = h('div.composer');
   const emptyText = h('p', { text: t('chat.pickChannel') });
@@ -79,11 +92,12 @@ export function createChat(app) {
   const textarea = h('textarea', { rows: 1, 'aria-label': t('chat.messageLabel'), spellcheck: 'true', autocapitalize: 'sentences' });
   const fileInput = h('input', { type: 'file', multiple: true, hidden: true });
   const attachBtn = h('button.icon-btn', { type: 'button', title: t('chat.attach'), 'aria-label': t('chat.attach'), onClick: () => fileInput.click() }, icon('clip'));
+  const emojiBtn = h('button.icon-btn', { type: 'button', title: t('chat.emoji'), 'aria-label': t('chat.emoji'), onClick: () => composerEmoji() }, icon('smile'));
   const sendBtn = h('button.icon-btn.send', { type: 'button', title: t('chat.send'), 'aria-label': t('chat.send'), disabled: true, onClick: () => submit() }, icon('send'));
   const barEl = h('div.composer-bar', { hidden: true });
   const filesEl = h('div.composer-files', { hidden: true });
   const counterEl = h('div.composer-hint', { hidden: true });
-  const box = h('div.composer-box', null, barEl, filesEl, h('div.composer-row', null, attachBtn, textarea, sendBtn), fileInput);
+  const box = h('div.composer-box', null, barEl, filesEl, h('div.composer-row', null, attachBtn, textarea, emojiBtn, sendBtn), fileInput);
   const toolbar = h('div.msg-actions');
 
   showEmpty();
@@ -94,6 +108,11 @@ export function createChat(app) {
   const canAttach = () => !!channel && (channel.isDm || channel.can_attach);
   const canReact = () => !!channel && (channel.isDm || channel.can_react);
   const canManage = () => !!channel && !channel.isDm && channel.can_manage_messages;
+  const canPin = () => !!channel && (channel.isDm || !!channel.can_pin);
+  const TEXT_KINDS = [0, 1, 3, 5, 10, 11, 12];
+  let pinsPanel = null;
+  let holdNewerUntil = 0;
+  let lastScrollTop = 0;
   const isOwn = (m) => !!(m.author && store.me && m.author.id === store.me.id);
   const myName = () => (store.me ? store.me.global_name || store.me.username : t('common.me'));
 
@@ -121,6 +140,7 @@ export function createChat(app) {
     }
     saveDraft();
     trimPrevious();
+    ac.close();
     channelId = cid;
     channel = c;
     mode = null;
@@ -140,6 +160,8 @@ export function createChat(app) {
 
     if (!isTouch()) focusComposer();
     const st = store.channelState(cid);
+    if (st.hasNewer) resetState(st);
+    presentPill.hidden = true;
     if (st.loaded) {
       renderAll();
       scrollToBottom();
@@ -150,9 +172,22 @@ export function createChat(app) {
     return loadInitial(cid);
   }
 
+  /** Ausschnitt vergessen – der Kanal lädt beim nächsten Öffnen die neuesten Nachrichten. */
+  function resetState(st) {
+    st.list = [];
+    st.loaded = false;
+    st.hasMore = true;
+    st.hasNewer = false;
+    st.stale = false;
+  }
+
   function trimPrevious() {
     if (!channelId) return;
     const st = store.messages.get(channelId);
+    if (st && st.hasNewer) {
+      resetState(st);
+      return;
+    }
     if (st && st.list.length > 100) {
       st.list.splice(0, st.list.length - 100);
       st.hasMore = true;
@@ -198,7 +233,7 @@ export function createChat(app) {
     if (loader) loader.replaceChildren(h('span.spinner'));
     let batch;
     try {
-      batch = (await api.fetchMessages(cid, oldest.id)).reverse();
+      batch = (await api.fetchMessages(cid, { before: oldest.id })).reverse();
     } catch (err) {
       toast(t('chat.loadOlderFailed', { error: errorText(err) }), 'error');
       if (loader) loader.replaceChildren();
@@ -217,6 +252,10 @@ export function createChat(app) {
   async function refreshLatest(cid) {
     const st = store.channelState(cid);
     if (st.loading) return;
+    if (st.hasNewer) {
+      st.stale = false;
+      return;
+    }
     st.loading = true;
     try {
       const batch = (await api.fetchMessages(cid)).reverse();
@@ -253,6 +292,9 @@ export function createChat(app) {
     topicEl.textContent = '';
     topicEl.hidden = true;
     if (!channel) return;
+    const textual = channel.isDm || TEXT_KINDS.includes(channel.kind);
+    searchBtn.hidden = !textual;
+    pinsBtn.hidden = !textual;
     if (channel.isDm) {
       const first = channel.recipients[0];
       titleEl.append(
@@ -261,7 +303,7 @@ export function createChat(app) {
           : avatarEl(userAvatarUrl(first, 32), channel.name, first ? first.id : channel.id),
         h('span', { text: channel.name }));
       if (channel.kind === 3) {
-        topicEl.textContent = `${channel.recipients.length + 1} Mitglieder`;
+        topicEl.textContent = tn('sidebar.members', channel.recipients.length + 1);
         topicEl.hidden = false;
       }
     } else {
@@ -327,6 +369,7 @@ export function createChat(app) {
       canReact: canReact(),
       openChannel: (id) => app.openChannel(id),
       onReact: (m, emoji, add) => react(m, emoji, add),
+      onVote: (m, answerIds) => vote(m, answerIds),
       onJumpTo: (id) => jumpTo(id),
       onRetry: (m) => retry(m),
       onDiscard: (m) => discard(m),
@@ -448,6 +491,8 @@ export function createChat(app) {
 
     const st = store.messages.get(cid);
     if (!st || (!st.loaded && !st.loading)) return;
+    // Ältere Nachrichten angezeigt: Neues kommt beim Sprung zur Gegenwart
+    if (st.hasNewer) return;
     if (m.nonce) {
       const local = st.list.find((x) => x.pending && String(x.nonce) === String(m.nonce));
       if (local) {
@@ -531,6 +576,54 @@ export function createChat(app) {
     if (cid === channelId) rerender(m);
   }
 
+  // ------------------------------------------------------------- Umfragen
+
+  /** Zählt eine Stimme; false, wenn sie schon gezählt ist (eigene Stimme kommt zweimal an). */
+  function applyVote(m, answerId, add, me) {
+    const p = m.poll;
+    p.results = p.results || { is_finalized: false, answer_counts: [] };
+    p.results.answer_counts = p.results.answer_counts || [];
+    let c = p.results.answer_counts.find((x) => Number(x.id) === answerId);
+    if (add) {
+      if (!c) {
+        c = { id: answerId, count: 0, me_voted: false };
+        p.results.answer_counts.push(c);
+      }
+      if (me && c.me_voted) return false;
+      c.count += 1;
+      if (me) c.me_voted = true;
+    } else {
+      if (!c || (me && !c.me_voted)) return false;
+      c.count = Math.max(0, c.count - 1);
+      if (me) c.me_voted = false;
+    }
+    return true;
+  }
+
+  async function vote(m, answerIds) {
+    try {
+      await api.votePoll(m.channel_id, m.id, answerIds);
+    } catch (err) {
+      toast(t('chat.voteFailed', { error: errorText(err) }), 'error');
+      throw err;
+    }
+    // Sofort anzeigen; die Bestätigung über das Gateway wird dann nicht doppelt gezählt
+    const before = (m.poll.results && m.poll.results.answer_counts || []).filter((c) => c.me_voted).map((c) => Number(c.id));
+    for (const id of before) if (!answerIds.includes(id)) applyVote(m, id, false, true);
+    for (const id of answerIds) if (!before.includes(id)) applyVote(m, id, true, true);
+    nodeCache.delete(m);
+    if (m.channel_id === channelId) rerender(m);
+  }
+
+  function onPollVote({ channel_id: cid, message_id: mid, answer_id: aid, add, me }) {
+    const st = store.messages.get(cid);
+    const m = st && st.list.find((x) => x.id === mid);
+    if (!m || !m.poll || !Number.isInteger(Number(aid))) return;
+    if (!applyVote(m, Number(aid), add, me)) return;
+    nodeCache.delete(m);
+    if (cid === channelId) rerender(m);
+  }
+
   function onReactionClear(d) {
     const st = store.messages.get(d.channel_id);
     const m = st && st.list.find((x) => x.id === d.message_id);
@@ -548,6 +641,7 @@ export function createChat(app) {
     }
     for (const mem of members) map.set(mem.user_id, mem);
     if (guildId() !== gid) return;
+    ac.refresh('@');
     for (const mem of members) {
       if (!/^\d{1,20}$/.test(mem.user_id)) continue;
       for (const a of inner.querySelectorAll(`.author[data-uid="${mem.user_id}"]`)) {
@@ -618,7 +712,7 @@ export function createChat(app) {
   }, 700);
 
   function maybeAck() {
-    if (channelId && stick) ackSoon();
+    if (channelId && stick && !store.channelState(channelId).hasNewer) ackSoon();
   }
 
   // -------------------------------------------------------------- Aktionen
@@ -631,52 +725,43 @@ export function createChat(app) {
     }
   }
 
-  function hasMyReaction(m, name) {
-    return (m.reactions || []).some((r) => r.me && r.emoji && !r.emoji.id && r.emoji.name === name);
+  function hasMyReaction(m, emoji) {
+    return (m.reactions || []).some((r) => r.me && r.emoji
+      && (emoji.id ? r.emoji.id === emoji.id : !r.emoji.id && r.emoji.name === emoji.name));
   }
 
-  function reactMenu(m, anchor) {
-    menu({
+  /** Emoji-Auswahl für eine Reaktion; ein schon gesetztes Emoji wird wieder entfernt. */
+  function reactionPicker(m, anchor) {
+    const node = nodes.get(m.id);
+    if (node) node.classList.add('menu-open');
+    openEmojiPicker({
       anchor,
-      quick: QUICK_REACTIONS,
-      onQuick: (em) => react(m, { name: em }, !hasMyReaction(m, em)),
-      items: [{ label: t('chat.otherEmoji'), icon: 'smile', action: () => customReaction(m) }],
-    });
-  }
-
-  function customReaction(m) {
-    const input = h('input.field', { type: 'text', placeholder: t('chat.emojiPlaceholder'), maxlength: '80', autocomplete: 'off' });
-    const err = h('div.login-error');
-    const apply = (close) => {
-      const emoji = parseEmojiInput(input.value);
-      if (!emoji) {
-        err.textContent = t('chat.invalidEmoji');
-        return;
-      }
-      close();
-      react(m, emoji, true);
-    };
-    const dlg = modal({
-      title: t('chat.addReaction'),
-      body: ({ close }) => {
-        input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); apply(close); } });
-        return h('div', null, h('p', { text: t('chat.emojiHelp') }), input, err);
+      guildId: guildId(),
+      label: t('chat.addReaction'),
+      onPick: (e) => {
+        const emoji = e.id ? { id: e.id, name: e.name, animated: e.animated } : { name: e.char };
+        react(m, emoji, !hasMyReaction(m, emoji));
       },
-      footer: ({ close }) => [
-        h('button.btn.ghost', { type: 'button', text: t('common.cancel'), onClick: () => close() }),
-        h('button.btn.primary', { type: 'button', text: t('chat.react'), onClick: () => apply(close) }),
-      ],
+      onClose: () => { if (node) node.classList.remove('menu-open'); },
     });
-    setTimeout(() => input.focus(), 30);
-    return dlg;
   }
 
-  function parseEmojiInput(value) {
-    const s = value.trim();
-    const custom = /^<?a?:?(\w{1,32}):(\d{1,20})>?$/.exec(s);
-    if (custom) return { name: custom[1], id: custom[2] };
-    if (!s || /\s/.test(s) || [...s].length > 10) return null;
-    return /^(\p{Extended_Pictographic}|\p{Regional_Indicator}|[#*0-9]️?⃣)/u.test(s) ? { name: s } : null;
+  /** Emoji ins Eingabefeld: Unicode direkt, Server-Emoji als „:name:“ (gesendet als <:name:id>). */
+  function composerEmoji() {
+    if (!canSend()) return;
+    openEmojiPicker({
+      anchor: emojiBtn,
+      guildId: guildId(),
+      onPick: (e) => {
+        if (e.id) {
+          const text = `:${e.name}:`;
+          addToken(text, { wire: `<${e.animated ? 'a' : ''}:${e.name}:${e.id}>` });
+          insertAtCursor(`${text} `);
+        } else {
+          insertAtCursor(e.char, { pad: false });
+        }
+      },
+    });
   }
 
   function messageLink(m) {
@@ -690,10 +775,14 @@ export function createChat(app) {
       items.push({ label: t('messages.retry'), icon: 'send', action: () => retry(m) });
       items.push({ label: t('messages.discard'), icon: 'trash', danger: true, action: () => discard(m) });
     } else if (!m.pending) {
+      if (canReact() && !isSystem(m)) items.push({ label: t('chat.addReaction'), icon: 'smile', action: () => reactionPicker(m, anchor) });
       if (canSend() && !isSystem(m)) items.push({ label: t('chat.reply'), icon: 'reply', action: () => startReply(m) });
       if (isOwn(m) && !isSystem(m)) items.push({ label: t('chat.edit'), icon: 'pencil', action: () => startEdit(m) });
       if (m.content) items.push({ label: t('chat.copyText'), icon: 'copy', action: async () => { if (await copyText(m.content)) toast(t('chat.textCopied')); } });
       items.push({ label: t('chat.copyLink'), icon: 'external', action: async () => { if (await copyText(messageLink(m))) toast(t('chat.linkCopied')); } });
+      if (canPin() && !isSystem(m)) {
+        items.push({ label: t(m.pinned ? 'pins.unpin' : 'pins.pin'), icon: 'pin', action: () => setPinned(m, !m.pinned).catch(() => {}) });
+      }
       if (isOwn(m) || canManage()) items.push({ label: t('common.delete'), icon: 'trash', danger: true, action: () => deleteMsg(m) });
     }
     if (!items.length) return;
@@ -702,7 +791,7 @@ export function createChat(app) {
       anchor,
       items,
       quick: canReact() && !m.pending && !m.failed && !isSystem(m) ? QUICK_REACTIONS : null,
-      onQuick: (em) => react(m, { name: em }, !hasMyReaction(m, em)),
+      onQuick: (em) => react(m, { name: em }, !hasMyReaction(m, { name: em })),
       onClose: () => { if (node) node.classList.remove('menu-open'); },
     });
   }
@@ -725,17 +814,158 @@ export function createChat(app) {
     }
   }
 
-  function jumpTo(id) {
-    const node = nodes.get(id);
-    if (!node) {
-      toast(t('chat.notLoaded'));
-      return;
+  /** Zu einer Nachricht springen – lädt bei Bedarf die Nachrichten um sie herum. */
+  async function jumpTo(id, targetChannel = channelId) {
+    if (targetChannel && targetChannel !== channelId) {
+      await app.openChannel(targetChannel);
+      if (channelId !== targetChannel) return;
     }
+    const cid = channelId;
+    if (!cid) return;
+    if (!nodes.get(id)) {
+      const st = store.channelState(cid);
+      let batch;
+      try {
+        batch = await api.fetchMessages(cid, { around: id });
+      } catch (err) {
+        toast(t('search.jumpFailed', { error: errorText(err) }), 'error');
+        return;
+      }
+      if (cid !== channelId) return;
+      batch.sort((a, b) => compareIds(a.id, b.id));
+      if (!batch.some((m) => m.id === id)) {
+        toast(t('chat.messageGone'));
+        return;
+      }
+      const loaded = st.list.filter((m) => !m.pending && !m.failed);
+      // Überschneidet sich der Ausschnitt mit dem Geladenen, wird er einfach eingefügt
+      const overlaps = loaded.length > 0
+        && compareIds(batch[0].id, loaded[loaded.length - 1].id) <= 0
+        && compareIds(batch[batch.length - 1].id, loaded[0].id) >= 0;
+      if (overlaps) {
+        st.list = mergeLists(batch, st.list);
+      } else {
+        st.list = batch;
+        st.hasNewer = true;
+      }
+      st.hasMore = true;
+      st.loaded = true;
+      stick = false;
+      // Während des Sprungs nichts nachladen (die Ansicht steht kurz am Ende des neuen Ausschnitts)
+      holdNewerUntil = Date.now() + 1000;
+      renderAll();
+      presentPill.hidden = !st.hasNewer;
+      const fresh = nodes.get(id);
+      if (fresh) fresh.scrollIntoView({ block: 'center' });
+      // steht die Nachricht nah am Ende des Ausschnitts, danach gleich Neueres holen
+      setTimeout(() => maybeLoadNewer(), 1100);
+    }
+    const node = nodes.get(id);
+    if (!node) return;
     stick = false;
+    holdNewerUntil = Date.now() + 1000;
     node.scrollIntoView({ block: 'center', behavior: 'smooth' });
     node.classList.remove('highlight');
     void node.offsetWidth;
     node.classList.add('highlight');
+  }
+
+  /** Nach einem Sprung: neuere Nachrichten nachladen, bis die Gegenwart erreicht ist. */
+  async function loadNewer() {
+    const cid = channelId;
+    if (!cid) return;
+    const st = store.channelState(cid);
+    if (!st.hasNewer || st.loading) return;
+    const known = st.list.filter((m) => !m.pending && !m.failed);
+    const newest = known[known.length - 1];
+    if (!newest) return;
+    st.loading = true;
+    let batch;
+    try {
+      batch = await api.fetchMessages(cid, { after: newest.id });
+    } catch (err) {
+      toast(t('chat.loadOlderFailed', { error: errorText(err) }), 'error');
+      return;
+    } finally {
+      st.loading = false;
+    }
+    if (cid !== channelId || !st.hasNewer) return;
+    batch.sort((a, b) => compareIds(a.id, b.id));
+    st.list = mergeLists(st.list, batch);
+    if (batch.length < PAGE) {
+      st.hasNewer = false;
+      presentPill.hidden = true;
+    }
+    // oben kürzen, damit der Ausschnitt nicht unbegrenzt wächst
+    if (st.list.length > MAX_MESSAGES + 50) {
+      st.list.splice(0, st.list.length - MAX_MESSAGES);
+      st.hasMore = true;
+    }
+    // Position halten (sonst lädt das Ende sofort den nächsten Schwung)
+    stick = false;
+    renderAll();
+    if (!st.hasNewer) maybeAck();
+  }
+
+  async function jumpToPresent() {
+    const cid = channelId;
+    if (!cid) return;
+    const st = store.channelState(cid);
+    presentPill.hidden = true;
+    newPill.hidden = true;
+    stick = true;
+    if (st.hasNewer) {
+      resetState(st);
+      inner.replaceChildren(h('div.loading-row', null, h('span.spinner')));
+      await loadInitial(cid);
+    } else {
+      scrollToBottom();
+      maybeAck();
+    }
+  }
+
+  function maybeLoadNewer() {
+    if (!channelId || Date.now() < holdNewerUntil || !store.channelState(channelId).hasNewer) return;
+    const dist = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
+    if (dist < 400) loadNewer();
+  }
+
+  // ------------------------------------------------- Angepinnt und Suche
+  async function setPinned(m, pinned) {
+    try {
+      await api.setPinned(m.channel_id, m.id, pinned);
+    } catch (err) {
+      toast(t(pinned ? 'pins.pinFailed' : 'pins.unpinFailed', { error: errorText(err) }), 'error');
+      throw err;
+    }
+    m.pinned = pinned;
+    nodeCache.delete(m);
+    if (m.channel_id === channelId) rerender(m);
+    toast(t(pinned ? 'pins.pinned' : 'pins.unpinned'));
+  }
+
+  function openPins() {
+    if (!channel) return;
+    if (pinsPanel && pinsPanel.isOpen()) {
+      pinsPanel.close();
+      return;
+    }
+    pinsPanel = showPins({
+      channel,
+      anchor: pinsBtn,
+      canPin: canPin(),
+      onJump: (m) => jumpTo(m.id, m.channel_id),
+      onUnpin: (m) => setPinned(findMessage(m.id) || m, false),
+    });
+  }
+
+  function onPinsUpdate({ channel_id: cid }) {
+    if (pinsPanel && pinsPanel.isOpen() && pinsPanel.channelId === cid) pinsPanel.reload();
+  }
+
+  function openSearch() {
+    if (!channel) return;
+    showSearch({ channel, onJump: (m) => jumpTo(m.id, m.channel_id) });
   }
 
   // ------------------------------------------------------------- Eingabe
@@ -858,8 +1088,215 @@ export function createChat(app) {
     updateSendState();
   }
 
+  // ------------------------------------------------ Erwähnungen im Eingabefeld
+  // Angezeigt wird „@name“, gesendet „<@id>“ (aus Profilkarte und Autovervollständigung).
+  const tokens = new Map(); // Kanal → Map(„@name“ → { wire, id, name })
+
+  function addToken(token, info) {
+    if (!channelId) return;
+    if (!tokens.has(channelId)) tokens.set(channelId, new Map());
+    tokens.get(channelId).set(token, info);
+  }
+
+  function encodeTokens(cid, text) {
+    const map = tokens.get(cid);
+    if (!map || !map.size) return { text, names: {} };
+    const names = {};
+    const list = [...map.keys()].sort((a, b) => b.length - a.length).map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    const re = new RegExp(`(^|[\\s(\\[{"'„“«])(${list.join('|')})(?![\\p{L}\\p{N}_-])`, 'gu');
+    const out = text.replace(re, (_, pre, tok) => {
+      const info = map.get(tok);
+      if (info.id && info.name) names[info.id] = info.name;
+      return pre + info.wire;
+    });
+    return { text: out, names };
+  }
+
+  /** Text an der Schreibmarke einfügen (mit Leerzeichen davor, falls nötig). */
+  function insertAtCursor(text, { pad: padding = true } = {}) {
+    if (!canSend()) return;
+    const v = textarea.value;
+    const start = textarea.selectionStart ?? v.length;
+    const end = textarea.selectionEnd ?? v.length;
+    const before = v.slice(0, start);
+    const pad = padding && before && !/\s$/.test(before) ? ' ' : '';
+    textarea.value = before + pad + text + v.slice(end);
+    const pos = (before + pad + text).length;
+    textarea.focus({ preventScroll: true });
+    textarea.setSelectionRange(pos, pos);
+    autosize();
+    updateSendState();
+  }
+
+  function insertMention(user) {
+    const token = `@${user.username}`;
+    addToken(token, { wire: `<@${user.id}>`, id: user.id, name: user.name || user.username });
+    insertAtCursor(`${token} `);
+  }
+
+  // ------------------------------------------------ Autovervollständigung
+  let emojiCache = { data: null, custom: null, gid: undefined };
+
+  function memberItem(id, name, username, avatarUrl) {
+    const handle = username || name;
+    return {
+      key: `u${id}`,
+      label: name,
+      sub: username && username !== name ? username : '',
+      icon: avatarEl(avatarUrl, name, id, 'sm'),
+      text: `@${handle}`,
+      token: { wire: `<@${id}>`, id, name },
+    };
+  }
+
+  async function findMembers(query) {
+    const q = query.toLowerCase();
+    const matches = (...names) => !q || names.some((n) => n && n.toLowerCase().startsWith(q));
+    const found = new Map();
+    const add = (id, item) => {
+      if (id && !found.has(id) && !(store.me && id === store.me.id)) found.set(id, item);
+    };
+    if (!channel) return [];
+    if (channel.isDm) {
+      for (const u of channel.recipients || []) {
+        const name = u.global_name || u.username;
+        if (matches(name, u.username)) add(u.id, memberItem(u.id, name, u.username, userAvatarUrl(u, 32)));
+      }
+      return [...found.values()];
+    }
+    const gid = guildId();
+    const cid = channelId;
+    // Wer zuletzt im Kanal geschrieben hat, zuerst
+    const list = store.channelState(cid).list;
+    for (let i = list.length - 1; i >= 0 && found.size < 8; i--) {
+      const a = list[i].author;
+      if (!a || found.has(a.id) || isSystem(list[i]) || list[i].webhook_id) continue;
+      const mem = store.member(gid, a.id);
+      const name = (mem && mem.name) || a.global_name || a.username;
+      if (matches(name, a.username, a.global_name)) add(a.id, memberItem(a.id, name, a.username, userAvatarUrl(a, 32)));
+    }
+    if (!q) return [...found.values()];
+    const known = await api.searchMembers(gid, query).catch(() => []);
+    if (cid !== channelId) return [];
+    for (const mem of known || []) {
+      add(mem.user_id, memberItem(mem.user_id, mem.name, mem.username, mem.avatar ? userAvatarUrl({ id: mem.user_id }, 32, gid, mem.avatar) : null));
+    }
+    // per rf:members nachgereichte Mitglieder
+    for (const [uid, mem] of store.members.get(gid) || []) {
+      if (found.size >= 8) break;
+      if (mem.username !== undefined && matches(mem.name, mem.username)) {
+        add(uid, memberItem(uid, mem.name, mem.username, mem.avatar ? userAvatarUrl({ id: uid }, 32, gid, mem.avatar) : null));
+      }
+    }
+    return [...found.values()];
+  }
+
+  function findChannels(query) {
+    const gid = guildId();
+    if (!gid) return [];
+    const q = query.toLowerCase();
+    const all = store.channels.get(gid) || [];
+    const categories = new Map(all.filter((c) => c.kind === 4).map((c) => [c.id, c.name]));
+    return all
+      .filter((c) => c.kind !== 4 && c.name.toLowerCase().includes(q))
+      .sort((a, b) => Number(!a.name.toLowerCase().startsWith(q)) - Number(!b.name.toLowerCase().startsWith(q)))
+      .map((c) => ({
+        key: `c${c.id}`,
+        label: c.name,
+        sub: categories.get(c.parent_id) || '',
+        icon: channelIcon(c.kind),
+        text: `#${c.name}`,
+        token: { wire: `<#${c.id}>` },
+      }));
+  }
+
+  function unicodeItem(e) {
+    return { key: e.char, emoji: true, label: `:${e.short}:`, icon: h('span.ac-emoji', { text: e.char }), text: e.char };
+  }
+
+  function customItem(e) {
+    const text = `:${e.name}:`;
+    return {
+      key: emojiKey(e),
+      emoji: true,
+      label: text,
+      icon: h('img.ac-emoji', { src: emojiUrl(e.id, e.animated, 32), alt: '' }),
+      text,
+      token: { wire: `<${e.animated ? 'a' : ''}:${e.name}:${e.id}>` },
+    };
+  }
+
+  async function findEmoji(query) {
+    const gid = guildId();
+    const [data, custom] = await Promise.all([loadEmoji(), serverEmoji(gid)]);
+    emojiCache = { data, custom, gid };
+    const items = searchCustom(custom.all, query, 4).map(customItem);
+    for (const e of searchEmoji(data.all, query, 8)) items.push(unicodeItem(e));
+    return items;
+  }
+
+  function exactEmojiItem(name) {
+    if (!emojiCache.data) {
+      loadEmoji().then((data) => { emojiCache.data = data; });
+      return null;
+    }
+    if (emojiCache.custom && emojiCache.gid === guildId()) {
+      const c = emojiCache.custom.all.find((e) => e.name === name);
+      if (c) return customItem(c);
+    }
+    const u = exactEmoji(emojiCache.data.all, name);
+    return u ? unicodeItem(u) : null;
+  }
+
+  const ac = createAutocomplete({
+    textarea,
+    host: box,
+    sources: {
+      '@': { title: () => t('ac.members'), min: 0, find: findMembers },
+      '#': { title: () => t('ac.channels'), min: 0, find: findChannels },
+      ':': { title: () => t('ac.emoji'), min: 2, find: findEmoji, exact: exactEmojiItem },
+    },
+    onInsert: (item) => {
+      if (item.token) addToken(item.text, item.token);
+      if (item.emoji) rememberEmoji(item.key);
+      autosize();
+      updateSendState();
+    },
+  });
+
+  /** Profilkarte für Name, Avatar oder Erwähnung; true, wenn eine geöffnet wurde. */
+  function showProfileFor(target) {
+    let user = null;
+    const mention = target.closest('.mention[data-uid]');
+    const head = target.closest('.msg-head .author, .msg > .avatar, .reply-ref .avatar, .reply-ref .rname');
+    if (mention) {
+      const node = mention.closest('.msg');
+      const m = node && findMessage(node.dataset.id);
+      const id = mention.dataset.uid;
+      const known = (m && (m.mentions || []).find((u) => u.id === id)) || (store.me && store.me.id === id ? store.me : null);
+      user = known || { id, username: null, global_name: mention.textContent.replace(/^@/, ''), avatar: null };
+    } else if (head) {
+      const node = head.closest('.msg');
+      const m = node && findMessage(node.dataset.id);
+      const src = head.closest('.reply-ref') ? m && m.referenced_message : m;
+      if (!src || !src.author || src.webhook_id) return false;
+      user = src.author;
+    }
+    if (!user) return false;
+    openProfile({
+      user,
+      guildId: guildId(),
+      anchor: mention || head,
+      onOpenDm: (id) => app.openDm(id),
+      onMention: canSend() ? (u) => insertMention(u) : null,
+      openChannel: (id) => app.openChannel(id),
+    });
+    return true;
+  }
+
   async function submit() {
     if (!channelId || !canSend()) return;
+    ac.close();
     const text = textarea.value.trim();
     if (mode && mode.type === 'edit') {
       const target = mode.message;
@@ -870,7 +1307,7 @@ export function createChat(app) {
       cancelMode();
       if (text === target.content) return;
       try {
-        const updated = await api.editMessage(target.channel_id, target.id, text);
+        const updated = await api.editMessage(target.channel_id, target.id, encodeTokens(target.channel_id, text).text);
         onMessageUpdate(updated);
       } catch (err) {
         toast(errorText(err), 'error');
@@ -878,21 +1315,25 @@ export function createChat(app) {
       return;
     }
     if (!text && !files.length) return;
+    if (store.channelState(channelId).hasNewer) await jumpToPresent();
+    if (!channelId) return;
     const reply = mode && mode.type === 'reply' ? mode.message : null;
     const attachments = files;
+    const encoded = encodeTokens(channelId, text);
     files = [];
     mode = null;
     textarea.value = '';
     drafts.delete(channelId);
+    tokens.delete(channelId);
     lastTypingSent = 0;
     renderBar();
     renderFiles();
     autosize();
     updateSendState();
-    send(channelId, text, reply, attachments);
+    send(channelId, encoded.text, reply, attachments, encoded.names);
   }
 
-  async function send(cid, content, reply, attachments) {
+  async function send(cid, content, reply, attachments, mentionNames = {}) {
     const nonce = makeNonce();
     const local = {
       id: nonce,
@@ -910,9 +1351,10 @@ export function createChat(app) {
       referenced_message: reply || undefined,
       rf_name: myName(),
       rf_color: null,
+      rf_mention_names: mentionNames,
       rf_mentions_me: false,
       pending: true,
-      _send: { content, reply, attachments },
+      _send: { content, reply, attachments, mentionNames },
     };
     const st = store.channelState(cid);
     insertSorted(st.list, local);
@@ -940,9 +1382,9 @@ export function createChat(app) {
   }
 
   function retry(m) {
-    const { content, reply, attachments } = m._send || {};
+    const { content, reply, attachments, mentionNames } = m._send || {};
     discard(m);
-    send(m.channel_id, content || '', reply || null, attachments || []);
+    send(m.channel_id, content || '', reply || null, attachments || [], mentionNames || {});
   }
 
   function discard(m) {
@@ -963,6 +1405,7 @@ export function createChat(app) {
 
   // ------------------------------------------------------------ Ereignisse
   textarea.addEventListener('keydown', (e) => {
+    if (ac.handleKey(e)) return;
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !isTouch()) {
       e.preventDefault();
       submit();
@@ -982,6 +1425,7 @@ export function createChat(app) {
   textarea.addEventListener('input', () => {
     autosize();
     updateSendState();
+    ac.update();
     if (store.settings.sendTyping && channelId && textarea.value.trim() && !(mode && mode.type === 'edit')
       && Date.now() - lastTypingSent > 8000) {
       lastTypingSent = Date.now();
@@ -1019,7 +1463,13 @@ export function createChat(app) {
       maybeAck();
     }
     if (scroller.scrollTop < 400) loadOlder();
+    // Neueres nur nachladen, wenn jemand nach unten scrollt
+    if (scroller.scrollTop > lastScrollTop) maybeLoadNewer();
+    lastScrollTop = scroller.scrollTop;
   }, { passive: true });
+  // Ganz unten gibt es keine scroll-Ereignisse mehr: Rad/Wischen trotzdem auswerten
+  scroller.addEventListener('wheel', (e) => { if (e.deltaY > 0) maybeLoadNewer(); }, { passive: true });
+  scroller.addEventListener('touchend', () => maybeLoadNewer(), { passive: true });
 
   const ro = new ResizeObserver(() => { if (stick && channelId) scrollToBottom(); });
   ro.observe(inner);
@@ -1027,6 +1477,10 @@ export function createChat(app) {
 
   // Klicks in Nachrichten: Spoiler, Bilder, Code kopieren
   inner.addEventListener('click', (e) => {
+    if (showProfileFor(e.target)) {
+      e.preventDefault();
+      return;
+    }
     const spoiler = e.target.closest('.spoiler');
     if (spoiler && !spoiler.classList.contains('revealed')) {
       spoiler.classList.add('revealed');
@@ -1048,7 +1502,8 @@ export function createChat(app) {
       if (media.dataset.full) {
         lightbox(media.dataset.full, {
           originalUrl: media.dataset.original || (media.dataset.full.startsWith('https:') ? media.dataset.full : null),
-          onOpenExternal: (url) => api.openExternal(url).catch((err) => toast(errorText(err), 'error')),
+          // über main.js: fragt mit Tor nach, weil der Browser außerhalb von Tor lädt
+          onOpenExternal: (url) => app.openLink(url),
         });
       }
     }
@@ -1069,7 +1524,7 @@ export function createChat(app) {
       onClick: (ev) => { ev.stopPropagation(); action(ev.currentTarget); },
     }, icon(name));
     toolbar.replaceChildren(...[
-      !m.failed && canReact() ? btn('smile', t('chat.addReaction'), (b) => reactMenu(m, b)) : null,
+      !m.failed && canReact() ? btn('smile', t('chat.addReaction'), (b) => reactionPicker(m, b)) : null,
       !m.failed && canSend() ? btn('reply', t('chat.reply'), () => startReply(m)) : null,
       !m.failed && isOwn(m) ? btn('pencil', t('chat.edit'), () => startEdit(m)) : null,
       btn('dots', t('chat.moreActions'), (b) => openMenu(m, b)),
@@ -1147,6 +1602,8 @@ export function createChat(app) {
     onMessageDelete,
     onReaction,
     onReactionClear,
+    onPollVote,
+    onPinsUpdate,
     onMembers,
     onTyping,
     maybeAck,

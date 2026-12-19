@@ -3,7 +3,8 @@
 //!
 //! Bewusst **nicht** implementiert: Telemetrie (`/science`, `/track`),
 //! Experimente, Tracking-IDs. Der Kern spricht ausschließlich mit
-//! `discord.com` und `gateway.discord.gg`.
+//! `discord.com`, `gateway.discord.gg` und Discords Medienservern – auf Wunsch
+//! über einen Proxy wie Tor.
 
 pub mod client_info;
 pub mod error;
@@ -11,6 +12,7 @@ pub mod gateway;
 pub mod http;
 pub mod i18n;
 pub mod permissions;
+pub mod proxy;
 pub mod session;
 pub mod snowflake;
 mod util;
@@ -19,6 +21,7 @@ pub use client_info::ClientInfo;
 pub use error::{Error, Result};
 pub use gateway::{GatewayEvent, GatewayHandle, IdentifyOptions};
 pub use http::{Http, OutgoingMessage, UploadFile};
+pub use proxy::Proxy;
 pub use session::Session;
 
 /// Installiert `ring` als Krypto-Backend für rustls. Einmal beim Start aufrufen.

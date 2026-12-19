@@ -10,8 +10,9 @@ import { t, LANGUAGES, languageName, resolveLanguage } from '../i18n.js';
 /**
  * language: aktuelle Spracheinstellung ('auto' oder ein Code);
  * onLanguage(code) wird aufgerufen, wenn jemand eine andere Sprache wählt.
+ * proxyMode/onProxy(mode): Verbindung (Tor) – onProxy liefert false, wenn nichts geändert wurde.
  */
-export function renderLogin(root, { message, language = 'auto', onLanguage } = {}) {
+export function renderLogin(root, { message, language = 'auto', onLanguage, proxyMode = 'off', onProxy } = {}) {
   const errorEl = h('div.login-error', { role: 'alert', text: message || '' });
   const setError = (text) => { errorEl.textContent = text || ''; };
 
@@ -91,6 +92,15 @@ export function renderLogin(root, { message, language = 'auto', onLanguage } = {
   }, [['auto', t('settings.language.auto', { language: languageName(resolveLanguage('auto')) })], ...LANGUAGES]
     .map(([code, name]) => h('option', { value: code, text: name, selected: code === language })));
 
+  // Tor schon vor der Anmeldung – sonst sähe Discord bei der Anmeldung die echte IP-Adresse
+  const proxyModes = ['off', 'tor', 'torBrowser', ...(proxyMode === 'custom' ? ['custom'] : [])];
+  const proxySelect = h('select.field', {
+    'aria-label': t('settings.proxy.mode'),
+    onChange: async () => {
+      if (onProxy && !(await onProxy(proxySelect.value))) proxySelect.value = proxyMode;
+    },
+  }, proxyModes.map((m) => h('option', { value: m, text: t(`settings.proxy.${m}`), selected: m === proxyMode })));
+
   const card = h('div.login-card', null,
     h('div.login-head', null,
       h('img.app-logo', { src: logoUrl(), alt: '' }),
@@ -104,7 +114,9 @@ export function renderLogin(root, { message, language = 'auto', onLanguage } = {
     h('div.login-notice', null,
       h('b', { text: `${t('login.noticeLabel')} ` }),
       t('login.notice')),
-    h('label.login-lang', null, icon('globe'), languageSelect),
+    h('div.login-options', null,
+      h('label.login-lang', null, icon('globe'), languageSelect),
+      h(`label.login-lang.login-proxy${proxyMode !== 'off' ? '.on' : ''}`, { title: t('settings.proxy.title') }, icon('shield'), proxySelect)),
   );
 
   root.replaceChildren(h('div.login', null, card));

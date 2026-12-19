@@ -1,5 +1,6 @@
 // Brücke zum Rust-Kern. Die Oberfläche selbst macht keine Netzwerkanfragen
-// (bis auf Bilder von Discords CDN, per CSP eingeschränkt).
+// (bis auf Bilder von Discords CDN, per CSP eingeschränkt – mit Proxy/Tor
+// laufen auch die über den Rust-Kern).
 
 import { t as tr } from './i18n.js';
 
@@ -29,7 +30,10 @@ export const api = {
   getSnapshot: () => invoke('get_snapshot'),
   getChannels: (guildId) => invoke('get_channels', { guildId }),
   setActiveChannel: (channelId) => invoke('set_active_channel', { channelId }),
-  fetchMessages: (channelId, before = null) => invoke('fetch_messages', { channelId, before }),
+  /** page: { before } | { after } | { around } – ohne: die neuesten */
+  fetchMessages: (channelId, page = {}) => invoke('fetch_messages', {
+    channelId, before: page.before || null, after: page.after || null, around: page.around || null,
+  }),
   sendMessage: (channelId, content, nonce, replyTo = null, files = null) =>
     invoke('send_message', { channelId, content, nonce, replyTo, files }),
   editMessage: (channelId, messageId, content) => invoke('edit_message', { channelId, messageId, content }),
@@ -45,6 +49,18 @@ export const api = {
   openExternal: (url) => invoke('open_external', { url }),
   /** icon: Variante oder 'custom'; png: neues eigenes Bild als Base64 */
   setAppIcon: (icon, png = null) => invoke('set_app_icon', { icon, png }),
+  checkProxy: () => invoke('check_proxy'),
+  /** scope: { guildId, channelId? } für Server, { channelId } für Direktnachrichten */
+  searchMessages: (scope, content, authorId = null, offset = 0) => invoke('search_messages', {
+    guildId: scope.guildId || null, channelId: scope.channelId || null, content, authorId, offset,
+  }),
+  getPins: (channelId) => invoke('get_pins', { channelId }),
+  setPinned: (channelId, messageId, pinned) => invoke('set_pinned', { channelId, messageId, pinned }),
+  getProfile: (userId, guildId = null) => invoke('get_profile', { userId, guildId }),
+  openDm: (userId) => invoke('open_dm', { userId }),
+  getEmojis: () => invoke('get_emojis'),
+  searchMembers: (guildId, query) => invoke('search_members', { guildId, query }),
+  votePoll: (channelId, messageId, answerIds) => invoke('vote_poll', { channelId, messageId, answerIds }),
 };
 
 /** Fehlermeldung aus einem abgelehnten invoke() lesbar machen. */
