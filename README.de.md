@@ -181,7 +181,7 @@ cargo tauri build --bundles deb
 Das Paket liegt danach unter `target/release/bundle/deb/`. Installieren:
 
 ```bash
-sudo apt install ./target/release/bundle/deb/Rostfrei_0.4.0_amd64.deb
+sudo apt install ./target/release/bundle/deb/Rostfrei_0.5.0_amd64.deb
 ```
 
 Zum Entwickeln mit Neuladen: `cargo tauri dev`. Weitere Formate: `--bundles appimage,rpm`.
