@@ -11,8 +11,11 @@ use serde::Serialize;
 use serde_json::{json, Map, Value};
 
 use crate::i18n::tr;
+use crate::member_list::{Item, MemberList};
 use crate::permissions::{self, Overwrite};
 use crate::snowflake;
+use crate::social::{self, ActivityView, FriendView, Presence, Relationship};
+use crate::threads::{self, is_thread_kind, ForumTag, ThreadMeta, ThreadView};
 use crate::util::{id_field, id_of, str_field, u64_of};
 
 // Kanaltypen
@@ -38,6 +41,15 @@ const LISTED_KINDS: [u8; 7] = [
 
 fn is_text_kind(kind: u8) -> bool {
     matches!(kind, GUILD_TEXT | GUILD_ANNOUNCEMENT)
+}
+
+/// Kanäle mit Nachrichten: Text, Ankündigungen und Threads.
+fn is_messageable(kind: u8) -> bool {
+    is_text_kind(kind) || is_thread_kind(kind)
+}
+
+fn is_forum_kind(kind: u8) -> bool {
+    matches!(kind, GUILD_FORUM | GUILD_MEDIA)
 }
 
 fn is_voice_kind(kind: u8) -> bool {
@@ -111,6 +123,10 @@ pub struct Channel {
     pub last_message_id: u64,
     pub overwrites: Vec<Overwrite>,
     pub slowmode: u32,
+    /// Nur bei Threads (Typ 10–12)
+    pub thread: Option<ThreadMeta>,
+    /// Nur bei Foren: verfügbare Tags
+    pub tags: Vec<ForumTag>,
 }
 
 impl Channel {
@@ -146,6 +162,8 @@ impl Channel {
             last_message_id: u64_of(&v["last_message_id"]),
             overwrites,
             slowmode: v["rate_limit_per_user"].as_u64().unwrap_or(0) as u32,
+            thread: ThreadMeta::from_value(v),
+            tags: threads::forum_tags(v),
         })
     }
 }
@@ -234,15 +252,15 @@ impl Guild {
                     .collect()
             })
             .unwrap_or_default();
+        // Aktive Threads stehen getrennt von den Kanälen
         let channels = g["channels"]
             .as_array()
-            .map(|a| {
-                a.iter()
-                    .filter_map(Channel::from_value)
-                    .map(|c| (c.id.clone(), c))
-                    .collect()
-            })
-            .unwrap_or_default();
+            .into_iter()
+            .flatten()
+            .chain(g["threads"].as_array().into_iter().flatten())
+            .filter_map(Channel::from_value)
+            .map(|c| (c.id.clone(), c))
+            .collect();
         Some(Self {
             name: str_field(p, "name").unwrap_or_else(|| {
                 if unavailable {
@@ -327,6 +345,12 @@ pub struct ChannelView {
     pub mentions: u32,
     pub muted: bool,
     pub slowmode: u32,
+    /// Threads erstellen (Text) bzw. Beiträge schreiben (Forum)
+    pub can_create_threads: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread: Option<ThreadView>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<ForumTag>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -399,6 +423,10 @@ pub enum Change {
         members: Vec<MemberDisplay>,
     },
     Me,
+    /// Freundesliste oder der Status von Freunden
+    Friends,
+    /// Die offene Mitgliederliste
+    MemberList,
 }
 
 /// Infos für eine mögliche Benachrichtigung zu einer neuen Nachricht.
@@ -424,6 +452,54 @@ pub struct Session {
     notify: HashMap<String, NotifySettings>,
     channel_guild: HashMap<String, String>,
     requested_members: HashSet<String>,
+    relationships: HashMap<String, Relationship>,
+    presences: HashMap<String, Presence>,
+    member_list: Option<MemberList>,
+}
+
+/// Eintrag der Mitgliederliste fürs Anzeigen.
+#[derive(Debug, Clone, Serialize)]
+pub struct MemberListRow {
+    pub index: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group: Option<MemberGroupView>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub member: Option<ListMemberView>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct MemberGroupView {
+    /// Rollen-ID, `online` oder `offline`
+    pub id: String,
+    /// Name der Rolle (bei online/offline übersetzt die Oberfläche)
+    pub name: Option<String>,
+    pub count: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ListMemberView {
+    pub user_id: String,
+    pub name: String,
+    pub username: String,
+    pub color: Option<u32>,
+    pub avatar: Option<String>,
+    pub user_avatar: Option<String>,
+    pub bot: bool,
+    pub owner: bool,
+    pub status: String,
+    pub activity: Option<ActivityView>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct MemberListView {
+    pub guild_id: String,
+    pub channel_id: String,
+    /// `false`, bis Discord die Liste geschickt hat
+    pub ready: bool,
+    pub member_count: u64,
+    pub online_count: u64,
+    pub total: usize,
+    pub rows: Vec<MemberListRow>,
 }
 
 const DM_SETTINGS_KEY: &str = "@me";
@@ -450,6 +526,9 @@ impl Session {
             notify: HashMap::new(),
             channel_guild: HashMap::new(),
             requested_members: HashSet::new(),
+            relationships: HashMap::new(),
+            presences: HashMap::new(),
+            member_list: None,
         };
 
         for u in d["users"].as_array().into_iter().flatten() {
@@ -488,6 +567,14 @@ impl Session {
 
         for e in entries(&d["user_guild_settings"]) {
             s.store_notify_settings(e);
+        }
+
+        for r in d["relationships"].as_array().into_iter().flatten() {
+            s.store_relationship(r);
+        }
+        // Älteres Format; sonst kommt der Status mit READY_SUPPLEMENTAL
+        for p in d["presences"].as_array().into_iter().flatten() {
+            s.store_presence(p);
         }
 
         Some(s)
@@ -597,6 +684,89 @@ impl Session {
         );
     }
 
+    fn store_relationship(&mut self, v: &Value) -> Option<String> {
+        let (id, rel, user) = Relationship::from_value(v)?;
+        if let Some(u) = user {
+            self.users.insert(u.id.clone(), u);
+        }
+        self.relationships.insert(id.clone(), rel);
+        Some(id)
+    }
+
+    // ------------------------------------------------------------ Threads
+
+    /// Speichert einen Thread (aus Gateway oder REST). Bekannte Mitgliedschaft
+    /// und letzte Nachricht bleiben erhalten, wenn das Update sie nicht enthält.
+    pub fn store_thread(&mut self, guild_id: &str, v: &Value) -> Option<String> {
+        let mut ch = Channel::from_value(v).filter(|c| c.thread.is_some())?;
+        let g = self.guilds.get_mut(guild_id)?;
+        if let Some(old) = g.channels.get(&ch.id) {
+            ch.last_message_id = ch.last_message_id.max(old.last_message_id);
+            if let (Some(new), Some(old_t)) = (ch.thread.as_mut(), old.thread.as_ref()) {
+                new.merge_from(old_t, v.get("member").is_some_and(Value::is_object));
+                new.message_count = new.message_count.max(old_t.message_count);
+            }
+        }
+        let id = ch.id.clone();
+        self.channel_guild.insert(id.clone(), guild_id.to_string());
+        g.channels.insert(id.clone(), ch);
+        Some(id)
+    }
+
+    /// Mitgliedschaft in einem Thread setzen; liefert den Server.
+    pub fn set_thread_joined(&mut self, thread_id: &str, joined: bool) -> Option<String> {
+        let gid = self.channel_guild.get(thread_id)?.clone();
+        let t = self.guilds.get_mut(&gid)?.channels.get_mut(thread_id)?.thread.as_mut()?;
+        if t.joined != joined {
+            t.joined = joined;
+            if joined && t.join_ms == 0 {
+                t.join_ms = snowflake::now_ms();
+            }
+        }
+        Some(gid)
+    }
+
+    /// Server eines Threads oder Forums und ob es ein Thread ist.
+    pub fn is_thread(&self, channel_id: &str) -> bool {
+        self.channel_guild
+            .get(channel_id)
+            .and_then(|g| self.guilds.get(g)?.channels.get(channel_id))
+            .is_some_and(|c| c.thread.is_some())
+    }
+
+    fn remove_channel(&mut self, cid: &str) -> Option<String> {
+        let gid = self.channel_guild.remove(cid)?;
+        if let Some(g) = self.guilds.get_mut(&gid) {
+            g.channels.remove(cid);
+        }
+        Some(gid)
+    }
+
+    /// Mitglied samt Status aus einem Eintrag der Mitgliederliste speichern.
+    fn store_list_member(&mut self, guild_id: &str, m: &Value) {
+        if let Some(uid) = self.store_member(guild_id, m) {
+            if m.get("presence").is_some() {
+                self.presences.insert(uid, Presence::parse(&m["presence"]));
+            }
+        }
+    }
+
+    /// Speichert einen Status; `true`, wenn sich bei einem Freund etwas geändert hat.
+    fn store_presence(&mut self, v: &Value) -> bool {
+        let Some((id, presence)) = Presence::from_value(v) else { return false };
+        // Manchmal ist der ganze Nutzer dabei (z. B. neuer Name)
+        if v["user"]["username"].is_string() {
+            if let Some(u) = User::from_value(&v["user"]) {
+                self.users.insert(u.id.clone(), u);
+            }
+        }
+        if self.presences.get(&id) == Some(&presence) {
+            return false;
+        }
+        self.presences.insert(id.clone(), presence);
+        self.relationships.contains_key(&id)
+    }
+
     fn store_notify_settings(&mut self, v: &Value) -> String {
         let key = id_field(v, "guild_id").unwrap_or_else(|| DM_SETTINGS_KEY.into());
         let mut ns = NotifySettings {
@@ -627,6 +797,13 @@ impl Session {
     }
 
     fn channel_permissions(&self, guild: &Guild, channel: &Channel) -> u64 {
+        // Threads erben die Rechte ihres Kanals
+        if is_thread_kind(channel.kind) {
+            return match channel.parent_id.as_ref().and_then(|p| guild.channels.get(p)) {
+                Some(parent) if !is_thread_kind(parent.kind) => self.channel_permissions(guild, parent),
+                _ => 0,
+            };
+        }
         let me = &self.me.id;
         let roles: &[String] = self
             .member(&guild.id, me)
@@ -645,7 +822,15 @@ impl Session {
     }
 
     fn can_view(&self, guild: &Guild, channel: &Channel) -> bool {
-        self.channel_permissions(guild, channel) & permissions::VIEW_CHANNEL != 0
+        let perms = self.channel_permissions(guild, channel);
+        if perms & permissions::VIEW_CHANNEL == 0 {
+            return false;
+        }
+        // Private Threads: nur Mitglieder und wer Threads verwalten darf
+        match &channel.thread {
+            Some(t) if channel.kind == threads::PRIVATE_THREAD => t.joined || perms & permissions::MANAGE_THREADS != 0,
+            _ => true,
+        }
     }
 
     fn guild_muted(&self, guild_id: &str) -> bool {
@@ -653,6 +838,14 @@ impl Session {
     }
 
     fn channel_muted(&self, guild_id: &str, channel: &Channel) -> bool {
+        if let Some(t) = &channel.thread {
+            let parent = channel
+                .parent_id
+                .as_ref()
+                .and_then(|p| self.guilds.get(guild_id)?.channels.get(p))
+                .filter(|p| !is_thread_kind(p.kind));
+            return t.muted || parent.is_some_and(|p| self.channel_muted(guild_id, p));
+        }
         let Some(ns) = self.notify.get(guild_id) else { return false };
         ns.muted_channels.contains(&channel.id)
             || channel
@@ -665,11 +858,20 @@ impl Session {
     fn channel_unread(&self, guild: &Guild, channel: &Channel) -> (bool, u32) {
         let rs = self.read_states.get(&channel.id);
         let mentions = rs.map(|r| r.mention_count).unwrap_or(0);
-        if channel.last_message_id == 0 || !is_text_kind(channel.kind) {
+        // Threads zählen nur, wenn du Mitglied bist
+        if channel.thread.as_ref().is_some_and(|t| !t.joined) {
+            return (false, 0);
+        }
+        if channel.last_message_id == 0 || !is_messageable(channel.kind) {
             return (false, mentions);
         }
         let read_up_to = match rs {
             Some(r) => r.last_message_id,
+            // Thread ohne Lesestatus: gelesen bis zum Beitritt
+            None if channel.thread.is_some() => match channel.thread.as_ref().map(|t| t.join_ms) {
+                Some(ms) if ms > 0 => snowflake::from_unix_ms(ms),
+                _ => u64::MAX,
+            },
             // Ohne Lesestatus gilt alles vor dem Beitritt als gelesen.
             None if guild.joined_at_ms > 0 => snowflake::from_unix_ms(guild.joined_at_ms),
             None => u64::MAX,
@@ -691,7 +893,7 @@ impl Session {
         let muted = self.guild_muted(&guild.id);
         let (mut unread, mut mentions) = (false, 0u32);
         for ch in guild.channels.values() {
-            if !is_text_kind(ch.kind) || !self.can_view(guild, ch) {
+            if !is_messageable(ch.kind) || !self.can_view(guild, ch) {
                 continue;
             }
             let (u, m) = self.channel_unread(guild, ch);
@@ -791,7 +993,17 @@ impl Session {
         let Some(guild) = self.guilds.get(guild_id) else { return Vec::new() };
 
         let mut children: HashMap<Option<&str>, Vec<&Channel>> = HashMap::new();
+        // Threads stehen direkt hinter ihrem Kanal
+        let mut threads_of: HashMap<&str, Vec<&Channel>> = HashMap::new();
         for ch in guild.channels.values() {
+            if is_thread_kind(ch.kind) {
+                if let Some(p) = ch.parent_id.as_deref() {
+                    if self.can_view(guild, ch) {
+                        threads_of.entry(p).or_default().push(ch);
+                    }
+                }
+                continue;
+            }
             if ch.kind == GUILD_CATEGORY || !LISTED_KINDS.contains(&ch.kind) || !self.can_view(guild, ch) {
                 continue;
             }
@@ -804,6 +1016,15 @@ impl Session {
         for list in children.values_mut() {
             list.sort_by_key(|c| (is_voice_kind(c.kind), c.position, snowflake_of(&c.id)));
         }
+        for list in threads_of.values_mut() {
+            list.sort_by_key(|c| snowflake_of(&c.id));
+        }
+        let with_threads = |out: &mut Vec<ChannelView>, ch: &Channel| {
+            out.push(self.channel_view(guild, ch));
+            for t in threads_of.get(ch.id.as_str()).into_iter().flatten() {
+                out.push(self.channel_view(guild, t));
+            }
+        };
 
         let mut categories: Vec<&Channel> = guild
             .channels
@@ -814,23 +1035,39 @@ impl Session {
 
         let mut out = Vec::new();
         for ch in children.get(&None).into_iter().flatten() {
-            out.push(self.channel_view(guild, ch));
+            with_threads(&mut out, ch);
         }
         for cat in categories {
             if let Some(list) = children.get(&Some(cat.id.as_str())) {
                 out.push(self.channel_view(guild, cat));
                 for ch in list {
-                    out.push(self.channel_view(guild, ch));
+                    with_threads(&mut out, ch);
                 }
             }
         }
         out
     }
 
+    /// Ansicht eines einzelnen Server-Kanals oder Threads (falls sichtbar).
+    pub fn guild_channel_view(&self, channel_id: &str) -> Option<ChannelView> {
+        let guild = self.guilds.get(self.channel_guild.get(channel_id)?)?;
+        let ch = guild.channels.get(channel_id)?;
+        self.can_view(guild, ch).then(|| self.channel_view(guild, ch))
+    }
+
     fn channel_view(&self, guild: &Guild, ch: &Channel) -> ChannelView {
         let perms = self.channel_permissions(guild, ch);
         let (unread, mentions) = self.channel_unread(guild, ch);
-        let can_send = is_text_kind(ch.kind) && perms & permissions::SEND_MESSAGES != 0;
+        let can_send = match &ch.thread {
+            // Archivierte Threads öffnet das Senden wieder – gesperrte nur für Moderation
+            Some(t) => perms & permissions::SEND_MESSAGES_IN_THREADS != 0 && (!t.locked || perms & permissions::MANAGE_THREADS != 0),
+            None => is_text_kind(ch.kind) && perms & permissions::SEND_MESSAGES != 0,
+        };
+        let can_create_threads = if is_forum_kind(ch.kind) {
+            perms & permissions::SEND_MESSAGES != 0
+        } else {
+            is_text_kind(ch.kind) && perms & permissions::CREATE_PUBLIC_THREADS != 0
+        };
         ChannelView {
             id: ch.id.clone(),
             name: ch.name.clone(),
@@ -842,11 +1079,14 @@ impl Session {
             can_attach: can_send && perms & permissions::ATTACH_FILES != 0,
             can_react: perms & permissions::ADD_REACTIONS != 0,
             can_manage_messages: perms & permissions::MANAGE_MESSAGES != 0,
-            can_pin: is_text_kind(ch.kind) && perms & (permissions::MANAGE_MESSAGES | permissions::PIN_MESSAGES) != 0,
+            can_pin: is_messageable(ch.kind) && perms & (permissions::MANAGE_MESSAGES | permissions::PIN_MESSAGES) != 0,
             unread,
             mentions,
             muted: self.guild_muted(&guild.id) || self.channel_muted(&guild.id, ch),
             slowmode: ch.slowmode,
+            can_create_threads,
+            thread: ch.thread.as_ref().map(|t| ThreadView::new(t, ch.last_message_id)),
+            tags: ch.tags.clone(),
         }
     }
 
@@ -954,6 +1194,15 @@ impl Session {
         let mut known = false;
         if let Some(gid) = self.channel_guild.get(&channel_id).cloned() {
             if let Some(ch) = self.guilds.get_mut(&gid).and_then(|g| g.channels.get_mut(&channel_id)) {
+                if ch.last_message_id < mid {
+                    if let Some(t) = ch.thread.as_mut() {
+                        t.message_count = t.message_count.saturating_add(1);
+                        // Wer schreibt, ist Mitglied (Discord tritt automatisch bei)
+                        if from_me {
+                            t.joined = true;
+                        }
+                    }
+                }
                 ch.last_message_id = ch.last_message_id.max(mid);
                 known = true;
             }
@@ -1096,6 +1345,113 @@ impl Session {
             .filter_map(|id| self.guilds.get(id))
             .map(|g| GuildRef { id: g.id.clone(), name: g.name.clone(), icon: g.icon.clone() })
             .collect()
+    }
+
+    // ------------------------------------------------- Mitgliederliste
+
+    /// Öffnet (oder behält) die Mitgliederliste eines Kanals. `false`, wenn
+    /// der Kanal unbekannt ist oder du ihn nicht sehen darfst.
+    pub fn open_member_list(&mut self, guild_id: &str, channel_id: &str) -> bool {
+        let visible = self
+            .guilds
+            .get(guild_id)
+            .and_then(|g| g.channels.get(channel_id).map(|c| (g, c)))
+            .is_some_and(|(g, c)| self.can_view(g, c));
+        if !visible {
+            return false;
+        }
+        let same = self
+            .member_list
+            .as_ref()
+            .is_some_and(|l| l.guild_id == guild_id && l.channel_id == channel_id);
+        if !same {
+            self.member_list = Some(MemberList::new(guild_id, channel_id));
+        }
+        true
+    }
+
+    /// Server und Kanal der offenen Mitgliederliste.
+    pub fn member_list_target(&self) -> Option<(String, String)> {
+        self.member_list.as_ref().map(|l| (l.guild_id.clone(), l.channel_id.clone()))
+    }
+
+    /// Schließt die Mitgliederliste; liefert den Server, dessen Abo endet.
+    pub fn close_member_list(&mut self) -> Option<String> {
+        self.member_list.take().map(|l| l.guild_id)
+    }
+
+    pub fn member_list_view(&self) -> Option<MemberListView> {
+        let list = self.member_list.as_ref()?;
+        let guild = self.guilds.get(&list.guild_id);
+        let rows = list
+            .items
+            .iter()
+            .enumerate()
+            .filter_map(|(index, item)| match item.as_ref()? {
+                Item::Group { id, count } => Some(MemberListRow {
+                    index,
+                    group: Some(MemberGroupView {
+                        id: id.clone(),
+                        name: guild.and_then(|g| g.roles.get(id)).map(|r| r.name.clone()),
+                        count: *count,
+                    }),
+                    member: None,
+                }),
+                Item::Member(uid) => {
+                    let md = self.member_display(&list.guild_id, uid)?;
+                    let user = self.users.get(uid);
+                    let presence = self.presences.get(uid);
+                    Some(MemberListRow {
+                        index,
+                        group: None,
+                        member: Some(ListMemberView {
+                            user_id: md.user_id,
+                            name: md.name,
+                            username: md.username,
+                            color: md.color,
+                            avatar: md.avatar,
+                            user_avatar: user.and_then(|u| u.avatar.clone()),
+                            bot: user.is_some_and(|u| u.bot),
+                            owner: guild.and_then(|g| g.owner_id.as_deref()) == Some(uid.as_str()),
+                            status: presence.map(|p| p.status.clone()).unwrap_or_else(|| "offline".into()),
+                            activity: presence.and_then(|p| p.activity.clone()),
+                        }),
+                    })
+                }
+            })
+            .collect();
+        Some(MemberListView {
+            guild_id: list.guild_id.clone(),
+            channel_id: list.channel_id.clone(),
+            ready: list.list_id.is_some(),
+            member_count: list.member_count,
+            online_count: list.online_count,
+            total: list.total_rows(),
+            rows,
+        })
+    }
+
+    /// Freunde, Anfragen und Blockierte – nach Namen sortiert.
+    pub fn friends(&self) -> Vec<FriendView> {
+        let mut list: Vec<FriendView> = self
+            .relationships
+            .iter()
+            .filter(|(_, r)| matches!(r.kind, social::FRIEND | social::BLOCKED | social::INCOMING | social::OUTGOING))
+            .filter_map(|(id, r)| {
+                let user = self.users.get(id)?.clone();
+                let presence = self.presences.get(id);
+                Some(FriendView {
+                    user,
+                    kind: r.kind,
+                    nickname: r.nickname.clone(),
+                    status: presence.map(|p| p.status.clone()).unwrap_or_else(|| "offline".into()),
+                    activity: presence.and_then(|p| p.activity.clone()),
+                    since: r.since.clone(),
+                })
+            })
+            .collect();
+        list.sort_by_cached_key(|f| (f.nickname.as_deref().unwrap_or(f.user.display_name()).to_lowercase(), f.user.id.clone()));
+        list
     }
 
     pub fn user(&self, user_id: &str) -> Option<&User> {
@@ -1411,6 +1767,90 @@ impl Session {
                     changes.push(Change::Structure);
                 }
             }
+            "THREAD_CREATE" | "THREAD_UPDATE" => {
+                if let Some(gid) = id_field(d, "guild_id") {
+                    if self.store_thread(&gid, d).is_some() {
+                        changes.push(Change::Channels(gid));
+                        changes.push(Change::Structure);
+                    }
+                }
+            }
+            "THREAD_DELETE" => {
+                if let Some(gid) = id_field(d, "id").and_then(|cid| self.remove_channel(&cid)) {
+                    changes.push(Change::Channels(gid));
+                    changes.push(Change::Structure);
+                }
+            }
+            "THREAD_LIST_SYNC" => {
+                if let Some(gid) = id_field(d, "guild_id").filter(|g| self.guilds.contains_key(g)) {
+                    // Für die genannten Kanäle (ohne Angabe: alle) gilt nur noch diese
+                    // Liste aktiver Threads – deine eigenen behältst du.
+                    let parents: Option<HashSet<String>> =
+                        d["channel_ids"].as_array().map(|a| a.iter().filter_map(id_of).collect());
+                    let listed: HashSet<String> = d["threads"].as_array().into_iter().flatten().filter_map(|t| id_field(t, "id")).collect();
+                    let stale: Vec<String> = self.guilds[&gid]
+                        .channels
+                        .values()
+                        .filter(|c| {
+                            // Archivierte (z. B. aus der Thread-Suche) gehören nicht zur aktiven Liste
+                            c.thread.as_ref().is_some_and(|t| !t.joined && !t.archived)
+                                && !listed.contains(&c.id)
+                                && parents.as_ref().is_none_or(|p| c.parent_id.as_ref().is_some_and(|id| p.contains(id)))
+                        })
+                        .map(|c| c.id.clone())
+                        .collect();
+                    for cid in stale {
+                        self.remove_channel(&cid);
+                    }
+                    for t in d["threads"].as_array().into_iter().flatten() {
+                        self.store_thread(&gid, t);
+                    }
+                    for m in d["members"].as_array().into_iter().flatten() {
+                        if let Some(tid) = id_field(m, "id") {
+                            self.set_thread_joined(&tid, true);
+                        }
+                    }
+                    changes.push(Change::Channels(gid));
+                    changes.push(Change::Structure);
+                }
+            }
+            "THREAD_MEMBER_UPDATE" => {
+                // Deine Mitgliedschaft in einem Thread
+                if let Some(tid) = id_field(d, "id") {
+                    let muted = d["muted"].as_bool();
+                    if let Some(gid) = self.set_thread_joined(&tid, true) {
+                        if let (Some(m), Some(t)) = (
+                            muted,
+                            self.guilds.get_mut(&gid).and_then(|g| g.channels.get_mut(&tid)).and_then(|c| c.thread.as_mut()),
+                        ) {
+                            t.muted = m;
+                        }
+                        changes.push(Change::Channels(gid));
+                        changes.push(Change::Structure);
+                    }
+                }
+            }
+            "THREAD_MEMBERS_UPDATE" => {
+                if let Some(tid) = id_field(d, "id") {
+                    let me = self.me.id.clone();
+                    let added = d["added_members"].as_array().into_iter().flatten().any(|m| id_field(m, "user_id").as_deref() == Some(me.as_str()));
+                    let removed = d["removed_member_ids"].as_array().into_iter().flatten().any(|id| id.as_str() == Some(me.as_str()));
+                    let count = d["member_count"].as_u64();
+                    let gid = self.channel_guild.get(&tid).cloned();
+                    if let Some(gid) = gid {
+                        if let Some(t) = self.guilds.get_mut(&gid).and_then(|g| g.channels.get_mut(&tid)).and_then(|c| c.thread.as_mut()) {
+                            if let Some(n) = count {
+                                t.member_count = n.min(u64::from(u32::MAX)) as u32;
+                            }
+                        }
+                        if added || removed {
+                            self.set_thread_joined(&tid, added && !removed);
+                            changes.push(Change::Structure);
+                        }
+                        changes.push(Change::Channels(gid));
+                    }
+                }
+            }
             "CHANNEL_DELETE" => {
                 if let Some(cid) = id_field(d, "id") {
                     if let Some(gid) = self.channel_guild.remove(&cid) {
@@ -1468,7 +1908,60 @@ impl Session {
                     }
                 }
             }
+            "RELATIONSHIP_ADD" | "RELATIONSHIP_UPDATE" => {
+                // UPDATE enthält oft nur Typ und Spitzname: Bekanntes behalten
+                if let Some((id, rel, user)) = Relationship::from_value(d) {
+                    if let Some(u) = user {
+                        self.users.insert(u.id.clone(), u);
+                    }
+                    let since = rel.since.clone().or_else(|| self.relationships.get(&id).and_then(|r| r.since.clone()));
+                    self.relationships.insert(id, Relationship { since, ..rel });
+                    changes.push(Change::Friends);
+                }
+            }
+            "RELATIONSHIP_REMOVE" => {
+                if let Some(id) = id_field(d, "id").or_else(|| id_field(d, "user_id")) {
+                    if self.relationships.remove(&id).is_some() {
+                        changes.push(Change::Friends);
+                    }
+                }
+            }
+            "PRESENCE_UPDATE" => {
+                let friend = self.store_presence(d);
+                if friend {
+                    changes.push(Change::Friends);
+                }
+                // Mitglied der offenen Liste?
+                let in_list = self.member_list.as_ref().is_some_and(|l| {
+                    id_field(d, "guild_id").as_deref() == Some(l.guild_id.as_str())
+                        && id_field(&d["user"], "id").is_some_and(|uid| l.contains(&uid))
+                });
+                if in_list {
+                    changes.push(Change::MemberList);
+                }
+            }
+            "GUILD_MEMBER_LIST_UPDATE" => {
+                let gid = id_field(d, "guild_id");
+                if let Some(mut list) = self.member_list.take() {
+                    let mut stored = Vec::new();
+                    let changed = gid.as_deref() == Some(list.guild_id.as_str()) && list.apply(d, |m| stored.push(m.clone()));
+                    for m in &stored {
+                        self.store_list_member(&list.guild_id, m);
+                    }
+                    self.member_list = Some(list);
+                    if changed {
+                        changes.push(Change::MemberList);
+                    }
+                }
+            }
             "READY_SUPPLEMENTAL" => {
+                let mut friends = false;
+                for p in d["merged_presences"]["friends"].as_array().into_iter().flatten() {
+                    friends |= self.store_presence(p);
+                }
+                if friends {
+                    changes.push(Change::Friends);
+                }
                 let merged = d["merged_members"].as_array();
                 let mut any = false;
                 for (i, g) in d["guilds"].as_array().into_iter().flatten().enumerate() {
@@ -1574,6 +2067,163 @@ mod tests {
             ]},
             "user_guild_settings": {"version": 1, "partial": false, "entries": []}
         })
+    }
+
+    #[test]
+    fn threads_permissions_sidebar_and_sync() {
+        let mut ready = ready_new();
+        let threads_perm = (1u64 << 10 | 1u64 << 11 | 1u64 << 38).to_string();
+        ready["guilds"][0]["roles"][0]["permissions"] = json!(threads_perm);
+        ready["guilds"][0]["threads"] = json!([
+            {"id": "20", "type": 11, "name": "Mein Thread", "parent_id": "11", "last_message_id": "6000", "owner_id": ME,
+             "thread_metadata": {"archived": false, "locked": false}, "member": {"join_timestamp": "2026-01-01T00:00:00+00:00"}},
+            {"id": "21", "type": 11, "name": "Fremder Thread", "parent_id": "11", "last_message_id": "6000", "thread_metadata": {"archived": false}},
+            {"id": "22", "type": 12, "name": "Privat", "parent_id": "11", "thread_metadata": {"archived": false}},
+            {"id": "23", "type": 11, "name": "Gesperrt", "parent_id": "11", "thread_metadata": {"locked": true}, "member": {}},
+            {"id": "24", "type": 11, "name": "Im versteckten Kanal", "parent_id": "13", "thread_metadata": {}, "member": {}}
+        ]);
+        ready["read_state"]["entries"].as_array_mut().expect("Lesestatus").push(json!({"id": "20", "last_message_id": "5000", "mention_count": 0}));
+        let mut s = Session::from_ready(&ready).expect("READY");
+        let list = s.guild_channels("1");
+        let names: Vec<&str> = list.iter().map(|c| c.name.as_str()).collect();
+        // Threads direkt hinter ihrem Kanal; privat/versteckt fehlen
+        let pos = names.iter().position(|n| *n == "chat").expect("chat");
+        assert_eq!(&names[pos + 1..pos + 4], ["Mein Thread", "Fremder Thread", "Gesperrt"]);
+        assert!(!names.contains(&"Privat") && !names.contains(&"Im versteckten Kanal"));
+
+        let mine = s.guild_channel_view("20").expect("Thread");
+        let t = mine.thread.as_ref().expect("Thread-Daten");
+        assert!(t.joined && mine.can_send && !mine.can_create_threads);
+        // Ungelesen nur für Threads, denen du folgst
+        assert!(mine.unread);
+        assert!(!s.guild_channel_view("21").expect("fremd").unread);
+        assert!(!s.guild_channel_view("23").expect("gesperrt").can_send);
+        assert!(s.guild_channel_view("22").is_none());
+
+        // THREAD_LIST_SYNC für #chat: 21 fällt weg (nicht dabei, nicht beigetreten), 25 kommt
+        s.apply("THREAD_LIST_SYNC", &json!({"guild_id": "1", "channel_ids": ["11"], "threads": [
+            {"id": "25", "type": 11, "name": "Neu", "parent_id": "11", "guild_id": "1", "thread_metadata": {}}
+        ], "members": [{"id": "25", "user_id": ME}]}));
+        assert!(s.guild_channel_view("21").is_none());
+        assert!(s.guild_channel_view("20").is_some(), "eigener Thread bleibt");
+        assert!(s.guild_channel_view("25").and_then(|c| c.thread).is_some_and(|t| t.joined));
+
+        // THREAD_UPDATE ohne member: Mitgliedschaft bleibt, Archiv-Status kommt an
+        s.apply("THREAD_UPDATE", &json!({"id": "20", "type": 11, "guild_id": "1", "name": "Umbenannt", "parent_id": "11", "thread_metadata": {"archived": true}}));
+        let v = s.guild_channel_view("20").expect("Thread");
+        assert_eq!(v.name, "Umbenannt");
+        assert!(v.thread.as_ref().is_some_and(|t| t.archived && t.joined));
+
+        // Verlassen über THREAD_MEMBERS_UPDATE
+        s.apply("THREAD_MEMBERS_UPDATE", &json!({"id": "25", "guild_id": "1", "member_count": 0, "removed_member_ids": [ME]}));
+        assert!(s.guild_channel_view("25").and_then(|c| c.thread).is_some_and(|t| !t.joined && t.member_count == 0));
+        // Wieder beitreten (THREAD_MEMBER_UPDATE)
+        s.apply("THREAD_MEMBER_UPDATE", &json!({"id": "25", "guild_id": "1", "user_id": ME, "join_timestamp": "2026-01-01T00:00:00+00:00"}));
+        assert!(s.guild_channel_view("25").and_then(|c| c.thread).is_some_and(|t| t.joined));
+        // In einen privaten Thread geholt: Discord schickt THREAD_CREATE mit member
+        s.apply("THREAD_CREATE", &json!({"id": "26", "type": 12, "guild_id": "1", "name": "Geheim", "parent_id": "11",
+            "thread_metadata": {}, "member": {"join_timestamp": "2026-01-01T00:00:00+00:00"}}));
+        assert!(s.guild_channel_view("26").is_some());
+        // Neue Nachricht zählt mit
+        s.on_message_create(&json!({"id": "9000", "channel_id": "26", "guild_id": "1", "author": {"id": "999"}, "content": "hi"}));
+        assert_eq!(s.guild_channel_view("26").and_then(|c| c.thread).map(|t| t.message_count), Some(1));
+
+        s.apply("THREAD_DELETE", &json!({"id": "26", "guild_id": "1", "parent_id": "11", "type": 12}));
+        assert!(s.guild_channel_view("26").is_none() && !s.is_known_channel("26"));
+    }
+
+    #[test]
+    fn forum_tags_and_posting_right() {
+        let mut ready = ready_new();
+        ready["guilds"][0]["channels"].as_array_mut().expect("Kanäle").push(json!({
+            "id": "15", "type": 15, "name": "hilfe-forum", "position": 3, "parent_id": "10",
+            "available_tags": [{"id": "100", "name": "Frage", "emoji_name": "❓"}]
+        }));
+        let s = Session::from_ready(&ready).expect("READY");
+        let forum = s.guild_channel_view("15").expect("Forum");
+        assert_eq!(forum.tags.len(), 1);
+        assert!(forum.can_create_threads, "@everyone darf schreiben → Beiträge erstellen");
+        assert!(!forum.can_send, "ins Forum selbst schreibt man nicht");
+        let json = serde_json::to_value(&forum).expect("JSON");
+        assert!(json.get("thread").is_none() && json["tags"][0]["emoji"] == "❓");
+    }
+
+    #[test]
+    fn member_list_view_and_presence() {
+        let mut s = Session::from_ready(&ready_new()).expect("READY");
+        assert!(!s.open_member_list("1", "13"), "versteckter Kanal");
+        assert!(!s.open_member_list("1", "999"), "unbekannter Kanal");
+        assert!(s.open_member_list("1", "11"));
+        let view = s.member_list_view().expect("Liste");
+        assert!(!view.ready && view.rows.is_empty());
+
+        let changes = s.apply("GUILD_MEMBER_LIST_UPDATE", &json!({
+            "guild_id": "1", "id": "everyone", "member_count": 2, "online_count": 2,
+            "groups": [{"id": "50", "count": 1}, {"id": "online", "count": 1}],
+            "ops": [{"op": "SYNC", "range": [0, 99], "items": [
+                {"group": {"id": "50", "count": 1}},
+                {"member": {"user": {"id": "999", "username": "chefin", "global_name": "Chefin", "avatar": "av"}, "roles": ["50"], "nick": null,
+                    "presence": {"status": "dnd", "activities": [{"type": 0, "name": "Factorio"}]}}},
+                {"group": {"id": "online", "count": 1}},
+                {"member": {"user": {"id": "201", "username": "bot", "bot": true}, "roles": [], "nick": "Helferlein", "presence": {"status": "online"}}}
+            ]}]
+        }));
+        assert!(matches!(changes[..], [Change::MemberList]));
+        let view = s.member_list_view().expect("Liste");
+        assert!(view.ready);
+        assert_eq!((view.total, view.rows.len()), (4, 4));
+        let g = view.rows[0].group.as_ref().expect("Gruppe");
+        assert_eq!((g.id.as_str(), g.name.as_deref(), g.count), ("50", Some("Mods"), 1));
+        let boss = view.rows[1].member.as_ref().expect("Mitglied");
+        assert_eq!((boss.name.as_str(), boss.color, boss.owner, boss.status.as_str()), ("Chefin", Some(16711680), true, "dnd"));
+        assert_eq!(boss.activity.as_ref().map(|a| a.name.as_str()), Some("Factorio"));
+        assert_eq!(view.rows[2].group.as_ref().and_then(|g| g.name.clone()), None);
+        let bot = view.rows[3].member.as_ref().expect("Bot");
+        assert_eq!((bot.name.as_str(), bot.bot, bot.owner), ("Helferlein", true, false));
+
+        // Status eines Mitglieds der Liste ändert sich
+        let changes = s.apply("PRESENCE_UPDATE", &json!({"guild_id": "1", "user": {"id": "201"}, "status": "idle", "activities": []}));
+        assert!(changes.iter().any(|c| matches!(c, Change::MemberList)));
+        assert_eq!(s.member_list_view().expect("Liste").rows[3].member.as_ref().map(|m| m.status.clone()).as_deref(), Some("idle"));
+        // Wer nicht in der Liste steht, löst nichts aus
+        assert!(s.apply("PRESENCE_UPDATE", &json!({"guild_id": "1", "user": {"id": "777"}, "status": "online"})).is_empty());
+
+        // Gleicher Kanal: Liste bleibt; anderer Server-Event: ignoriert
+        assert!(s.open_member_list("1", "11"));
+        assert_eq!(s.member_list_view().expect("Liste").rows.len(), 4);
+        assert!(s.apply("GUILD_MEMBER_LIST_UPDATE", &json!({"guild_id": "2", "id": "everyone", "ops": [{"op": "DELETE", "index": 0}]})).is_empty());
+        assert_eq!(s.close_member_list().as_deref(), Some("1"));
+        assert!(s.member_list_view().is_none());
+    }
+
+    #[test]
+    fn friends_requests_and_presence() {
+        let mut ready = ready_new();
+        ready["relationships"] = json!([
+            {"user_id": "200", "type": 1, "nickname": null, "since": "2026-01-01T00:00:00+00:00"},
+            {"id": "201", "type": 3, "user": {"id": "201", "username": "kai", "global_name": null}},
+            {"id": "202", "type": 5, "user": {"id": "202", "username": "vorschlag"}}
+        ]);
+        let mut s = Session::from_ready(&ready).expect("READY");
+        let f = s.friends();
+        assert_eq!(f.iter().map(|x| (x.user.username.as_str(), x.kind)).collect::<Vec<_>>(), [("freundin", 1), ("kai", 3)]);
+        assert_eq!(f[0].status, "offline");
+
+        let changes = s.apply("READY_SUPPLEMENTAL", &json!({"merged_presences": {"friends": [
+            {"user_id": "200", "status": "idle", "activities": [{"type": 0, "name": "Factorio"}]}
+        ]}, "guilds": [], "merged_members": []}));
+        assert!(changes.iter().any(|c| matches!(c, Change::Friends)));
+        assert_eq!(s.friends()[0].status, "idle");
+        // Unveränderter Status oder Fremde: kein Update der Liste
+        assert!(s.apply("PRESENCE_UPDATE", &json!({"user": {"id": "200"}, "status": "idle", "activities": [{"type": 0, "name": "Factorio"}]})).is_empty());
+        assert!(s.apply("PRESENCE_UPDATE", &json!({"user": {"id": "999"}, "status": "online", "guild_id": "1"})).is_empty());
+
+        s.apply("RELATIONSHIP_ADD", &json!({"id": "201", "type": 1, "user": {"id": "201", "username": "kai"}, "since": "2026-12-19T00:00:00+00:00"}));
+        s.apply("RELATIONSHIP_UPDATE", &json!({"id": "201", "type": 1, "nickname": "Kaimann"}));
+        let kai = s.friends().into_iter().find(|x| x.user.id == "201").expect("Kai");
+        assert_eq!((kai.kind, kai.nickname.as_deref(), kai.since.as_deref()), (1, Some("Kaimann"), Some("2026-12-19T00:00:00+00:00")));
+        assert!(matches!(s.apply("RELATIONSHIP_REMOVE", &json!({"id": "200", "type": 1}))[..], [Change::Friends]));
+        assert_eq!(s.friends().len(), 1);
     }
 
     #[test]

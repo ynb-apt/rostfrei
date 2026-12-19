@@ -182,6 +182,8 @@ impl Default for Status {
 pub struct Dirty {
     pub structure: bool,
     pub guilds: HashSet<String>,
+    pub friends: bool,
+    pub member_list: bool,
     pub scheduled: bool,
 }
 

@@ -117,6 +117,26 @@ impl GatewayHandle {
         }));
     }
 
+    /// Mitgliederliste eines Kanals abonnieren: Bereiche à 100 Einträge, z. B.
+    /// `[[0, 99], [100, 199]]`. Ersetzt die zuvor abonnierten Bereiche des Servers.
+    pub fn subscribe_member_list(&self, guild_id: &str, channel_id: &str, ranges: &[[u32; 2]]) {
+        self.send(json!({
+            "op": 37,
+            "d": { "subscriptions": { guild_id: {
+                "typing": true, "threads": true, "activities": true,
+                "channels": { channel_id: ranges }
+            } } }
+        }));
+    }
+
+    /// Abo der Mitgliederliste eines Servers beenden.
+    pub fn unsubscribe_member_list(&self, guild_id: &str) {
+        self.send(json!({
+            "op": 37,
+            "d": { "subscriptions": { guild_id: { "typing": true, "threads": true, "activities": false, "channels": {} } } }
+        }));
+    }
+
     pub fn set_status(&self, status: &str) {
         self.send(json!({
             "op": 3,

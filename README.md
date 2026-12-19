@@ -58,6 +58,12 @@ Android: how to check that an APK is genuine is explained in
 - **Search** in a channel, a direct message or a whole server – and jump straight to a result
 - **Pinned messages**: view, pin and unpin
 - **Profiles** with bio, roles and mutual servers – start a direct message from there
+- **Friends**: see who is online and what they are playing or listening to; accept, decline,
+  cancel and send friend requests; remove friends and unblock people
+- **Member list** next to the chat, sorted by role and online status – on phones it opens as
+  a page of its own
+- **Threads and forums**: open, follow and leave threads, start a thread from a message,
+  browse active and archived threads, read forum posts with their tags and write new ones
 - **Suggestions while typing** for `@` members, `#` channels and `:` emojis
 - **Your status**: online, idle, do not disturb or invisible
 - **Unread markers** and mention counters; muted channels and servers are respected
@@ -287,7 +293,6 @@ deleted locally when you sign out (the browser session stays valid).
 - Background push notifications on Android: notifications only arrive while Rostfrei is open,
   because Android freezes background apps after a short time. A solution without Google is
   planned, e.g. a foreground service or UnifiedPush.
-- Member list, threads and forums, friends list and friend requests
 - Skin tones in the emoji picker (emoji search uses the English names)
 - Slash commands, server settings
 

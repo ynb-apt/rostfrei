@@ -97,6 +97,8 @@ fn on_ready(app: &AppHandle, data: Value) {
     lock(&state.subscribed_guilds).clear();
     set_status(app, "connected", None);
     emit(app, "rf:snapshot", snapshot);
+    // Neue Sitzung: Abos (z. B. die Mitgliederliste) sind weg
+    emit(app, "rf:ready", ());
 }
 
 fn on_dispatch(app: &AppHandle, name: &str, data: Value) {
@@ -224,9 +226,11 @@ pub fn handle_changes(app: &AppHandle, changes: Vec<Change>) {
                 Change::Members { guild_id, members } => {
                     emit(app, "rf:members", json!({"guild_id": guild_id, "members": members}))
                 }
+                Change::Friends => dirty.friends = true,
+                Change::MemberList => dirty.member_list = true,
             }
         }
-        if (dirty.structure || !dirty.guilds.is_empty()) && !dirty.scheduled {
+        if (dirty.structure || dirty.friends || dirty.member_list || !dirty.guilds.is_empty()) && !dirty.scheduled {
             dirty.scheduled = true;
             schedule = true;
         }
@@ -251,6 +255,14 @@ fn flush_dirty(app: &AppHandle) {
     }
     for gid in dirty.guilds {
         emit(app, "rf:channels", json!({"guild_id": gid, "channels": session.guild_channels(&gid)}));
+    }
+    if dirty.friends {
+        emit(app, "rf:friends", session.friends());
+    }
+    if dirty.member_list {
+        if let Some(view) = session.member_list_view() {
+            emit(app, "rf:member_list", view);
+        }
     }
 }
 

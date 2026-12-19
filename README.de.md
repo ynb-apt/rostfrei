@@ -60,6 +60,14 @@ Android: Wie du prüfst, ob eine APK echt ist, steht in der
   Treffer springen
 - **Angeheftete Nachrichten**: ansehen, anheften und lösen
 - **Profile** mit Info, Rollen und gemeinsamen Servern – von dort eine Direktnachricht starten
+- **Freunde**: sehen, wer online ist und was gerade gespielt oder gehört wird;
+  Freundschaftsanfragen annehmen, ablehnen, zurückziehen und senden; Freunde entfernen und
+  Blockierungen aufheben
+- **Mitgliederliste** neben dem Chat, nach Rollen und Online-Status sortiert – auf dem Handy
+  als eigene Seite
+- **Threads und Foren**: Threads öffnen, beitreten und verlassen, einen Thread zu einer
+  Nachricht starten, aktive und archivierte Threads durchsuchen, Forenbeiträge mit Tags lesen
+  und neue schreiben
 - **Vorschläge beim Tippen** für `@` Mitglieder, `#` Kanäle und `:` Emojis
 - **Dein Status**: online, abwesend, bitte nicht stören oder unsichtbar
 - **Ungelesen-Markierungen** und Erwähnungszähler; Stummschaltungen werden beachtet
@@ -295,7 +303,6 @@ eingefügter Token wird beim Abmelden nur lokal gelöscht (die Browser-Sitzung b
 - Push-Benachrichtigungen im Hintergrund unter Android: Benachrichtigungen kommen nur,
   solange Rostfrei geöffnet ist, denn Android friert Apps im Hintergrund nach kurzer Zeit ein.
   Geplant ist eine Lösung ohne Google, z. B. ein Vordergrunddienst oder UnifiedPush.
-- Mitgliederliste, Threads und Foren, Freundesliste und Freundschaftsanfragen
 - Hautfarben in der Emoji-Auswahl (die Emoji-Suche nutzt die englischen Namen)
 - Slash-Befehle, Server-Einstellungen
 

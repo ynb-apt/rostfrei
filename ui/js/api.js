@@ -61,6 +61,22 @@ export const api = {
   getEmojis: () => invoke('get_emojis'),
   searchMembers: (guildId, query) => invoke('search_members', { guildId, query }),
   votePoll: (channelId, messageId, answerIds) => invoke('vote_poll', { channelId, messageId, answerIds }),
+  getFriends: () => invoke('get_friends'),
+  acceptFriend: (userId) => invoke('accept_friend', { userId }),
+  /** Freund entfernen, Anfrage ablehnen/zurückziehen, Blockierung aufheben */
+  removeFriend: (userId) => invoke('remove_friend', { userId }),
+  addFriend: (username) => invoke('add_friend', { username }),
+  /** ranges: Abschnitte à 100 Einträge, z. B. [[0, 99], [100, 199]] */
+  openMemberList: (guildId, channelId, ranges) => invoke('open_member_list', { guildId, channelId, ranges }),
+  closeMemberList: () => invoke('close_member_list'),
+  /** Aktive oder archivierte Threads eines Kanals bzw. Beiträge eines Forums */
+  searchThreads: (channelId, archived = false, offset = 0) => invoke('search_threads', { channelId, archived, offset }),
+  /** → { guild_id, channel } */
+  openThread: (threadId) => invoke('open_thread', { threadId }),
+  setThreadJoined: (threadId, join) => invoke('set_thread_joined', { threadId, join }),
+  /** messageId: Thread zu dieser Nachricht; ohne: neuer Thread im Kanal */
+  createThread: (channelId, messageId, name) => invoke('create_thread', { channelId, messageId, name }),
+  createForumPost: (channelId, name, content, tags = []) => invoke('create_forum_post', { channelId, name, content, tags }),
 };
 
 /** Fehlermeldung aus einem abgelehnten invoke() lesbar machen. */

@@ -7,6 +7,10 @@ import { h, settingsRef, isNarrow, debounce, compareIds, setMediaProxy } from '.
 import { renderLogin } from './views/login.js';
 import { createSidebar } from './views/sidebar.js';
 import { createChat } from './views/chat.js';
+import { createFriends } from './views/friends.js';
+import { createMemberList, memberTarget } from './views/memberlist.js';
+import { addThreads, askThreadName, createForum, isForum, isThread, newPostDialog, showThreadBrowser } from './views/threads.js';
+import { plainPreview } from './markdown.js';
 import { openSettings } from './views/settings.js';
 import { openDirectMessage } from './views/profile.js';
 import { applyAppearance, applyCachedLook } from './appearance.js';
@@ -15,6 +19,8 @@ import { toast, confirmDialog, clearOverlays, handlePopState } from './views/ove
 const root = document.getElementById('root');
 const TEXT_KINDS = new Set([0, 5]);
 const isTextual = (c) => TEXT_KINDS.has(c.kind);
+/** Kanäle, die sich öffnen lassen: Text, Threads und Foren */
+const isOpenable = (c) => isTextual(c) || isThread(c) || isForum(c);
 
 let screen = null; // 'login' | 'app'
 let loginCleanup = null;
@@ -177,16 +183,39 @@ function showApp() {
     onSelectChannel: (cid) => selectChannel(cid),
     onOpenSettings: showSettings,
     onSetStatus: setPresence,
+    onOpenFriends: () => showFriends(),
   });
   const chat = createChat({
-    onBack: () => closeChatScreen(true),
+    onBack: () => chatBack(),
     openChannel: (id) => openChannelById(id),
     openLink: (url) => openLink(url, false),
     openDm: (userId) => openDm(userId),
     isFocused: () => document.hasFocus(),
+    toggleMembers: () => toggleMembers(),
+    openThread: (id) => openThread(id),
+    openThreads: (channel) => showThreadBrowser(channel, {
+      onOpen: (view) => openThreadView(view),
+      onCreate: (ch) => createThreadFlow(ch, null),
+    }),
+    createThread: (channel, message) => createThreadFlow(channel, message),
+    setThreadJoined: (channel, join) => setThreadJoined(channel, join),
   });
-  const app = h('div.app', null, sidebar.rail, sidebar.sidebar, chat.el);
-  shell = { app, sidebar, chat };
+  const friends = createFriends({
+    onBack: () => closeChatScreen(true),
+    openDm: (userId) => openDm(userId),
+  });
+  const forum = createForum({
+    onBack: () => closeChatScreen(true),
+    openPost: (view) => openForumPost(view),
+    newPost: (f) => newPostDialog(f, (view) => openThreadView(view)),
+  });
+  const memberList = createMemberList({
+    onClose: () => (WIDE.matches ? toggleMembers() : closeMemberDrawer()),
+    showProfile: (user, anchor, guildId) => chat.showProfile(user, anchor, guildId),
+  });
+  const app = h('div.app', null, sidebar.rail, sidebar.sidebar, chat.el, friends.el, forum.el, memberList.el, memberList.backdrop);
+  shell = { app, sidebar, chat, friends, forum, memberList };
+  drawerOpen = false;
   root.replaceChildren(app);
   sidebar.render();
   chat.setStatus(store.status);
@@ -205,23 +234,37 @@ function applySnapshot(snapshot) {
   shell.sidebar.render();
   if (!restored) {
     restored = true;
+    loadFriends();
     if (!shell.chat.channelId) shell.chat.showEmpty();
     const last = store.lastGuild;
     selectGuild(last && (last === '@me' || store.guild(last)) ? last : '@me');
   } else {
     shell.chat.refreshChannel();
     closeIfGone();
+    shell.memberList.refresh();
   }
 }
 
 /** Der offene Kanal ist weg (Server verlassen, Kanal gelöscht, Sichtrecht entzogen): Chat schließen. */
 function closeIfGone() {
+  if (shell && store.view.forum && !store.channel(shell.forum.forumId)) {
+    // Forum gelöscht oder nicht mehr sichtbar
+    setPane('chat');
+    shell.chat.showEmpty(t('chat.channelGone'));
+    store.view.channelId = null;
+    document.title = 'Rostfrei';
+    if (shell.app.classList.contains('chat-open')) closeChatScreen(true);
+    shell.sidebar.updateList();
+    return;
+  }
   const cid = shell && shell.chat.channelId;
   if (!cid || store.channel(cid)) return;
   if (store.view.channelId === cid) store.view.channelId = null;
   shell.chat.showEmpty(t('chat.channelGone'));
   document.title = 'Rostfrei';
   api.setActiveChannel(null).catch(() => {});
+  closeMemberDrawer();
+  syncMemberList();
   if (shell.app.classList.contains('chat-open')) closeChatScreen(true);
   shell.sidebar.updateList();
 }
@@ -234,13 +277,15 @@ async function selectGuild(gid) {
   if (!shell) return;
   store.view.guildId = gid;
   store.rememberGuild(gid);
+  if (gid !== '@me') hideFriends();
   shell.sidebar.updateRail();
   shell.sidebar.renderList();
   if (gid === '@me') {
     if (isNarrow()) return;
     const last = store.lastChannel['@me'];
-    if (last && store.dm(last)) selectChannel(last);
-    else if (shell.chat.channelId && !store.dm(shell.chat.channelId)) shell.chat.showEmpty();
+    // Wie bei Discord: ohne zuletzt offene Unterhaltung die Freundesliste
+    if (last && last !== 'friends' && store.dm(last)) selectChannel(last);
+    else showFriends();
     return;
   }
   let channels;
@@ -255,27 +300,246 @@ async function selectGuild(gid) {
   shell.sidebar.renderList();
   if (isNarrow()) return;
   const last = store.lastChannel[gid];
-  const target = channels.find((c) => c.id === last && isTextual(c)) || channels.find(isTextual);
+  const target = channels.find((c) => c.id === last && isOpenable(c)) || channels.find(isTextual);
   if (target) selectChannel(target.id);
-  else shell.chat.showEmpty(t('chat.noTextChannels'));
+  else {
+    shell.chat.showEmpty(t('chat.noTextChannels'));
+    syncMemberList();
+  }
+}
+
+/** Freundesliste im Hauptbereich zeigen (statt des Chats). */
+function showFriends() {
+  if (!shell) return;
+  if (store.view.guildId !== '@me') {
+    store.view.guildId = '@me';
+    store.rememberGuild('@me');
+    shell.sidebar.updateRail();
+    shell.sidebar.renderList();
+  }
+  store.view.channelId = null;
+  store.rememberChannel('@me', 'friends');
+  api.setActiveChannel(null).catch(() => {});
+  // Den bisherigen Kanal schließen: ein verdeckter Chat soll nichts als gelesen markieren
+  shell.chat.showEmpty();
+  setPane('friends');
+  shell.friends.show();
+  shell.sidebar.updateList();
+  syncMemberList();
+  document.title = `${t('friends.title')} – Rostfrei`;
+  if (isNarrow()) openChatScreen();
+}
+
+/** Hauptbereich: Chat, Freundesliste oder Forum. */
+function setPane(name) {
+  store.view.friends = name === 'friends';
+  store.view.forum = name === 'forum';
+  shell.chat.el.hidden = name !== 'chat';
+  shell.friends.el.hidden = name !== 'friends';
+  shell.forum.el.hidden = name !== 'forum';
+}
+
+function hideFriends() {
+  if (!shell || (!store.view.friends && !store.view.forum)) return;
+  setPane('chat');
+}
+
+/** Forum im Hauptbereich zeigen. */
+function showForum(c) {
+  showSelection(c);
+  api.setActiveChannel(null).catch(() => {});
+  shell.chat.showEmpty();
+  setPane('forum');
+  shell.forum.open(c);
+  document.title = `${c.name} – Rostfrei`;
+  if (isNarrow()) openChatScreen();
+  if (drawerOpen) closeMemberDrawer();
+  syncMemberList();
+  return Promise.resolve();
+}
+
+// Handy: Ein Beitrag, der aus dem Forum geöffnet wurde, bekommt einen eigenen
+// Verlaufseintrag – Zurück (Knopf oder Android-Taste) führt dann ins Forum.
+let postFrom = null;
+
+function openForumPost(view) {
+  const from = shell.forum.forumId;
+  const p = openThreadView(view);
+  if (isNarrow() && from && !postFrom) {
+    postFrom = from;
+    history.pushState({ rf: 'post' }, '');
+  }
+  return p;
+}
+
+/** Aus dem Beitrag zurück ins Forum, wenn der Verlaufseintrag gerade entfernt wurde. */
+function backToForum() {
+  if (!postFrom) return false;
+  const id = postFrom;
+  postFrom = null;
+  if (store.channel(id)) selectChannel(id);
+  else closeChatScreen(false);
+  return true;
+}
+
+function chatBack() {
+  if (postFrom && history.state && history.state.rf === 'post') {
+    history.back();
+    return;
+  }
+  postFrom = null;
+  closeChatScreen(true);
+}
+
+// ------------------------------------------------------------- Threads
+
+/** Thread öffnen – lädt ihn, falls er noch unbekannt ist (Link, Erwähnung, Karte). */
+async function openThread(id) {
+  if (!store.channel(id)) {
+    try {
+      const { guild_id: gid, channel } = await api.openThread(id);
+      if (!store.channels.has(gid)) store.channels.set(gid, await api.getChannels(gid));
+      else addThreads(gid, [channel]);
+    } catch (err) {
+      toast(errorText(err), 'error');
+      return;
+    }
+  }
+  if (!store.channel(id)) return;
+  clearOverlays();
+  await selectChannel(id);
+}
+
+/** Thread aus Übersicht oder Forum öffnen (die Ansicht ist schon geladen). */
+function openThreadView(view) {
+  const parent = store.channel(view.parent_id);
+  if (parent) addThreads(parent.guildId, [view]);
+  if (store.view.guildId === (parent && parent.guildId)) shell.sidebar.renderList();
+  return selectChannel(view.id);
+}
+
+async function createThreadFlow(channel, message) {
+  const initial = message && message.content ? plainPreview(message.content, {}, 60) : '';
+  const name = await askThreadName({ title: t(message ? 'threads.createFrom' : 'threads.new'), initial });
+  if (!name) return;
+  try {
+    const view = await api.createThread(channel.id, message ? message.id : null, name);
+    addThreads(channel.guildId, [view]);
+    shell.sidebar.renderList();
+    await selectChannel(view.id);
+  } catch (err) {
+    toast(errorText(err), 'error');
+  }
+}
+
+async function setThreadJoined(channel, join) {
+  try {
+    const view = await api.setThreadJoined(channel.id, join);
+    addThreads(channel.guildId, [view]);
+    shell.sidebar.renderList();
+    shell.chat.refreshChannel();
+  } catch (err) {
+    toast(errorText(err), 'error');
+  }
+}
+
+async function loadFriends() {
+  try {
+    applyFriends(await api.getFriends());
+  } catch {
+    /* kommt mit dem nächsten rf:friends */
+  }
+}
+
+function applyFriends(list) {
+  store.friends = Array.isArray(list) ? list : [];
+  if (!shell) return;
+  shell.friends.update();
+  shell.memberList.refresh();
+  shell.sidebar.updateRail();
+  // Statuspunkte in der DM-Liste
+  if (store.view.guildId === '@me') shell.sidebar.renderList();
+}
+
+/** Neuen Kanal in der Seitenleiste zeigen. Threads stehen dort nur, solange sie
+ *  offen oder beigetreten sind – dann muss die Liste neu gezeichnet werden. */
+function showSelection(c) {
+  const prev = store.channel(store.view.channelId);
+  const guildChanged = c.guildId !== store.view.guildId;
+  store.view.guildId = c.guildId;
+  store.view.channelId = c.id;
+  store.rememberChannel(c.guildId, c.id);
+  shell.sidebar.updateRail();
+  if (guildChanged || c.thread || (prev && prev.thread)) shell.sidebar.renderList();
+  else shell.sidebar.updateList();
 }
 
 function selectChannel(cid) {
   const c = store.channel(cid);
   if (!c || !shell) return Promise.resolve();
-  if (c.guildId !== store.view.guildId) {
-    store.view.guildId = c.guildId;
-    shell.sidebar.renderList();
-  }
-  store.view.channelId = cid;
-  store.rememberChannel(c.guildId, cid);
+  if (isForum(c)) return showForum(c);
+  hideFriends();
+  showSelection(c);
   api.setActiveChannel(cid).catch(() => {});
-  shell.sidebar.updateRail();
-  shell.sidebar.updateList();
   document.title = `${c.isDm ? '@' : '#'}${c.name} – Rostfrei`;
   if (isNarrow()) openChatScreen();
-  return shell.chat.open(cid);
+  const opened = shell.chat.open(cid);
+  if (drawerOpen) closeMemberDrawer();
+  syncMemberList();
+  return opened;
 }
+
+// ------------------------------------------------------ Mitgliederliste
+// Breit: eigene Spalte (an/aus wird gemerkt). Schmal: Schublade bzw. eigene Seite.
+const WIDE = window.matchMedia('(min-width: 1101px)');
+const MEMBERS_KEY = 'rf.membersOpen';
+let drawerOpen = false;
+let skipPop = false;
+
+function membersWanted() {
+  return localStorage.getItem(MEMBERS_KEY) !== '0';
+}
+
+function syncMemberList() {
+  if (!shell) return;
+  const target = store.view.friends || store.view.forum ? null : memberTarget(store.channel(shell.chat.channelId));
+  const wide = WIDE.matches;
+  const show = !!target && (wide ? membersWanted() : drawerOpen);
+  shell.chat.setMembersButton(!!target, show);
+  if (show) shell.memberList.open(target, !wide);
+  else shell.memberList.close();
+  shell.app.classList.toggle('members-open', show && wide);
+}
+
+function toggleMembers() {
+  if (WIDE.matches) {
+    localStorage.setItem(MEMBERS_KEY, membersWanted() ? '0' : '1');
+  } else if (drawerOpen) {
+    closeMemberDrawer();
+    return;
+  } else {
+    drawerOpen = true;
+    history.pushState({ rf: 'members' }, '');
+  }
+  syncMemberList();
+}
+
+/** Schublade schließen; `fromPop`: die Zurück-Geste hat das schon erledigt. */
+function closeMemberDrawer(fromPop = false) {
+  if (!drawerOpen) return false;
+  drawerOpen = false;
+  if (!fromPop && history.state && history.state.rf === 'members') {
+    skipPop = true;
+    history.back();
+  }
+  syncMemberList();
+  return true;
+}
+
+WIDE.addEventListener('change', () => {
+  if (WIDE.matches) closeMemberDrawer();
+  syncMemberList();
+});
 
 /** Direktnachricht mit jemandem öffnen (legt sie bei Bedarf an). */
 async function openDm(userId) {
@@ -293,6 +557,18 @@ async function openChannelById(id) {
     clearOverlays(); // z. B. Kanal-Link im Fenster mit dem Kanalthema
     return selectChannel(id);
   }
+  // Vielleicht ein Thread, der noch nicht geladen ist
+  try {
+    const { guild_id: gid, channel } = await api.openThread(id);
+    if (!store.channels.has(gid)) store.channels.set(gid, await api.getChannels(gid));
+    else addThreads(gid, [channel]);
+    if (store.channel(id)) {
+      clearOverlays();
+      return selectChannel(id);
+    }
+  } catch {
+    /* kein Thread oder kein Zugriff */
+  }
   toast(t('chat.channelHidden'));
   return undefined;
 }
@@ -306,6 +582,12 @@ function openChatScreen() {
 
 function closeChatScreen(viaButton) {
   if (!shell || !shell.app.classList.contains('chat-open')) return;
+  if (viaButton && postFrom && history.state && history.state.rf === 'post') {
+    // Beitrag aus dem Forum: beide Einträge (Beitrag und Chat) verlassen
+    postFrom = null;
+    history.go(-2);
+    return;
+  }
   if (viaButton && history.state && history.state.rf === 'chat') {
     history.back();
     return;
@@ -316,7 +598,13 @@ function closeChatScreen(viaButton) {
 }
 
 window.addEventListener('popstate', () => {
+  if (skipPop) {
+    skipPop = false;
+    return;
+  }
   if (handlePopState()) return;
+  if (closeMemberDrawer(true)) return;
+  if (backToForum()) return;
   closeChatScreen(false);
 });
 
@@ -445,10 +733,14 @@ async function registerEvents() {
       if (!shell) return;
       if (store.view.guildId === gid) shell.sidebar.renderList();
       shell.chat.refreshChannel();
+      shell.forum.refresh();
       closeIfGone();
     }),
     listen('rf:unread', onUnread),
     listen('rf:members', ({ guild_id: gid, members }) => shell && shell.chat.onMembers(gid, members)),
+    listen('rf:friends', applyFriends),
+    listen('rf:member_list', (view) => shell && shell.memberList.update(view)),
+    listen('rf:ready', () => shell && shell.memberList.resubscribe()),
     listen('rf:message_create', onMessageCreate),
     listen('rf:message_update', (m) => shell && shell.chat.onMessageUpdate(m)),
     listen('rf:message_delete', ({ id, channel_id: cid }) => shell && shell.chat.onMessageDelete(cid, [id])),

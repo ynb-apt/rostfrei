@@ -208,7 +208,7 @@ function build(name, m, ctx, depth, rest) {
     }
     case 'channel': {
       const id = m[1];
-      const name = (ctx.channelName && ctx.channelName(id)) || 'unbekannter-kanal';
+      const name = (ctx.channelName && ctx.channelName(id)) || t('markdown.unknownChannel');
       return h('span.mention.channel', {
         text: `#${name}`,
         role: 'link',
@@ -289,7 +289,7 @@ export function plainPreview(text, ctx = {}, max = 120) {
     .replace(/```[\s\S]*?```/g, '[Code]')
     .replace(/<@!?(\d+)>/g, (_, id) => '@' + ((ctx.mentionNames && ctx.mentionNames[id]) || t('common.unknown')))
     .replace(/<@&(\d+)>/g, (_, id) => '@' + ((ctx.roles && ctx.roles[id] && ctx.roles[id].name) || t('markdown.deletedRole')))
-    .replace(/<#(\d+)>/g, (_, id) => '#' + ((ctx.channelName && ctx.channelName(id)) || 'kanal'))
+    .replace(/<#(\d+)>/g, (_, id) => '#' + ((ctx.channelName && ctx.channelName(id)) || t('markdown.unknownChannel')))
     .replace(/<a?:(\w+):\d+>/g, ':$1:')
     .replace(/<t:(-?\d+)(?::[tTdDfFR])?>/g, (_, t) => formatTimestamp(new Date(Number(t) * 1000), 'f'))
     .replace(/\|\|[\s\S]+?\|\|/g, '▒▒▒')

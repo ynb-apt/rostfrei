@@ -29,9 +29,13 @@ const MARA = user('100000000000000002', 'mara.k', 'Mara');
 const JONAS = user('100000000000000003', 'jonas_dev', 'Jonas');
 const BOT = user('100000000000000004', 'rostbot', null, true);
 const LEA = user('100000000000000005', 'lea', 'Lea');
+const KAI = user('100000000000000006', 'kai.r', 'Kai');
+const KATRIN = user('100000000000000007', 'katrin', 'Katrin');
+const BEN = user('100000000000000008', 'ben.b', 'Ben');
+const SPAM = user('100000000000000009', 'gewinn.4u', null);
 const COLORS = { [MARA.id]: 0x69db7c, [JONAS.id]: 0x4dabf7, [BOT.id]: 0xffa94d };
 const ROLES = { '200000000000000001': { name: 'Moderation', color: 0x4dabf7 } };
-const PEOPLE = [ME, MARA, JONAS, BOT, LEA];
+const PEOPLE = [ME, MARA, JONAS, BOT, LEA, KAI, KATRIN, BEN, SPAM];
 const PROFILES = {
   [MARA.id]: { bio: L('Rust, Kaffee und Linux. **Immer** neugierig. 🦀', 'Rust, coffee and Linux. **Always** curious. 🦀'), pronouns: L('sie/ihr', 'she/her'), accent: 0x69db7c, roles: [{ name: 'Moderation', color: 0x4dabf7 }, { name: L('Mitglied', 'Member'), color: null }] },
   [JONAS.id]: { bio: L('Baut Dinge mit `tokio`.', 'Builds things with `tokio`.'), pronouns: null, accent: 0x4dabf7, roles: [{ name: L('Mitglied', 'Member'), color: null }] },
@@ -50,19 +54,59 @@ const guilds = [
 
 const chan = (id, name, kind, parent_id, extra = {}) => ({
   id, name, kind, parent_id, topic: null, nsfw: false, can_send: true, can_attach: true, can_react: true,
-  can_manage_messages: false, can_pin: false, unread: false, mentions: 0, muted: false, slowmode: 0, ...extra,
+  can_manage_messages: false, can_pin: false, unread: false, mentions: 0, muted: false, slowmode: 0,
+  can_create_threads: kind === 0 || kind === 15, ...extra,
 });
+
+// Threads und ein Forum in der Rostschmiede
+const C_ALLG = '400000000000000011';
+const FORUM = '400000000000000025';
+const TAGS = [
+  { id: '460000000000000001', name: L('Frage', 'Question'), emoji: '❓', emoji_id: null },
+  { id: '460000000000000002', name: L('Gelöst', 'Solved'), emoji: '✅', emoji_id: null },
+  { id: '460000000000000003', name: 'Rust', emoji: '🦀', emoji_id: null },
+];
+const threadView = (id, name, parent, th = {}, extra = {}) => ({
+  ...chan(id, name, 11, parent, { can_create_threads: false, can_pin: true, ...extra }),
+  thread: {
+    archived: false, locked: false, joined: false, owner_id: '100000000000000002', message_count: 3, member_count: 2,
+    applied_tags: [], pinned: false, last_message_id: sf(45 * MIN), ...th,
+  },
+});
+const THREADS = [
+  threadView('450000000000000001', L('Treffen am Samstag', 'Saturday meetup'), C_ALLG, { joined: true, owner_id: '100000000000000005', message_count: 4, member_count: 3, last_message_id: sf(12 * MIN) }, { unread: true }),
+  threadView('450000000000000002', L('Embedded-Rust-Tipps', 'Embedded Rust tips'), C_ALLG, { message_count: 7, last_message_id: sf(3 * HOUR) }),
+  threadView('450000000000000003', L('Feedback zu 0.3', 'Feedback on 0.3'), C_ALLG, { archived: true, message_count: 12, last_message_id: sf(9 * DAY) }),
+  threadView('450000000000000010', L('Bitte zuerst lesen', 'Please read first'), FORUM, { pinned: true, locked: true, message_count: 1, last_message_id: sf(20 * DAY) }, { can_send: false }),
+  threadView('450000000000000011', L('Lifetimes verstehen?', 'Understanding lifetimes?'), FORUM, { joined: true, applied_tags: [TAGS[0].id, TAGS[2].id], message_count: 5, owner_id: '100000000000000003', last_message_id: sf(25 * MIN) }),
+  threadView('450000000000000012', L('Tauri ruckelt unter Wayland', 'Tauri stutters on Wayland'), FORUM, { applied_tags: [TAGS[0].id], message_count: 2, owner_id: '100000000000000005', last_message_id: sf(2 * HOUR) }),
+  threadView('450000000000000013', L('cargo build hängt', 'cargo build hangs'), FORUM, { applied_tags: [TAGS[1].id], message_count: 9, last_message_id: sf(DAY) }),
+];
+const STARTERS = {
+  '450000000000000010': L('Ein Beitrag pro Frage, bitte mit Code und Fehlermeldung. Danke! 🙏', 'One post per question, please include code and the error message. Thanks! 🙏'),
+  '450000000000000011': L('Ich verstehe nicht, wann ich `\'a` brauche und wann der Compiler es selbst herausfindet.', "I don't get when I need `\'a` and when the compiler figures it out by itself."),
+  '450000000000000012': L('Unter GNOME mit Wayland ruckelt das Scrollen. Unter X11 nicht. Ideen?', 'Scrolling stutters on GNOME with Wayland, but not on X11. Any ideas?'),
+  '450000000000000013': L('Lag am Sperr-Ordner von cargo – gelöscht, jetzt geht es.', "It was cargo's lock directory – deleted it, works now."),
+};
 
 const channels = {
   [G1]: [
     chan('400000000000000001', L('regeln', 'rules'), 0, null, { can_send: false, can_react: false, topic: L('Bitte lesen, bevor du loslegst.', 'Please read before you get started.') }),
     chan('400000000000000010', L('Allgemein', 'General'), 4, null),
     chan('400000000000000011', L('allgemein', 'general'), 0, '400000000000000010', { unread: true, mentions: 2, can_pin: true, topic: L('Alles rund um **Rust** – sei nett! Fragen gerne in <#400000000000000021>.', 'All things **Rust** – be nice! Questions go in <#400000000000000021>.') }),
+    THREADS[0],
+    THREADS[1],
     chan('400000000000000012', L('ankündigungen', 'announcements'), 5, '400000000000000010', { can_send: false }),
     chan('400000000000000013', 'off-topic', 0, '400000000000000010', { unread: true }),
     chan('400000000000000020', L('Projekte', 'Projects'), 4, null),
     chan('400000000000000021', L('hilfe', 'help'), 0, '400000000000000020', { topic: L('Kompilerfehler? Her damit.', 'Compiler errors? Bring them on.') }),
     chan('400000000000000022', 'showcase', 0, '400000000000000020', { muted: true, unread: true }),
+    chan(FORUM, L('fragen', 'questions'), 15, '400000000000000020', {
+      can_send: false, can_attach: false,
+      topic: L('Eine Frage pro Beitrag. Markiere gelöste Fragen mit „Gelöst“.', 'One question per post. Tag solved questions with “Solved”.'),
+      tags: TAGS,
+    }),
+    THREADS[4],
     chan('400000000000000030', L('Sprachkanäle', 'Voice channels'), 4, null),
     chan('400000000000000031', 'Lounge', 2, '400000000000000030'),
   ],
@@ -149,6 +193,10 @@ function buildMessages(channelId) {
       const author = people[(i * 3) % people.length];
       list.push(msg(channelId, author, CHATTER[(i * 11) % CHATTER.length], i * 9 * MIN));
     }
+    // #off-topic: Systemnachricht „Thread gestartet“
+    if (channelId === '400000000000000013') {
+      list.push(msg(channelId, LEA, L('Treffen am Samstag', 'Saturday meetup'), 8 * MIN, { type: 18, message_reference: { channel_id: '450000000000000001', guild_id: G1 } }));
+    }
     // #distros: offene Umfrage mit Mehrfachauswahl (noch nicht abgestimmt)
     if (channelId === '400000000000000102') {
       list.push(msg(channelId, LEA, '', 2 * MIN, {
@@ -170,7 +218,9 @@ function buildMessages(channelId) {
   }
   // Schaukasten im Kanal #allgemein
   list.push(msg(channelId, LEA, '', 6 * HOUR, { type: 7 }));
-  const question = msg(channelId, MARA, L('Wie bekomme ich eigentlich den Startbildschirm schneller hin?', 'How do I get the start screen to load faster?'), 70 * MIN);
+  const question = msg(channelId, MARA, L('Wie bekomme ich eigentlich den Startbildschirm schneller hin?', 'How do I get the start screen to load faster?'), 70 * MIN, {
+    thread: { id: '450000000000000002', name: L('Embedded-Rust-Tipps', 'Embedded Rust tips'), message_count: 7, thread_metadata: { archived: false } },
+  });
   list.push(question);
   list.push(msg(channelId, JONAS, L('**Fett**, *kursiv*, __unterstrichen__, ~~durchgestrichen~~ und `Code`.\nDazu ||ein Spoiler|| und eine Erwähnung von <@100000000000000002>.', '**Bold**, *italic*, __underline__, ~~strikethrough~~ and `code`.\nPlus ||a spoiler|| and a mention of <@100000000000000002>.'), 65 * MIN, {
     rf_mention_names: { [MARA.id]: MARA.global_name },
@@ -219,8 +269,24 @@ function buildMessages(channelId) {
   return list;
 }
 
+function threadMessages(view) {
+  const owner = PEOPLE.find((u) => u.id === view.thread.owner_id) || MARA;
+  const list = [msg(view.id, owner, STARTERS[view.id] || L('Lasst uns das hier besprechen.', "Let's discuss this here."), 3 * HOUR)];
+  const replies = [[JONAS, L('Gute Idee!', 'Good idea!')], [LEA, L('Bin dabei 👍', "I'm in 👍")], [MARA, L('Dann bis später.', 'See you later then.')]];
+  replies.slice(0, Math.max(0, Math.min(3, view.thread.message_count - 1))).forEach(([u, text], i) => list.push(msg(view.id, u, text, (40 - i * 10) * MIN)));
+  return list;
+}
+
+function starterOf(view) {
+  const list = channelMessages(view.id);
+  return list.length ? list[0] : null;
+}
+
 function channelMessages(id) {
-  if (!store.has(id)) store.set(id, buildMessages(id));
+  if (!store.has(id)) {
+    const view = THREADS.find((v) => v.id === id);
+    store.set(id, view ? threadMessages(view) : buildMessages(id));
+  }
   return store.get(id);
 }
 
@@ -266,9 +332,78 @@ const MORE_MEMBERS = [
   { user_id: '100000000000000007', name: 'Katrin', username: 'katrin', color: 0x69db7c, avatar: null },
 ];
 
+// Freunde, Anfragen und Blockierte (wie FriendView aus dem Rust-Kern)
+const friend = (u, kind, status = 'offline', activity = null) => ({ user: u, kind, nickname: null, status, activity, since: iso(30 * DAY) });
+let friends = [
+  friend(MARA, 1, 'online', { kind: 4, name: '', text: L('Rust lernen', 'Learning Rust'), emoji: '🦀' }),
+  friend(JONAS, 1, 'idle', { kind: 0, name: 'Factorio', text: null, emoji: null }),
+  friend(BEN, 1, 'dnd', { kind: 2, name: 'Spotify', text: L('Konzentrationsmusik', 'Focus music'), emoji: null }),
+  friend(LEA, 1),
+  friend(KAI, 3),
+  friend(KATRIN, 4),
+  friend(SPAM, 2),
+];
+
+// Mitgliederliste: Rollen-Gruppe, online, offline – bei der Rostschmiede mit
+// vielen erfundenen Mitgliedern, damit das abschnittsweise Laden greift.
+const ML_EXTRA = Array.from({ length: 236 }, (_, i) => user(String(200000000000000000n + BigInt(i + 1)), `mitglied${i + 1}`, `${L('Mitglied', 'Member')} ${i + 1}`));
+PEOPLE.push(...ML_EXTRA);
+const mlMember = (u, status, extra = {}) => ({
+  member: {
+    user_id: u.id, name: u.global_name || u.username, username: u.username, color: COLORS[u.id] ?? null, avatar: null,
+    user_avatar: u.avatar, bot: u.bot, owner: false, status, activity: null, ...extra,
+  },
+});
+function memberItems(guildId) {
+  const mods = [mlMember(MARA, 'online', { owner: guildId === G1, activity: { kind: 4, name: '', text: L('Rust lernen', 'Learning Rust'), emoji: '🦀' } })];
+  const online = [
+    mlMember(BEN, 'dnd', { activity: { kind: 2, name: 'Spotify', text: null, emoji: null } }),
+    mlMember(ME, 'online'),
+    mlMember(JONAS, 'idle', { activity: { kind: 0, name: 'Factorio', text: null, emoji: null } }),
+    mlMember(BOT, 'online', { activity: { kind: 3, name: '/hilfe', text: null, emoji: null } }),
+  ];
+  const offline = [LEA, KAI, KATRIN, ...(guildId === G1 ? ML_EXTRA : ML_EXTRA.slice(0, 6))].map((u) => mlMember(u, 'offline'));
+  const groups = [['200000000000000001', 'Moderation', mods], ['online', null, online], ['offline', null, offline]];
+  const items = [];
+  for (const [id, name, list] of groups) {
+    items.push({ group: { id, name, count: list.length } }, ...list);
+  }
+  return { items, members: mods.length + online.length + offline.length, online: mods.length + online.length };
+}
+let memberList = null;
+function memberListView(ready) {
+  const { guildId, channelId, ranges } = memberList;
+  const { items, members, online } = memberItems(guildId);
+  const inRange = (i) => ranges.some(([a, b]) => i >= a && i <= b);
+  return {
+    guild_id: guildId, channel_id: channelId, ready, member_count: ready ? members : 0, online_count: ready ? online : 0,
+    total: ready ? items.length : 0,
+    rows: ready ? items.map((it, index) => ({ index, ...it })).filter((r) => inRange(r.index)) : [],
+  };
+}
+
+/** Thread in die Kanalliste der Rostschmiede einsortieren (wie der Rust-Kern) und melden. */
+function putThread(v) {
+  const list = channels[G1];
+  const i = list.findIndex((c) => c.id === v.id);
+  if (i >= 0) list[i] = v;
+  else if (v.thread.joined && !v.thread.archived) {
+    let at = list.findIndex((c) => c.id === v.parent_id) + 1;
+    while (at > 0 && at < list.length && list[at].thread) at += 1;
+    list.splice(at || list.length, 0, v);
+  }
+  emit('rf:channels', { guild_id: G1, channels: list }, 120);
+}
+
+function friendsChanged() {
+  emit('rf:friends', friends.map((f) => ({ ...f })), 150);
+}
+
 function emit(event, payload, delay = 0) {
   setTimeout(() => {
-    for (const fn of listeners.get(event) || []) fn({ event, payload });
+    // Wie bei Tauri: jeder Empfänger bekommt eine Kopie
+    const copy = payload === undefined || payload === null ? payload : JSON.parse(JSON.stringify(payload));
+    for (const fn of listeners.get(event) || []) fn({ event, payload: copy });
   }, delay);
 }
 
@@ -508,6 +643,94 @@ const handlers = {
     return { window: true, launcher: icon !== 'custom', pending: false, shortcut: false };
   },
   request_notification_permission: () => 'granted',
+  get_friends: () => friends.map((f) => ({ ...f })),
+  accept_friend: ({ userId }) => {
+    const f = friends.find((x) => x.user.id === userId && x.kind === 3);
+    if (!f) return fail(L('Keine offene Anfrage', 'No pending request'));
+    return new Promise((resolve) => setTimeout(() => {
+      friends = friends.map((x) => (x === f ? { ...x, kind: 1, status: 'online', since: iso(0) } : x));
+      friendsChanged();
+      resolve(null);
+    }, 200));
+  },
+  remove_friend: ({ userId }) => new Promise((resolve) => setTimeout(() => {
+    friends = friends.filter((x) => x.user.id !== userId);
+    friendsChanged();
+    resolve(null);
+  }, 200)),
+  add_friend: ({ username }) => {
+    const name = String(username || '').trim().replace(/^@/, '').toLowerCase();
+    if (!/^[a-z0-9_.]{2,32}$/.test(name)) return fail(t('core.error.badUsername'));
+    if (name === ME.username) return fail(L('Du kannst dir selbst keine Anfrage schicken.', 'You cannot send yourself a friend request.'));
+    const known = friends.find((x) => x.user.username === name);
+    if (known && known.kind === 1) return fail('You are already friends with that user.');
+    if (name === 'niemand' || name === 'nobody') return fail(t('core.error.unknownUsername'));
+    return new Promise((resolve) => setTimeout(() => {
+      if (!known) {
+        const u = PEOPLE.find((x) => x.username === name) || user(sf(), name, null);
+        friends = [...friends, friend(u, 4)];
+      } else if (known.kind === 3) {
+        friends = friends.map((x) => (x === known ? { ...x, kind: 1, status: 'online' } : x));
+      }
+      friendsChanged();
+      resolve(null);
+    }, 300));
+  },
+  search_threads: ({ channelId, archived, offset }) => {
+    const all = THREADS.filter((v) => v.parent_id === channelId && !!v.thread.archived === !!archived);
+    const page = all.slice(offset, offset + 25);
+    const firstMessages = {};
+    for (const v of page) if (v.parent_id === FORUM) firstMessages[v.id] = starterOf(v);
+    return new Promise((resolve) => setTimeout(() => resolve({ threads: page, first_messages: firstMessages, has_more: offset + 25 < all.length, total: all.length }), 150));
+  },
+  open_thread: ({ threadId }) => {
+    const v = THREADS.find((x) => x.id === threadId);
+    return v ? { guild_id: G1, channel: v } : fail(t('core.error.unknownChannel'));
+  },
+  set_thread_joined: ({ threadId, join }) => {
+    const v = THREADS.find((x) => x.id === threadId);
+    if (!v) return fail(t('core.error.unknownChannel'));
+    v.thread = { ...v.thread, joined: !!join };
+    putThread(v);
+    return new Promise((resolve) => setTimeout(() => resolve(v), 120));
+  },
+  create_thread: ({ channelId, messageId, name }) => {
+    const title = String(name || '').trim();
+    if (!title) return fail(t('core.error.badThreadName'));
+    const v = threadView(sf(), title.slice(0, 100), channelId, { joined: true, owner_id: ME.id, message_count: 0, member_count: 1, last_message_id: null });
+    THREADS.push(v);
+    store.set(v.id, []);
+    if (messageId) {
+      const m = channelMessages(channelId).find((x) => x.id === messageId);
+      if (m) {
+        m.thread = { id: v.id, name: v.name, message_count: 0, thread_metadata: { archived: false } };
+        emit('rf:message_update', { ...m }, 100);
+      }
+    }
+    putThread(v);
+    return new Promise((resolve) => setTimeout(() => resolve(v), 150));
+  },
+  create_forum_post: ({ channelId, name, content, tags }) => {
+    const title = String(name || '').trim();
+    if (!title) return fail(t('core.error.badThreadName'));
+    if (!String(content || '').trim()) return fail(t('core.error.emptyMessage'));
+    const v = threadView(sf(), title.slice(0, 100), channelId, { joined: true, owner_id: ME.id, message_count: 1, member_count: 1, applied_tags: tags || [] });
+    THREADS.push(v);
+    store.set(v.id, [msg(v.id, ME, content, 0)]);
+    putThread(v);
+    return new Promise((resolve) => setTimeout(() => resolve(v), 150));
+  },
+  open_member_list: ({ guildId, channelId, ranges }) => {
+    if (!guilds.some((g) => g.id === guildId)) return fail(t('core.error.noAccess'));
+    const fresh = !memberList || memberList.channelId !== channelId;
+    memberList = { guildId, channelId, ranges };
+    emit('rf:member_list', memberListView(true), fresh ? 250 : 80);
+    return fresh ? memberListView(false) : null;
+  },
+  close_member_list: () => {
+    memberList = null;
+    return null;
+  },
   check_proxy: () => (settings.proxyMode === 'off'
     ? fail(t('core.proxy.notActive'))
     : new Promise((resolve) => setTimeout(() => resolve({ isTor: settings.proxyMode !== 'custom', ip: '185.220.101.7' }), 600))),
@@ -525,7 +748,8 @@ window.__TAURI__ = {
       const fn = handlers[cmd];
       if (!fn) return Promise.reject(`Unbekannter Befehl ${cmd}`);
       try {
-        return Promise.resolve(fn(args));
+        // Wie bei Tauri: eine Kopie (JSON), nie dieselben Objekte
+        return Promise.resolve(fn(args)).then((r) => (r === undefined || r === null ? r : JSON.parse(JSON.stringify(r))));
       } catch (err) {
         return Promise.reject(String(err));
       }

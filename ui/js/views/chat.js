@@ -66,7 +66,31 @@ export function createChat(app) {
   const backBtn = h('button.icon-btn.back', { type: 'button', title: t('common.back'), 'aria-label': t('common.back'), onClick: () => app.onBack() }, icon('back'));
   const searchBtn = h('button.icon-btn', { type: 'button', title: t('search.title'), 'aria-label': t('search.title'), onClick: () => openSearch() }, icon('search'));
   const pinsBtn = h('button.icon-btn', { type: 'button', title: t('pins.title'), 'aria-label': t('pins.title'), onClick: () => openPins() }, icon('pin'));
-  const head = h('header.chat-head', null, backBtn, titleEl, topicEl, h('div.head-actions', null, searchBtn, pinsBtn));
+  const threadsBtn = h('button.icon-btn.threads-btn', {
+    type: 'button', title: t('threads.title'), 'aria-label': t('threads.title'), hidden: true,
+    onClick: () => channel && app.openThreads && app.openThreads(channel),
+  }, icon('thread'));
+  const joinBtn = h('button.btn.small.ghost.join-btn', {
+    type: 'button', hidden: true,
+    onClick: async () => {
+      if (!channel || !channel.thread || !app.setThreadJoined) return;
+      joinBtn.disabled = true;
+      try {
+        await app.setThreadJoined(channel, !channel.thread.joined);
+      } finally {
+        joinBtn.disabled = false;
+      }
+    },
+  });
+  const membersBtn = h('button.icon-btn.members-btn', {
+    type: 'button',
+    title: t('members.toggle'),
+    'aria-label': t('members.toggle'),
+    'aria-pressed': 'false',
+    hidden: true,
+    onClick: () => app.toggleMembers && app.toggleMembers(),
+  }, icon('people'));
+  const head = h('header.chat-head', null, backBtn, titleEl, topicEl, h('div.head-actions', null, joinBtn, threadsBtn, searchBtn, pinsBtn, membersBtn));
   const banner = h('div.conn-banner', { hidden: true, role: 'status' });
   const inner = h('div.messages-inner');
   const scroller = h('div.messages', { tabindex: '-1' }, inner);
@@ -295,6 +319,14 @@ export function createChat(app) {
     const textual = channel.isDm || TEXT_KINDS.includes(channel.kind);
     searchBtn.hidden = !textual;
     pinsBtn.hidden = !textual;
+    threadsBtn.hidden = channel.isDm || !(channel.kind === 0 || channel.kind === 5) || !app.openThreads;
+    joinBtn.hidden = !channel.thread;
+    if (channel.thread) {
+      const label = t(channel.thread.joined ? 'threads.leave' : 'threads.join');
+      joinBtn.replaceChildren(icon(channel.thread.joined ? 'logout' : 'join'), h('span', { text: label }));
+      joinBtn.title = label;
+      joinBtn.setAttribute('aria-label', label);
+    }
     if (channel.isDm) {
       const first = channel.recipients[0];
       titleEl.append(
@@ -306,8 +338,18 @@ export function createChat(app) {
         topicEl.textContent = tn('sidebar.members', channel.recipients.length + 1);
         topicEl.hidden = false;
       }
+    } else if (channel.thread) {
+      // Thread: Kopf zeigt den Kanal bzw. das Forum, zu dem er gehört
+      titleEl.append(channelIcon(channel.kind), h('span', { text: channel.name }));
+      const parent = store.channel(channel.parent_id);
+      if (parent) {
+        topicEl.textContent = t('threads.inChannel', { name: parent.name });
+        topicEl.title = t('threads.backTo', { name: parent.name });
+        topicEl.hidden = false;
+      }
     } else {
       titleEl.append(channelIcon(channel.kind), h('span', { text: channel.name }));
+      topicEl.title = t('chat.showTopic');
       if (channel.topic) {
         topicEl.textContent = plainPreview(channel.topic, markdownContext({}), 300);
         topicEl.hidden = false;
@@ -316,6 +358,10 @@ export function createChat(app) {
   }
 
   function showTopic() {
+    if (channel && channel.thread) {
+      app.openChannel(channel.parent_id);
+      return;
+    }
     if (!channel || !channel.topic) return;
     modal({
       title: `#${channel.name}`,
@@ -351,7 +397,8 @@ export function createChat(app) {
     const c = store.channel(channelId);
     if (!c) return;
     const changed = !channel || c.can_send !== channel.can_send || c.can_attach !== channel.can_attach
-      || c.can_react !== channel.can_react || c.can_manage_messages !== channel.can_manage_messages;
+      || c.can_react !== channel.can_react || c.can_manage_messages !== channel.can_manage_messages
+      || (!!c.thread && !!channel.thread && c.thread.archived !== channel.thread.archived);
     channel = c;
     renderHeader();
     if (changed) {
@@ -373,6 +420,7 @@ export function createChat(app) {
       onJumpTo: (id) => jumpTo(id),
       onRetry: (m) => retry(m),
       onDiscard: (m) => discard(m),
+      onOpenThread: app.openThread ? (id) => app.openThread(id) : null,
     };
   }
 
@@ -394,6 +442,13 @@ export function createChat(app) {
         c.kind === 3 ? avatarEl(groupIconUrl(c, 128), c.name, c.id) : avatarEl(userAvatarUrl(first, 128), c.name, first ? first.id : c.id),
         h('h2', { text: c.name }),
         h('p', { text: c.kind === 3 ? t('chat.groupStart') : t('chat.dmStart', { name: c.name }) }));
+    }
+    if (c.thread) {
+      const parent = store.channel(c.parent_id);
+      return h('div.chat-start', null,
+        h('div.big', null, channelIcon(c.kind)),
+        h('h2', { text: c.name }),
+        h('p', { text: parent ? t('threads.start', { name: parent.name }) : t('threads.startPlain') }));
     }
     return h('div.chat-start', null,
       h('div.big', null, channelIcon(c.kind)),
@@ -783,6 +838,11 @@ export function createChat(app) {
       if (canPin() && !isSystem(m)) {
         items.push({ label: t(m.pinned ? 'pins.unpin' : 'pins.pin'), icon: 'pin', action: () => setPinned(m, !m.pinned).catch(() => {}) });
       }
+      if (m.thread && m.thread.id && app.openThread) {
+        items.push({ label: t('threads.open'), icon: 'thread', action: () => app.openThread(m.thread.id) });
+      } else if (channel && channel.can_create_threads && !channel.thread && !isSystem(m) && app.createThread) {
+        items.push({ label: t('threads.create'), icon: 'thread', action: () => app.createThread(channel, m) });
+      }
       if (isOwn(m) || canManage()) items.push({ label: t('common.delete'), icon: 'trash', danger: true, action: () => deleteMsg(m) });
     }
     if (!items.length) return;
@@ -973,11 +1033,14 @@ export function createChat(app) {
     composerEl.replaceChildren(typingEl);
     if (!channel) return;
     if (!canSend()) {
+      const locked = channel.thread && channel.thread.locked;
       composerEl.append(h('div.composer-locked', null, icon('lock'),
-        h('span', { text: t(channel.isDm ? 'chat.cannotSendDm' : 'chat.cannotSend') })));
+        h('span', { text: t(locked ? 'threads.locked' : channel.isDm ? 'chat.cannotSendDm' : 'chat.cannotSend') })));
       return;
     }
-    textarea.placeholder = t(channel.isDm ? 'chat.placeholderDm' : 'chat.placeholder', { name: channel.name });
+    textarea.placeholder = channel.thread && channel.thread.archived
+      ? t('threads.placeholderArchived', { name: channel.name })
+      : t(channel.isDm ? 'chat.placeholderDm' : 'chat.placeholder', { name: channel.name });
     attachBtn.hidden = !canAttach();
     composerEl.append(box, counterEl);
     renderBar();
@@ -1608,6 +1671,23 @@ export function createChat(app) {
     onTyping,
     maybeAck,
     jumpTo,
+    /** Knopf für die Mitgliederliste: sichtbar? gedrückt? */
+    setMembersButton(visible, pressed) {
+      membersBtn.hidden = !visible;
+      membersBtn.setAttribute('aria-pressed', String(!!pressed));
+      membersBtn.classList.toggle('on', !!pressed);
+    },
+    /** Profilkarte für jemanden öffnen (z. B. aus der Mitgliederliste) */
+    showProfile(user, anchor, gid = null) {
+      openProfile({
+        user,
+        guildId: gid,
+        anchor,
+        onOpenDm: (id) => app.openDm(id),
+        onMention: canSend() && (!gid || gid === guildId()) ? (u) => insertMention(u) : null,
+        openChannel: (id) => app.openChannel(id),
+      });
+    },
     rerenderAll() {
       nodeCache = new WeakMap();
       renderHeader();

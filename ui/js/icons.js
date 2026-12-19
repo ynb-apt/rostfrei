@@ -39,6 +39,9 @@ const PATHS = {
   wifi: 'M2 8.5a15 15 0 0 1 20 0M5 12a10 10 0 0 1 14 0M8.5 15.5a5 5 0 0 1 7 0M12 19h.01',
   globe: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3 12h18M12 3c2.5 2.5 3.5 5.5 3.5 9s-1 6.5-3.5 9c-2.5-2.5-3.5-5.5-3.5-9s1-6.5 3.5-9z',
   key: 'M14.5 9.5a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0zM13 13l7 7M17 17l2-2M15 19l1.5-1.5',
+  message: 'M20.5 12a8.5 8.5 0 0 1-12.3 7.6L3.5 21l1.4-4.6A8.5 8.5 0 1 1 20.5 12z',
+  userPlus: 'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20a6.5 6.5 0 0 1 13 0M19 8v6M16 11h6',
+  crown: 'M4 17 3 7l5 4 4-6 4 6 5-4-1 10zM5 20h14',
 };
 
 const NS = 'http://www.w3.org/2000/svg';
@@ -59,6 +62,9 @@ export function channelIcon(kind) {
     case 2: return icon('speaker');
     case 5: return icon('megaphone');
     case 13: return icon('stage');
+    case 10:
+    case 11:
+    case 12: return icon('thread');
     case 15:
     case 16: return icon('forum');
     default: return icon('hash');

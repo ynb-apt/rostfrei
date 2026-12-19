@@ -100,12 +100,22 @@ export function renderMessage(m, opts) {
 
   if (isSystem(m)) {
     const name = authorName(m, guildId);
+    const threadId = m.type === 18 && m.message_reference ? m.message_reference.channel_id : null;
     return h('div.msg.system', { dataset: { id: m.id } },
       h('div.sys-icon', null, icon(SYSTEM_ICONS[m.type] || 'join')),
       h('div.msg-body', null,
         h('div.system-line', null,
           h('span', { text: SYSTEM_TYPES[m.type](name, m) }),
+          threadId && opts.onOpenThread ? h('button.sys-link', { type: 'button', text: t('threads.open'), onClick: () => opts.onOpenThread(threadId) }) : null,
           h('time', { class: 'gutter', title: formatFull(date), text: ` ${formatMessageTime(date)}`, style: { fontSize: '.72rem', color: 'var(--text-3)' } }))));
+  }
+
+  // Erste Nachricht eines Threads: zeigt die Nachricht, aus der er entstand
+  if (m.type === 21 && m.referenced_message) {
+    const origin = { ...m.referenced_message, id: m.id, channel_id: m.channel_id, thread: null, reactions: m.reactions || [] };
+    const node = renderMessage(origin, { ...opts, grouped: false });
+    node.classList.add('starter');
+    return node;
   }
 
   const classes = ['msg'];
@@ -169,9 +179,22 @@ export function renderMessage(m, opts) {
   if (m.sticker_items && m.sticker_items.length) body.append(stickers(m.sticker_items));
   if (m.embeds && m.embeds.length && settingsRef.showEmbeds !== false) body.append(embeds(m.embeds, opts));
   if (m.reactions && m.reactions.length) body.append(reactions(m, opts));
+  if (m.thread && m.thread.id && opts.onOpenThread) body.append(threadCard(m.thread, opts));
 
   el.append(body);
   return el;
+}
+
+/** Karte unter einer Nachricht, aus der ein Thread entstand. */
+function threadCard(th, opts) {
+  const count = th.message_count != null ? th.message_count : th.total_message_sent;
+  const meta = th.thread_metadata || {};
+  return h('button.thread-card', { type: 'button', onClick: () => opts.onOpenThread(th.id) },
+    icon('thread'),
+    h('span.tc-text', null,
+      h('b', { text: th.name || t('threads.title') }),
+      h('small', { text: [count != null ? tn('threads.messages', count) : null, meta.archived ? t('threads.archived') : null].filter(Boolean).join(' · ') })),
+    h('span.tc-open', { text: t('threads.open') }));
 }
 
 /**

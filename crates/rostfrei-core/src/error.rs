@@ -73,6 +73,7 @@ impl Error {
             40005 | 40006 => tr("core.error.fileTooLarge"),
             10003 => tr("core.error.unknownChannel"),
             10008 => tr("core.error.unknownMessage"),
+            80004 => tr("core.error.unknownUsername"),
             _ => detail
                 .or_else(|| body["message"].as_str().map(str::to_string))
                 .unwrap_or_else(|| trf("core.error.discord", &[("status", &status)])),

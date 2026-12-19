@@ -9,8 +9,10 @@ mod events;
 mod features;
 mod media;
 mod network;
+mod social;
 mod state;
 mod storage;
+mod threads;
 mod web_login;
 
 use rostfrei_core::{ClientInfo, Http};
@@ -94,6 +96,17 @@ pub fn run() {
             features::get_emojis,
             features::search_members,
             features::vote_poll,
+            social::get_friends,
+            social::accept_friend,
+            social::remove_friend,
+            social::add_friend,
+            social::open_member_list,
+            social::close_member_list,
+            threads::search_threads,
+            threads::open_thread,
+            threads::set_thread_joined,
+            threads::create_thread,
+            threads::create_forum_post,
         ])
         .run(tauri::generate_context!())
         .expect("Rostfrei konnte nicht gestartet werden");

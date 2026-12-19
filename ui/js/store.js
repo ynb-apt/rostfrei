@@ -56,6 +56,8 @@ export const store = {
   members: new Map(),
   /** channelId → Map(userId → {name, until}) */
   typing: new Map(),
+  /** Freunde, Anfragen und Blockierte (FriendView aus dem Rust-Kern) */
+  friends: [],
 
   collapsed: new Set(loadJson('rf.collapsed', [])),
   lastChannel: loadJson('rf.lastChannel', {}),
@@ -85,6 +87,12 @@ export const store = {
 
   dm(id) {
     return this.dms.find((d) => d.id === id) || null;
+  },
+
+  /** Status eines Freundes (online, idle, dnd, offline) – sonst null. */
+  presenceOf(userId) {
+    const f = this.friends.find((x) => x.user.id === userId && x.kind === 1);
+    return f ? f.status : null;
   },
 
   /** Kanal (Server oder DM) nach ID suchen. */

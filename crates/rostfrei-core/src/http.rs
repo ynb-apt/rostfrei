@@ -187,13 +187,24 @@ impl Http {
     }
 
     async fn request(&self, method: Method, path: &str, body: Body<'_>) -> Result<Value> {
+        self.request_ctx(method, path, body, None).await
+    }
+
+    /// Wie [`Self::request`], mit `X-Context-Properties` (wo in Discords Client die
+    /// Aktion ausgelöst wurde) – so schickt es auch der offizielle Client mit.
+    async fn request_ctx(&self, method: Method, path: &str, body: Body<'_>, context: Option<&Value>) -> Result<Value> {
+        use base64::Engine as _;
         let url = format!("{API_BASE}{path}");
+        let context = context.map(|c| base64::engine::general_purpose::STANDARD.encode(c.to_string()));
         let mut attempt = 0u32;
         loop {
             attempt += 1;
             let mut req = self.client().request(method.clone(), &url).headers(self.identity());
             if let Some(token) = self.token() {
                 req = req.header(AUTHORIZATION, token);
+            }
+            if let Some(c) = &context {
+                req = req.header("X-Context-Properties", c);
             }
             req = match &body {
                 Body::None => req,
@@ -383,6 +394,106 @@ impl Http {
         check_id(user_id)?;
         let body = json!({ "recipients": [user_id] });
         self.request(Method::POST, "/users/@me/channels", Body::Json(&body)).await
+    }
+
+    // ---------------------------------------------------------------- Threads
+
+    /// Threads eines Kanals oder Beiträge eines Forums, neueste Aktivität zuerst.
+    /// Antwort: `{ threads, members, has_more, total_results, first_messages }`.
+    pub async fn search_threads(&self, channel_id: &str, archived: bool, offset: u32) -> Result<Value> {
+        check_id(channel_id)?;
+        let offset = offset.min(9975);
+        self.get(&format!(
+            "/channels/{channel_id}/threads/search?archived={archived}&sort_by=last_message_time&sort_order=desc&limit=25&offset={offset}"
+        ))
+        .await
+    }
+
+    pub async fn channel(&self, channel_id: &str) -> Result<Value> {
+        check_id(channel_id)?;
+        self.get(&format!("/channels/{channel_id}")).await
+    }
+
+    /// Einem Thread beitreten (`true`) oder ihn verlassen.
+    pub async fn set_thread_membership(&self, thread_id: &str, join: bool) -> Result<()> {
+        check_id(thread_id)?;
+        let method = if join { Method::PUT } else { Method::DELETE };
+        self.request(method, &format!("/channels/{thread_id}/thread-members/@me"), Body::None)
+            .await
+            .map(|_| ())
+    }
+
+    /// Thread zu einer Nachricht oder (ohne Nachricht) einen neuen öffentlichen Thread.
+    pub async fn create_thread(&self, channel_id: &str, message_id: Option<&str>, name: &str) -> Result<Value> {
+        check_id(channel_id)?;
+        let name = crate::threads::clean_name(name).ok_or_else(|| Error::Other(tr("core.error.badThreadName")))?;
+        match message_id {
+            Some(mid) => {
+                check_id(mid)?;
+                let body = json!({ "name": name, "auto_archive_duration": 1440 });
+                self.request(Method::POST, &format!("/channels/{channel_id}/messages/{mid}/threads"), Body::Json(&body))
+                    .await
+            }
+            None => {
+                let body = json!({ "name": name, "type": 11, "auto_archive_duration": 1440 });
+                self.request(Method::POST, &format!("/channels/{channel_id}/threads"), Body::Json(&body)).await
+            }
+        }
+    }
+
+    /// Neuer Beitrag in einem Forum: Titel, erste Nachricht und Tags.
+    pub async fn create_forum_post(&self, channel_id: &str, name: &str, content: &str, tags: &[String]) -> Result<Value> {
+        check_id(channel_id)?;
+        let name = crate::threads::clean_name(name).ok_or_else(|| Error::Other(tr("core.error.badThreadName")))?;
+        let content = content.trim();
+        if content.is_empty() {
+            return Err(Error::Other(tr("core.error.emptyMessage")));
+        }
+        for t in tags {
+            check_id(t)?;
+        }
+        let body = json!({
+            "name": name,
+            "auto_archive_duration": 1440,
+            "applied_tags": tags.iter().take(5).collect::<Vec<_>>(),
+            "message": { "content": content },
+        });
+        self.request(Method::POST, &format!("/channels/{channel_id}/threads"), Body::Json(&body)).await
+    }
+
+    // ---------------------------------------------------------------- Freunde
+
+    /// Nimmt eine Freundschaftsanfrage an.
+    pub async fn accept_friend(&self, user_id: &str) -> Result<()> {
+        check_id(user_id)?;
+        let ctx = json!({ "location": "Friends" });
+        self.request_ctx(Method::PUT, &format!("/users/@me/relationships/{user_id}"), Body::Json(&json!({})), Some(&ctx))
+            .await
+            .map(|_| ())
+    }
+
+    /// Entfernt eine Beziehung: Freund entfernen, Anfrage ablehnen oder
+    /// zurückziehen, Blockierung aufheben.
+    pub async fn remove_relationship(&self, user_id: &str) -> Result<()> {
+        check_id(user_id)?;
+        let ctx = json!({ "location": "Friends" });
+        self.request_ctx(Method::DELETE, &format!("/users/@me/relationships/{user_id}"), Body::None, Some(&ctx))
+            .await
+            .map(|_| ())
+    }
+
+    /// Schickt eine Freundschaftsanfrage an einen Benutzernamen.
+    pub async fn send_friend_request(&self, name: &str) -> Result<()> {
+        let (username, discriminator) =
+            crate::social::parse_friend_name(name).ok_or_else(|| Error::Other(tr("core.error.badUsername")))?;
+        let body = json!({ "username": username, "discriminator": discriminator });
+        let ctx = json!({ "location": "Add Friend" });
+        match self.request_ctx(Method::POST, "/users/@me/relationships", Body::Json(&body), Some(&ctx)).await {
+            Ok(_) => Ok(()),
+            // Captchas löst Rostfrei nicht – das geht nur in Discords eigener App
+            Err(Error::Api { code: -1, .. }) => Err(Error::Other(tr("core.error.friendCaptcha"))),
+            Err(e) => Err(e),
+        }
     }
 
     /// Stimme in einer Umfrage abgeben; leere Liste nimmt die Stimme zurück.

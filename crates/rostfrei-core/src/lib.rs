@@ -11,10 +11,13 @@ pub mod error;
 pub mod gateway;
 pub mod http;
 pub mod i18n;
+pub mod member_list;
 pub mod permissions;
 pub mod proxy;
 pub mod session;
 pub mod snowflake;
+pub mod social;
+pub mod threads;
 mod util;
 
 pub use client_info::ClientInfo;
