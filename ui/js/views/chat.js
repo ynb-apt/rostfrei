@@ -2,7 +2,7 @@
 
 import {
   h, clear, avatarEl, userAvatarUrl, groupIconUrl, makeNonce, compareIds, formatDay, isSameDay,
-  isTouch, debounce, copyText, fileToBase64, formatBytes, colorHex, emojiUrl,
+  isTouch, debounce, copyText, fileToBase64, formatBytes, colorHex, emojiUrl, appIconUrl,
 } from '../util.js';
 import { logoUrl } from '../appearance.js';
 import { icon, channelIcon } from '../icons.js';
@@ -10,12 +10,15 @@ import { api, errorText } from '../api.js';
 import { store, MAX_MESSAGES } from '../store.js';
 import { renderMessage, messageDate, canGroup, isSystem, authorName, markdownContext } from './messages.js';
 import { renderMarkdown, plainPreview } from '../markdown.js';
-import { menu, modal, confirmDialog, lightbox, toast } from './overlay.js';
+import { menu, modal, confirmDialog, lightbox, toast, popover } from './overlay.js';
 import { openProfile } from './profile.js';
 import { showPins, showSearch } from './panels.js';
 import { openEmojiPicker } from './emojipicker.js';
 import { createAutocomplete } from './autocomplete.js';
-import { loadEmoji, searchEmoji, searchCustom, serverEmoji, exactEmoji, emojiKey, rememberEmoji } from '../emoji.js';
+import { openAppModal } from './components.js';
+import { flattenCommands, searchCommands, contextCommands, createCommandForm } from './commands.js';
+import * as interactions from '../interactions.js';
+import { loadEmoji, searchEmoji, searchCustom, serverEmoji, exactEmoji, emojiKey, rememberEmoji, toned } from '../emoji.js';
 import { t, tn, tNodes } from '../i18n.js';
 
 const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🎉'];
@@ -23,6 +26,7 @@ const MAX_UPLOAD_TOTAL = 10 * 1024 * 1024;
 const MAX_FILES = 10;
 const TYPING_MS = 10_000;
 const PAGE = 50;
+const EPHEMERAL = 1 << 6;
 
 /** Vereinigt zwei Nachrichtenlisten (b gewinnt), sortiert nach ID. */
 function mergeLists(a, b) {
@@ -117,7 +121,7 @@ export function createChat(app) {
   const fileInput = h('input', { type: 'file', multiple: true, hidden: true });
   const attachBtn = h('button.icon-btn', { type: 'button', title: t('chat.attach'), 'aria-label': t('chat.attach'), onClick: () => fileInput.click() }, icon('clip'));
   const emojiBtn = h('button.icon-btn', { type: 'button', title: t('chat.emoji'), 'aria-label': t('chat.emoji'), onClick: () => composerEmoji() }, icon('smile'));
-  const sendBtn = h('button.icon-btn.send', { type: 'button', title: t('chat.send'), 'aria-label': t('chat.send'), disabled: true, onClick: () => submit() }, icon('send'));
+  const sendBtn = h('button.icon-btn.send', { type: 'button', title: t('chat.send'), 'aria-label': t('chat.send'), disabled: true, onClick: () => (cmdForm ? cmdForm.run() : submit()) }, icon('send'));
   const barEl = h('div.composer-bar', { hidden: true });
   const filesEl = h('div.composer-files', { hidden: true });
   const counterEl = h('div.composer-hint', { hidden: true });
@@ -165,6 +169,7 @@ export function createChat(app) {
     saveDraft();
     trimPrevious();
     ac.close();
+    exitCommand();
     channelId = cid;
     channel = c;
     mode = null;
@@ -421,6 +426,10 @@ export function createChat(app) {
       onRetry: (m) => retry(m),
       onDiscard: (m) => discard(m),
       onOpenThread: app.openThread ? (id) => app.openThread(id) : null,
+      onComponent: (m, c, values) => interactions.clickComponent(m, c, values),
+      componentState: (id) => interactions.messageState(id),
+      pickSources,
+      onDismiss: (m) => onMessageDelete(m.channel_id, [m.id]),
     };
   }
 
@@ -756,7 +765,8 @@ export function createChat(app) {
     const list = store.channelState(cid).list;
     let last = null;
     for (let i = list.length - 1; i >= 0; i--) {
-      if (!list[i].pending && !list[i].failed) {
+      // Nur-für-mich-Antworten von Apps gibt es auf Discords Servern nicht
+      if (!list[i].pending && !list[i].failed && !(list[i].flags & EPHEMERAL)) {
         last = list[i];
         break;
       }
@@ -843,7 +853,12 @@ export function createChat(app) {
       } else if (channel && channel.can_create_threads && !channel.thread && !isSystem(m) && app.createThread) {
         items.push({ label: t('threads.create'), icon: 'thread', action: () => app.createThread(channel, m) });
       }
-      if (isOwn(m) || canManage()) items.push({ label: t('common.delete'), icon: 'trash', danger: true, action: () => deleteMsg(m) });
+      if (canUseCommands() && !isSystem(m) && !(m.flags & EPHEMERAL)) {
+        // Noch nicht geladen: anzeigen, die Liste lädt dann
+        const known = interactions.cachedIndex(channel);
+        if (!known || contextCommands(known, 3).length) items.push({ label: t('apps.title'), icon: 'bot', action: () => appsMenu(m, anchor) });
+      }
+      if ((isOwn(m) || canManage()) && !(m.flags & EPHEMERAL)) items.push({ label: t('common.delete'), icon: 'trash', danger: true, action: () => deleteMsg(m) });
     }
     if (!items.length) return;
     if (node) node.classList.add('menu-open');
@@ -1033,6 +1048,7 @@ export function createChat(app) {
     composerEl.replaceChildren(typingEl);
     if (!channel) return;
     if (!canSend()) {
+      exitCommand();
       const locked = channel.thread && channel.thread.locked;
       composerEl.append(h('div.composer-locked', null, icon('lock'),
         h('span', { text: t(locked ? 'threads.locked' : channel.isDm ? 'chat.cannotSendDm' : 'chat.cannotSend') })));
@@ -1101,6 +1117,11 @@ export function createChat(app) {
   }
 
   function updateSendState() {
+    if (cmdForm) {
+      sendBtn.disabled = false;
+      counterEl.hidden = true;
+      return;
+    }
     const len = textarea.value.length;
     sendBtn.disabled = !(textarea.value.trim() || files.length || (mode && mode.type === 'edit'));
     counterEl.hidden = len < 1900;
@@ -1274,7 +1295,8 @@ export function createChat(app) {
   }
 
   function unicodeItem(e) {
-    return { key: e.char, emoji: true, label: `:${e.short}:`, icon: h('span.ac-emoji', { text: e.char }), text: e.char };
+    const char = toned(e);
+    return { key: e.char, emoji: true, label: `:${e.short}:`, icon: h('span.ac-emoji', { text: char }), text: char };
   }
 
   function customItem(e) {
@@ -1311,15 +1333,171 @@ export function createChat(app) {
     return u ? unicodeItem(u) : null;
   }
 
+  // ------------------------------------------------ Apps und Befehle
+  let cmdForm = null;
+  const rolesCache = new Map();
+
+  function canUseCommands() {
+    return !!channel && canSend() && (channel.isDm || !!channel.can_use_commands);
+  }
+
+  function appIconEl(app) {
+    return avatarEl(appIconUrl(app, 64), (app && app.name) || '?', (app && app.id) || '0', 'sm');
+  }
+
+  /** Quellen für Auswahllisten (Befehlsoptionen, Auswahlmenüs, Formulare). */
+  const pickSources = {
+    async users(query) {
+      const items = (await findMembers(query)).map((it) => ({ value: it.token.id, label: it.label, sub: it.sub, icon: it.icon }));
+      const me = store.me;
+      const q = query.toLowerCase();
+      if (me && !items.some((it) => it.value === me.id)
+        && (!q || [me.global_name, me.username].some((n) => n && n.toLowerCase().startsWith(q)))) {
+        items.push({ value: me.id, label: me.global_name || me.username, sub: me.username, icon: avatarEl(userAvatarUrl(me, 32), me.username, me.id, 'sm') });
+      }
+      return items;
+    },
+    async roles() {
+      const gid = guildId();
+      if (!gid) return [];
+      if (!rolesCache.has(gid)) rolesCache.set(gid, api.guildRoles(gid).catch(() => []));
+      return (await rolesCache.get(gid)).map((r) => ({ value: r.id, label: r.name, color: r.color, role: true, icon: icon('at') }));
+    },
+    channels(types) {
+      const gid = guildId();
+      if (!gid) return [];
+      const all = store.channels.get(gid) || [];
+      const categories = new Map(all.filter((c) => c.kind === 4).map((c) => [c.id, c.name]));
+      const wanted = Array.isArray(types) && types.length ? new Set(types) : null;
+      return all
+        .filter((c) => (wanted ? wanted.has(c.kind) : c.kind !== 4))
+        .map((c) => ({ value: c.id, label: c.name, sub: categories.get(c.parent_id) || '', icon: channelIcon(c.kind) }));
+    },
+  };
+
+  async function findCommands(query) {
+    if (!canUseCommands() || mode) return [];
+    const c = channel;
+    let index;
+    try {
+      index = await interactions.commandIndex(c);
+    } catch {
+      return [];
+    }
+    if (c !== channel) return [];
+    return searchCommands(flattenCommands(index), query).map((e) => ({
+      key: e.key,
+      label: `/${e.display}`,
+      sub: [e.description, e.app.name].filter(Boolean).join(' · '),
+      icon: appIconEl(e.app),
+      text: '',
+      command: e,
+    }));
+  }
+
+  /** Formular für einen gewählten Slash-Befehl im Eingabebereich. */
+  function enterCommand(e) {
+    exitCommand();
+    const cid = channelId;
+    const applicationId = e.command.application_id;
+    const form = createCommandForm({
+      entry: e,
+      sources: pickSources,
+      appIcon: appIconEl(e.app),
+      autocomplete: (options) => interactions.autocomplete({ channelId: cid, applicationId, command: e.command, options }),
+      onRun: async ({ options, files: uploads }) => {
+        // Wie beim Senden: zu den neuesten Nachrichten, damit die Antwort zu sehen ist
+        if (cid === channelId && store.channelState(cid).hasNewer) await jumpToPresent();
+        if (cid === channelId) {
+          stick = true;
+          scrollToBottom();
+        }
+        const r = await interactions.runCommand({ channelId: cid, applicationId, command: e.command, options, files: uploads });
+        if (r.ok && cmdForm === form) exitCommand(true);
+        return r;
+      },
+      onCancel: () => exitCommand(true),
+    });
+    cmdForm = form;
+    box.classList.add('cmd-mode');
+    box.insertBefore(form.el, box.querySelector('.composer-row'));
+    updateSendState();
+    form.focus();
+  }
+
+  function exitCommand(focus = false) {
+    if (!cmdForm) return;
+    cmdForm.el.remove();
+    cmdForm = null;
+    box.classList.remove('cmd-mode');
+    updateSendState();
+    if (focus) focusComposer();
+  }
+
+  /** Nachrichtenbefehle der Apps („Apps“ im Nachrichtenmenü). */
+  async function appsMenu(m, anchor) {
+    const c = channel;
+    const cid = channelId;
+    const pop = popover({ anchor, label: t('apps.title'), className: 'picker', placement: 'vertical' });
+    const list = h('div.pick-list', null, h('div.pick-empty', null, h('span.spinner.sm')));
+    pop.el.append(h('div.pick-head', null, h('b', { text: t('apps.title') })), list);
+    pop.reposition();
+    let index;
+    try {
+      index = await interactions.commandIndex(c);
+    } catch (err) {
+      list.replaceChildren(h('div.pick-empty', { text: errorText(err) }));
+      pop.reposition();
+      return;
+    }
+    const cmds = contextCommands(index, 3);
+    if (!cmds.length) {
+      list.replaceChildren(h('div.pick-empty', { text: t('apps.noMessageCommands') }));
+      pop.reposition();
+      return;
+    }
+    list.replaceChildren(...cmds.map((x) => h('button.pick-row', {
+      type: 'button',
+      onClick: async () => {
+        pop.close();
+        const r = await interactions.runCommand({ channelId: cid, applicationId: x.command.application_id, command: x.command, options: [], targetId: m.id });
+        if (!r.ok) toast(r.error || t('apps.failed'), 'error');
+      },
+    }, appIconEl(x.app), h('span.pick-text', null, h('span.pick-label', { text: x.display }), x.app.name ? h('small', { text: x.app.name }) : null))));
+    pop.reposition();
+    list.querySelector('.pick-row')?.focus();
+  }
+
+  interactions.onStateChange((cid, mid) => {
+    if (cid !== channelId) return;
+    const m = findMessage(mid);
+    if (m) rerender(m);
+  });
+
+  interactions.setModalHandler((data, { channelId: cid, applicationId }) => {
+    openAppModal(data, {
+      sources: pickSources,
+      markdown: markdownContext({}, opts(false)),
+      appIcon: appIconEl({ id: applicationId, ...(data.application || {}) }),
+      submit: (components, uploads) => interactions.submitModal({ channelId: cid, applicationId, modal: data, components, files: uploads }),
+    });
+  });
+
   const ac = createAutocomplete({
     textarea,
     host: box,
     sources: {
+      '/': { title: () => t('apps.commands'), min: 0, find: findCommands, startOnly: true },
       '@': { title: () => t('ac.members'), min: 0, find: findMembers },
       '#': { title: () => t('ac.channels'), min: 0, find: findChannels },
       ':': { title: () => t('ac.emoji'), min: 2, find: findEmoji, exact: exactEmojiItem },
     },
     onInsert: (item) => {
+      if (item.command) {
+        textarea.value = '';
+        enterCommand(item.command);
+        return;
+      }
       if (item.token) addToken(item.text, item.token);
       if (item.emoji) rememberEmoji(item.key);
       autosize();

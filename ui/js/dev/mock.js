@@ -55,7 +55,7 @@ const guilds = [
 const chan = (id, name, kind, parent_id, extra = {}) => ({
   id, name, kind, parent_id, topic: null, nsfw: false, can_send: true, can_attach: true, can_react: true,
   can_manage_messages: false, can_pin: false, unread: false, mentions: 0, muted: false, slowmode: 0,
-  can_create_threads: kind === 0 || kind === 15, ...extra,
+  can_create_threads: kind === 0 || kind === 15, can_use_commands: [0, 5, 10, 11, 12].includes(kind), ...extra,
 });
 
 // Threads und ein Forum in der Rostschmiede
@@ -197,6 +197,8 @@ function buildMessages(channelId) {
     if (channelId === '400000000000000013') {
       list.push(msg(channelId, LEA, L('Treffen am Samstag', 'Saturday meetup'), 8 * MIN, { type: 18, message_reference: { channel_id: '450000000000000001', guild_id: G1 } }));
     }
+    // #werkzeuge: Nachrichten eines Bots mit Knöpfen, Menü und neuen Komponenten
+    if (channelId === C_TOOLS) list.push(...botMessages(channelId));
     // #distros: offene Umfrage mit Mehrfachauswahl (noch nicht abgestimmt)
     if (channelId === '400000000000000102') {
       list.push(msg(channelId, LEA, '', 2 * MIN, {
@@ -267,6 +269,113 @@ function buildMessages(channelId) {
   }));
   list.push(msg(channelId, MARA, '🦀🦀🦀', 4 * MIN));
   return list;
+}
+
+// ------------------------------------------------------------ Apps und Bots
+const C_TOOLS = '400000000000000202';
+const APP = { id: BOT.id, name: 'Rostbot', icon: null, bot_id: BOT.id };
+const TRANSLATOR = { id: '600000000000000001', name: L('Übersetzer', 'Translator'), icon: null, bot_id: '600000000000000002' };
+const CITIES = ['Berlin', 'Bern', 'Bremen', 'Hamburg', 'München', 'Wien', 'Zürich', 'Köln', 'Leipzig', 'Dresden'];
+const ROLE_LIST = [
+  { id: '200000000000000001', name: 'Moderation', color: 0x4dabf7 },
+  { id: '200000000000000002', name: L('Mitglied', 'Member'), color: null },
+  { id: '200000000000000003', name: 'Rust', color: 0xe8590c },
+];
+const command = (id, name, description, options = [], extra = {}) => ({ id, application_id: APP.id, version: '700000000000000001', type: 1, name, description, options, ...extra });
+const GUILD_COMMANDS = [
+  command('700000000000000010', L('wetter', 'weather'), L('Zeigt das Wetter für einen Ort', 'Shows the weather for a place'), [
+    { type: 3, name: L('ort', 'place'), description: L('Stadt', 'City'), required: true, autocomplete: true },
+    { type: 3, name: L('einheit', 'unit'), description: L('Temperatur in', 'Temperature in'), choices: [{ name: 'Celsius', value: 'c' }, { name: 'Fahrenheit', value: 'f' }] },
+    { type: 5, name: L('morgen', 'tomorrow'), description: L('Vorhersage für morgen', "Tomorrow's forecast") },
+  ]),
+  command('700000000000000011', L('werkzeug', 'tool'), L('Werkzeuge finden', 'Find tools'), [
+    { type: 1, name: L('suchen', 'search'), description: L('Nach einem Werkzeug suchen', 'Search for a tool'), options: [{ type: 3, name: 'name', description: L('Name des Werkzeugs', 'Name of the tool'), required: true, max_length: 40 }] },
+    { type: 1, name: L('zufall', 'random'), description: L('Ein zufälliges Werkzeug', 'A random tool') },
+  ]),
+  command('700000000000000012', 'feedback', L('Schick uns Rückmeldung', 'Send us feedback')),
+  command('700000000000000013', L('würfeln', 'roll'), L('Würfelt eine Zahl', 'Rolls a number'), [
+    { type: 4, name: L('seiten', 'sides'), description: L('Seiten des Würfels', 'Sides of the die'), required: true, min_value: 2, max_value: 100 },
+    { type: 6, name: L('für', 'for'), description: L('Für wen gewürfelt wird', 'Who the roll is for') },
+    { type: 8, name: L('rolle', 'role'), description: L('Rolle erwähnen', 'Role to mention') },
+  ]),
+  command('700000000000000014', L('kaputt', 'broken'), L('Antwortet nie richtig (zum Testen)', 'Never answers properly (for testing)')),
+  { ...command('700000000000000015', L('Zusammenfassen', 'Summarize'), ''), type: 3 },
+];
+const USER_COMMANDS = [
+  { id: '700000000000000020', application_id: TRANSLATOR.id, version: '700000000000000002', type: 1, name: L('übersetzen', 'translate'), description: L('Text übersetzen', 'Translate text'), contexts: [0, 1, 2], options: [{ type: 3, name: 'text', description: 'Text', required: true }] },
+  { id: '700000000000000021', application_id: TRANSLATOR.id, version: '700000000000000002', type: 3, name: L('Übersetzen', 'Translate'), description: '', contexts: [0, 1, 2] },
+];
+
+function botMessages(channelId) {
+  return [
+    msg(channelId, BOT, L('**Abstimmung:** Welche Sprache nutzt ihr am liebsten für Werkzeuge?', '**Vote:** Which language do you prefer for tools?'), 30 * MIN, {
+      application_id: APP.id,
+      components: [
+        { type: 1, components: [
+          { type: 2, style: 1, label: 'Rust', custom_id: 'vote:rust', emoji: { name: '🦀' } },
+          { type: 2, style: 2, label: 'Go', custom_id: 'vote:go' },
+          { type: 2, style: 3, label: 'Python', custom_id: 'vote:py' },
+          { type: 2, style: 4, label: L('Kaputt', 'Broken'), custom_id: 'vote:fail' },
+          { type: 2, style: 5, label: L('Mehr erfahren', 'Learn more'), url: 'https://example.org/werkzeuge' },
+        ] },
+        { type: 1, components: [
+          { type: 3, custom_id: 'tools', placeholder: L('Lieblingswerkzeuge wählen', 'Pick favourite tools'), min_values: 1, max_values: 2, options: [
+            { label: 'ripgrep', value: 'rg', description: L('Schnell suchen', 'Fast search'), emoji: { name: '🔎' } },
+            { label: 'fd', value: 'fd', description: L('Dateien finden', 'Find files') },
+            { label: 'bat', value: 'bat', description: L('cat mit Farben', 'cat with colours') },
+          ] },
+        ] },
+      ],
+    }),
+    msg(channelId, BOT, '', 20 * MIN, {
+      application_id: APP.id,
+      flags: 1 << 15,
+      components: [{
+        type: 17, accent_color: 0xe8590c, components: [
+          { type: 10, content: L('## Werkzeug der Woche\nJede Woche stellen wir ein Werkzeug vor.', '## Tool of the week\nEvery week we present one tool.') },
+          { type: 9, components: [{ type: 10, content: L('**ripgrep** durchsucht Ordner rasend schnell und beachtet `.gitignore`.', '**ripgrep** searches folders blazingly fast and respects `.gitignore`.') }],
+            accessory: { type: 11, media: { url: THUMB, proxy_url: THUMB, width: 80, height: 80 }, description: 'ripgrep' } },
+          { type: 14, divider: true, spacing: 1 },
+          { type: 12, items: [{ media: { url: IMG, proxy_url: IMG, width: 640, height: 360, content_type: 'image/svg+xml' }, description: L('Bildschirmfoto', 'Screenshot') }] },
+          { type: 1, components: [{ type: 2, style: 2, label: L('Rückmeldung geben', 'Give feedback'), custom_id: 'feedback' }] },
+        ],
+      }],
+    }),
+  ];
+}
+
+const FEEDBACK_MODAL = () => ({
+  id: sf(), custom_id: 'feedback_form', title: L('Rückmeldung', 'Feedback'),
+  application: { id: APP.id, name: APP.name, icon: null },
+  components: [
+    { type: 10, id: 1, content: L('Danke, dass du dir Zeit nimmst!', 'Thanks for taking the time!') },
+    { type: 1, components: [{ type: 4, custom_id: 'title', style: 1, label: L('Betreff', 'Subject'), min_length: 3, max_length: 60, required: true }] },
+    { type: 18, id: 3, label: L('Nachricht', 'Message'), description: L('Was können wir besser machen?', 'What can we improve?'), component: { type: 4, custom_id: 'text', style: 2, required: false, max_length: 1000 } },
+    { type: 18, id: 4, label: L('Bereich', 'Area'), component: { type: 3, custom_id: 'area', options: [{ label: L('Befehle', 'Commands'), value: 'cmd' }, { label: L('Abstimmungen', 'Votes'), value: 'vote' }] } },
+    { type: 18, id: 5, label: L('Antwort per DM', 'Reply by DM'), component: { type: 23, custom_id: 'dm', default: false } },
+  ],
+});
+
+/** Antwort einer App, sichtbar nur für mich (wird nicht gespeichert). */
+function ephemeral(channelId, content, extra = {}) {
+  emit('rf:message_create', msg(channelId, BOT, content, 0, { flags: 64, application_id: APP.id, guild_id: guildOf(channelId) || undefined, ...extra }), 350);
+}
+
+function interactionOk(nonce, delay = 250) {
+  emit('rf:interaction', { kind: 'create', id: sf(), nonce }, delay - 100);
+  emit('rf:interaction', { kind: 'success', id: sf(), nonce }, delay);
+}
+
+function commandIndexFor(channelId) {
+  const gid = guildOf(channelId);
+  const commands = [...USER_COMMANDS];
+  const applications = [TRANSLATOR];
+  if (gid === G3) {
+    commands.unshift(...GUILD_COMMANDS);
+    applications.unshift(APP);
+  }
+  commands.sort((a, b) => a.name.localeCompare(b.name));
+  return { applications, commands };
 }
 
 function threadMessages(view) {
@@ -734,6 +843,91 @@ const handlers = {
   check_proxy: () => (settings.proxyMode === 'off'
     ? fail(t('core.proxy.notActive'))
     : new Promise((resolve) => setTimeout(() => resolve({ isTor: settings.proxyMode !== 'custom', ip: '185.220.101.7' }), 600))),
+  command_index: ({ channelId }) => new Promise((resolve) => setTimeout(() => resolve(commandIndexFor(channelId)), 120)),
+  guild_roles: () => ROLE_LIST,
+  run_command: ({ channelId, applicationId, command: c, options, targetId, nonce }) => {
+    const leaf = (opts) => (opts || []).reduce((o, x) => (x.options ? { ...o, sub: x.name, ...leaf(x.options) } : { ...o, [x.name]: x.value }), {});
+    const values = leaf(options);
+    const me = { id: sf(), type: 2, user: ME, name: c.name };
+    if (c.id === '700000000000000014') {
+      emit('rf:interaction', { kind: 'failure', id: sf(), nonce, reason_code: 1 }, 300);
+      return null;
+    }
+    interactionOk(nonce);
+    if (c.id === '700000000000000012') {
+      emit('rf:modal', { ...FEEDBACK_MODAL(), nonce, channel_id: channelId }, 300);
+      return null;
+    }
+    if (applicationId === TRANSLATOR.id) {
+      const source = targetId ? (channelMessages(channelId).find((m) => m.id === targetId) || {}).content : values.text;
+      ephemeral(channelId, `🌐 ${L('Übersetzung', 'Translation')}: _${source || '…'}_`, { author: { ...user(TRANSLATOR.bot_id, 'uebersetzer', TRANSLATOR.name, true) }, rf_name: TRANSLATOR.name, application_id: TRANSLATOR.id });
+      return null;
+    }
+    if (c.type === 3) {
+      ephemeral(channelId, L('Zusammenfassung: Es ging um Werkzeuge. 🛠️', 'Summary: it was about tools. 🛠️'));
+      return null;
+    }
+    if (c.id === '700000000000000011') {
+      const full = `${c.name} ${values.sub}`;
+      ephemeral(channelId, values.sub === L('zufall', 'random') ? L('Wie wäre es mit **fd**?', 'How about **fd**?') : L(`Gefunden: **${values.name}**`, `Found: **${values.name}**`), { type: 20, interaction_metadata: { ...me, name: full }, interaction: { name: full, user: ME } });
+      return null;
+    }
+    // Sichtbare Antwort: erst „denkt nach“, dann das Ergebnis
+    const answer = msg(channelId, BOT, '', 0, { type: 20, flags: 128, application_id: APP.id, interaction_metadata: me, interaction: { name: c.name, user: ME } });
+    channelMessages(channelId).push(answer);
+    emit('rf:message_create', { ...answer }, 300);
+    setTimeout(() => {
+      if (c.id === '700000000000000013') {
+        const n = 1 + Math.floor(Math.random() * Number(values[L('seiten', 'sides')] || 6));
+        Object.assign(answer, { flags: 0, content: `🎲 ${n}${values[L('für', 'for')] ? ` – <@${values[L('für', 'for')]}>` : ''}`, rf_mention_names: Object.fromEntries(PEOPLE.map((u) => [u.id, u.global_name || u.username])) });
+      } else {
+        const place = values[L('ort', 'place')] || '?';
+        Object.assign(answer, { flags: 1 << 15, components: [{ type: 17, accent_color: 0x4dabf7, components: [
+          { type: 10, content: `### ${place}
+${values[L('morgen', 'tomorrow')] ? L('Morgen', 'Tomorrow') : L('Heute', 'Today')}: ☀️ ${values[L('einheit', 'unit')] === 'f' ? '72 °F' : '22 °C'}` },
+        ] }] });
+      }
+      emit('rf:message_update', { ...answer });
+    }, 1100);
+    return null;
+  },
+  command_autocomplete: ({ options, nonce }) => {
+    const find = (opts) => (opts || []).flatMap((x) => (x.options ? find(x.options) : [x])).find((x) => x.focused);
+    const q = String((find(options) || {}).value || '').toLowerCase();
+    emit('rf:autocomplete', { nonce, choices: CITIES.filter((c) => c.toLowerCase().startsWith(q)).map((c) => ({ name: c, value: c })) }, 120);
+    return null;
+  },
+  click_component: ({ channelId, messageId, customId, values, nonce }) => {
+    const m = channelMessages(channelId).find((x) => x.id === messageId);
+    if (customId === 'vote:fail') {
+      emit('rf:interaction', { kind: 'failure', id: sf(), nonce, reason_code: 1 }, 400);
+      return null;
+    }
+    interactionOk(nonce, 500);
+    if (customId === 'feedback') {
+      emit('rf:modal', { ...FEEDBACK_MODAL(), nonce, channel_id: channelId }, 550);
+    } else if (customId.startsWith('vote:')) {
+      ephemeral(channelId, L(`Danke! Deine Stimme für **${customId.slice(5)}** ist gezählt.`, `Thanks! Your vote for **${customId.slice(5)}** was counted.`));
+    } else if (customId === 'tools' && m) {
+      const row = m.components[1].components[0];
+      for (const o of row.options) o.default = values.includes(o.value);
+      Object.assign(m, { content: L(`**Abstimmung:** … zuletzt gewählt: ${values.join(', ')}`, `**Vote:** … last picked: ${values.join(', ')}`), edited_timestamp: null });
+      emit('rf:message_update', JSON.parse(JSON.stringify(m)), 450);
+    }
+    return null;
+  },
+  submit_modal: ({ channelId, components, nonce }) => {
+    const flat = (list) => list.flatMap((c) => (c.components ? flat(c.components) : c.component ? [c.component] : [c]));
+    const fields = flat(components).filter((c) => c.custom_id);
+    const subject = (fields.find((f) => f.custom_id === 'title') || {}).value || '';
+    if (/fehler|error/i.test(subject)) {
+      emit('rf:interaction', { kind: 'failure', id: sf(), nonce, reason_code: 2 }, 300);
+      return null;
+    }
+    interactionOk(nonce, 300);
+    ephemeral(channelId, L(`Danke für deine Rückmeldung „${subject}“!`, `Thanks for your feedback “${subject}”!`));
+    return null;
+  },
   open_external: ({ url }) => {
     console.info('[Vorschau] Würde im Browser öffnen:', url);
     return null;

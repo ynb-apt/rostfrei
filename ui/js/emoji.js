@@ -3,7 +3,11 @@
 import { api } from './api.js';
 
 const RECENT_KEY = 'rf.recentEmoji';
+const TONE_KEY = 'rf.skinTone';
 const MAX_RECENT = 32;
+const LIGHT = '\u{1F3FB}';
+/** Hautfarben-Modifikatoren; 0 = ohne (gelb) */
+export const SKIN_TONES = ['', '\u{1F3FB}', '\u{1F3FC}', '\u{1F3FD}', '\u{1F3FE}', '\u{1F3FF}'];
 
 /** Discord-Kurznamen der häufigsten Emoji (zusätzlich zu den englischen Unicode-Namen). */
 const ALIASES = {
@@ -26,11 +30,12 @@ let loading = null;
 
 /**
  * Lädt die Emoji-Liste einmal und liefert { groups, all }:
- * groups: [{ id, items: [entry] }], entry: { char, name, short, aliases, group }
+ * groups: [{ id, items: [entry] }], entry: { char, name, short, aliases, group, light }
+ * (light: Variante mit heller Haut, falls es Hautfarben gibt)
  */
 export function loadEmoji() {
   if (!loading) {
-    loading = import('./emoji-data.js').then(({ EMOJI_GROUPS }) => {
+    loading = import('./emoji-data.js').then(({ EMOJI_GROUPS, EMOJI_TONES }) => {
       const all = [];
       const groups = EMOJI_GROUPS.map((g) => ({
         id: g.id,
@@ -39,7 +44,7 @@ export function loadEmoji() {
           const char = line.slice(0, space);
           const name = line.slice(space + 1);
           const aliases = ALIASES[char] || [];
-          const entry = { char, name, aliases, short: aliases[0] || name.replace(/[\s-]+/g, '_'), group: g.id };
+          const entry = { char, name, aliases, short: aliases[0] || name.replace(/[\s-]+/g, '_'), group: g.id, light: EMOJI_TONES[char] || null };
           all.push(entry);
           return entry;
         }),
@@ -48,6 +53,30 @@ export function loadEmoji() {
     });
   }
   return loading;
+}
+
+/** Gewählte Hautfarbe (0–5) */
+export function skinTone() {
+  try {
+    const n = Number(localStorage.getItem(TONE_KEY));
+    return Number.isInteger(n) && n > 0 && n < SKIN_TONES.length ? n : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function setSkinTone(n) {
+  try {
+    if (n > 0 && n < SKIN_TONES.length) localStorage.setItem(TONE_KEY, String(n));
+    else localStorage.removeItem(TONE_KEY);
+  } catch {
+    /* Speicher voll – egal */
+  }
+}
+
+/** Zeichen eines Emoji in der Hautfarbe (falls es welche gibt) */
+export function toned(entry, tone = skinTone()) {
+  return tone && entry.light ? entry.light.replaceAll(LIGHT, SKIN_TONES[tone]) : entry.char;
 }
 
 /** Passt ein Emoji zu einer Suche? 0 = nein, kleiner = besser */

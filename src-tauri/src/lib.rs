@@ -7,6 +7,7 @@ mod auth;
 mod commands;
 mod events;
 mod features;
+mod interactions;
 mod media;
 mod network;
 mod social;
@@ -107,6 +108,12 @@ pub fn run() {
             threads::set_thread_joined,
             threads::create_thread,
             threads::create_forum_post,
+            interactions::command_index,
+            interactions::guild_roles,
+            interactions::run_command,
+            interactions::command_autocomplete,
+            interactions::click_component,
+            interactions::submit_modal,
         ])
         .run(tauri::generate_context!())
         .expect("Rostfrei konnte nicht gestartet werden");

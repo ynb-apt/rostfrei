@@ -52,8 +52,8 @@ Android: how to check that an APK is genuine is explained in
 - **Attach files** (up to 10 MB in total) – with the button, by pasting (Ctrl+V) or by drag and drop
 - **Discord Markdown**: bold, italic, underline, strikethrough, code, code blocks, quotes,
   spoilers, headings, lists, timestamps, mentions, server emojis
-- **Reactions** with an emoji picker (search, recently used, server emojis), replies, forwarded
-  messages, link previews, stickers
+- **Reactions** with an emoji picker (search, recently used, server emojis, skin tones), replies,
+  forwarded messages, link previews, stickers
 - **Polls**: vote, take your vote back, see the results
 - **Search** in a channel, a direct message or a whole server – and jump straight to a result
 - **Pinned messages**: view, pin and unpin
@@ -64,7 +64,10 @@ Android: how to check that an APK is genuine is explained in
   a page of its own
 - **Threads and forums**: open, follow and leave threads, start a thread from a message,
   browse active and archived threads, read forum posts with their tags and write new ones
-- **Suggestions while typing** for `@` members, `#` channels and `:` emojis
+- **Apps and bots**: slash commands with options and suggestions from the app, buttons, select
+  menus and forms in bot messages, the newer bot message layouts, message commands in the context
+  menu, and replies only you can see
+- **Suggestions while typing** for `@` members, `#` channels, `:` emojis and `/` commands
 - **Your status**: online, idle, do not disturb or invisible
 - **Unread markers** and mention counters; muted channels and servers are respected
 - See who is typing – your own typing is **not** sent by default
@@ -293,8 +296,8 @@ deleted locally when you sign out (the browser session stays valid).
 - Background push notifications on Android: notifications only arrive while Rostfrei is open,
   because Android freezes background apps after a short time. A solution without Google is
   planned, e.g. a foreground service or UnifiedPush.
-- Skin tones in the emoji picker (emoji search uses the English names)
-- Slash commands, server settings
+- Emoji search in your own language (it uses the English names)
+- Server settings; app activities (web pages inside Discord) and purchases inside apps
 
 ## Project structure
 

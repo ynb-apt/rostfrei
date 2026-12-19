@@ -171,6 +171,38 @@ fn on_dispatch(app: &AppHandle, name: &str, data: Value) {
                 }),
             );
         }
+        // Antworten auf eigene Interaktionen (nur an diese Gateway-Sitzung)
+        "INTERACTION_CREATE" | "INTERACTION_SUCCESS" | "INTERACTION_FAILURE" | "INTERACTION_IFRAME_MODAL_CREATE" => {
+            let kind = match name {
+                "INTERACTION_CREATE" => "create",
+                "INTERACTION_SUCCESS" => "success",
+                "INTERACTION_FAILURE" => "failure",
+                _ => "unsupported",
+            };
+            emit(app, "rf:interaction", json!({
+                "kind": kind,
+                "id": data["id"],
+                "nonce": data["nonce"],
+                "reason_code": data["reason_code"],
+            }));
+        }
+        "INTERACTION_MODAL_CREATE" => emit(app, "rf:modal", json!({
+            "id": data["id"],
+            "nonce": data["nonce"],
+            "channel_id": data["channel_id"],
+            "custom_id": data["custom_id"],
+            "title": data["title"],
+            "components": data["components"],
+            "application": {
+                "id": data["application"]["id"],
+                "name": data["application"]["name"],
+                "icon": data["application"]["icon"],
+            },
+        })),
+        "APPLICATION_COMMAND_AUTOCOMPLETE_RESPONSE" => {
+            emit(app, "rf:autocomplete", json!({"nonce": data["nonce"], "choices": data["choices"]}))
+        }
+        "GUILD_APPLICATION_COMMAND_INDEX_UPDATE" => emit(app, "rf:command_index", json!({"guild_id": data["guild_id"]})),
         "CHANNEL_PINS_UPDATE" => emit(app, "rf:pins_update", json!({"channel_id": data["channel_id"]})),
         "TYPING_START" => {
             let user_id = data["user_id"].as_str().unwrap_or_default().to_string();

@@ -172,17 +172,10 @@ pub struct FileArg {
     data: String,
 }
 
-#[tauri::command]
-pub async fn send_message(
-    state: State<'_, AppState>,
-    channel_id: String,
-    content: String,
-    nonce: Option<String>,
-    reply_to: Option<String>,
-    files: Option<Vec<FileArg>>,
-) -> CmdResult<Value> {
+/// Dateien aus der Oberfläche (Base64) für den Upload vorbereiten.
+pub fn decode_files(files: Vec<FileArg>) -> CmdResult<Vec<UploadFile>> {
     let mut uploads = Vec::new();
-    for f in files.unwrap_or_default() {
+    for f in files {
         let data = base64::engine::general_purpose::STANDARD
             .decode(f.data.as_bytes())
             .map_err(|_| trf("core.error.fileRead", &[("name", &f.name)]))?;
@@ -198,6 +191,19 @@ pub async fn send_message(
             data,
         });
     }
+    Ok(uploads)
+}
+
+#[tauri::command]
+pub async fn send_message(
+    state: State<'_, AppState>,
+    channel_id: String,
+    content: String,
+    nonce: Option<String>,
+    reply_to: Option<String>,
+    files: Option<Vec<FileArg>>,
+) -> CmdResult<Value> {
+    let uploads = decode_files(files.unwrap_or_default())?;
     let guild_id = lock(&state.session)
         .as_ref()
         .and_then(|s| s.guild_of_channel(&channel_id));

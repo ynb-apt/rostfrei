@@ -1,10 +1,11 @@
-// Autovervollständigung im Eingabefeld: @Mitglieder, #Kanäle und :Emoji:.
+// Autovervollständigung im Eingabefeld: /Befehle, @Mitglieder, #Kanäle und :Emoji:.
 //
 // sources[trigger] = {
 //   title,                 // Überschrift der Liste
 //   min,                   // Mindestlänge der Suche
 //   find(query) → items | Promise<items>,
 //   exact?(name) → item,   // nur „:“: „:name:“ fertig getippt → sofort ersetzen
+//   startOnly?,            // nur am Anfang der Nachricht (Slash-Befehle)
 // }
 // item = { key, label, sub?, icon?: Node, text, token?: { wire, id?, name? } }
 
@@ -13,6 +14,8 @@ import { h } from '../util.js';
 const MAX_ITEMS = 8;
 // Auslöser nur am Wortanfang (wie bei den Erwähnungs-Tokens)
 const TRIGGER_RE = /(^|[\s(\[{"'„“«])([@#:])([^\s@#:<>`]{0,32})$/u;
+// Slash-Befehle: „/“ ganz am Anfang, danach höchstens ein Wort
+const SLASH_RE = /^\/([^\s/]{0,32})$/u;
 const CLOSED_EMOJI_RE = /(^|[\s(\[{"'„“«]):([\w+-]{2,32}):$/u;
 
 export function createAutocomplete({ textarea, host, sources, onInsert }) {
@@ -108,12 +111,14 @@ export function createAutocomplete({ textarea, host, sources, onInsert }) {
       }
     }
 
-    const m = TRIGGER_RE.exec(before);
+    const slash = sources['/'] && textarea.value.indexOf('\n') === -1 ? SLASH_RE.exec(before) : null;
+    const m = slash ? [slash[0], '', '/', slash[1]] : TRIGGER_RE.exec(before);
     const src = m && sources[m[2]];
     if (!src || m[3].length < (src.min || 0)) return close();
     const trigger = m[2];
     const query = m[3];
     const start = pos - query.length - 1;
+    if (src.startOnly && start !== 0) return close();
     if (state && state.trigger === trigger && state.query === query && state.start === start) return;
     const prevKey = state && state.trigger === trigger && state.items[state.index] ? state.items[state.index].key : null;
     state = { trigger, query, start, items: state && state.trigger === trigger ? state.items : [], index: 0 };

@@ -8,8 +8,14 @@ import { icon } from '../icons.js';
 import { renderMarkdown, isEmojiOnly, plainPreview } from '../markdown.js';
 import { store } from '../store.js';
 import { t, tn, formatPercent } from '../i18n.js';
+import { renderComponents, componentText, hasComponents } from './components.js';
 
 const GROUP_WINDOW_MS = 7 * 60 * 1000;
+/** Nachrichten-Flags von Apps */
+const EPHEMERAL = 1 << 6;
+const LOADING = 1 << 7;
+/** Antworten auf Befehle (Slash- bzw. Kontextmenü-Befehl) */
+const COMMAND_TYPES = new Set([20, 23]);
 const IMAGE_EXT = /\.(png|jpe?g|gif|webp|avif|bmp)$/i;
 const VIDEO_EXT = /\.(mp4|webm|mov|m4v)$/i;
 const AUDIO_EXT = /\.(mp3|ogg|oga|wav|flac|m4a|opus)$/i;
@@ -45,8 +51,10 @@ export function isSystem(m) {
 /** Darf `m` optisch an `prev` angehängt werden (gleicher Autor, kurz danach)? */
 export function canGroup(prev, m) {
   if (!prev || isSystem(prev) || isSystem(m)) return false;
-  if (m.type === 19 || (m.message_reference && m.referenced_message !== undefined && m.message_reference.type !== 1)) return false;
+  if (m.type === 19 || COMMAND_TYPES.has(m.type) || (m.message_reference && m.referenced_message !== undefined && m.message_reference.type !== 1)) return false;
   if (!prev.author || !m.author || prev.author.id !== m.author.id) return false;
+  // Antworten von Apps (sichtbar oder nur für mich) stehen für sich
+  if (m.interaction_metadata || ((prev.flags || 0) & EPHEMERAL) !== ((m.flags || 0) & EPHEMERAL)) return false;
   if ((prev.webhook_id || m.webhook_id) && prev.author.username !== m.author.username) return false;
   if (prev.failed) return false;
   const a = messageDate(prev);
@@ -135,7 +143,9 @@ export function renderMessage(m, opts) {
 
   if (!grouped) {
     const ref = m.message_reference;
+    const meta = m.interaction_metadata || m.interaction;
     if (ref && ref.type !== 1 && m.referenced_message !== undefined) body.append(replyRef(m.referenced_message, guildId, opts));
+    else if (COMMAND_TYPES.has(m.type) && meta && meta.user) body.append(commandRef(m, meta));
     const color = authorColor(m, guildId);
     const author = h('span.author', { text: authorName(m, guildId), dataset: { uid: m.author ? m.author.id : '' } });
     if (color) author.style.color = color;
@@ -178,8 +188,16 @@ export function renderMessage(m, opts) {
   if (m.attachments && m.attachments.length) body.append(attachments(m.attachments));
   if (m.sticker_items && m.sticker_items.length) body.append(stickers(m.sticker_items));
   if (m.embeds && m.embeds.length && settingsRef.showEmbeds !== false) body.append(embeds(m.embeds, opts));
+  if (hasComponents(m)) body.append(renderComponents(m, componentContext(m, ctx, opts)));
+  if ((m.flags & LOADING) && !m.content && !hasComponents(m) && !(m.embeds && m.embeds.length)) {
+    body.append(h('div.thinking', null, h('span.dots', null, h('i'), h('i'), h('i')), h('span', { text: t('apps.thinking', { name: authorName(m, guildId) }) })));
+  }
   if (m.reactions && m.reactions.length) body.append(reactions(m, opts));
   if (m.thread && m.thread.id && opts.onOpenThread) body.append(threadCard(m.thread, opts));
+  if (m.flags & EPHEMERAL) {
+    body.append(h('div.ephemeral-note', null, icon('eye'), h('span', { text: t('apps.onlyYou') }),
+      opts.onDismiss ? h('button.link-btn', { type: 'button', text: t('apps.dismiss'), onClick: () => opts.onDismiss(m) }) : null));
+  }
 
   el.append(body);
   return el;
@@ -197,6 +215,36 @@ function threadCard(th, opts) {
     h('span.tc-open', { text: t('threads.open') }));
 }
 
+/** „Name hat /befehl benutzt“ über der Antwort einer App. */
+function commandRef(m, meta) {
+  const u = meta.user;
+  const who = (u.global_name || u.username || '').trim() || t('core.someone');
+  const name = meta.name || (m.interaction && m.interaction.name) || '';
+  const contextMenu = m.type === 23 || meta.command_type === 2 || meta.command_type === 3;
+  const text = !name ? t('apps.usedApp', { name: who })
+    : t('apps.usedCommand', { name: who, command: contextMenu ? name : `/${name}` });
+  return h('div.reply-ref.cmd-ref', null,
+    avatarEl(userAvatarUrl(u, 32), who, u.id, 'xs'),
+    h('span.rtext', { text }));
+}
+
+function componentContext(m, markdown, opts) {
+  return {
+    markdown,
+    state: opts.componentState ? opts.componentState(m.id) : null,
+    disabled: !!(m.pending || m.failed || !opts.onComponent),
+    onButton: (c) => opts.onComponent && opts.onComponent(m, c, null),
+    onSelect: (c, values) => opts.onComponent && opts.onComponent(m, c, values),
+    sources: opts.pickSources || null,
+    helpers: { mediaGate, fitSize, fileCard },
+  };
+}
+
+/** Kurztext einer Nachricht, die nur aus Komponenten besteht. */
+function componentPreview(m) {
+  return hasComponents(m) ? componentText(m.components).join(' ') : '';
+}
+
 /**
  * Kompakte Nachricht für Listen (Suche, Angepinnt): ohne Aktionen, mit „Springen“.
  * opts: { guildId, channelLabel, onJump(m), extra: Element (z. B. Lösen-Knopf) }
@@ -204,7 +252,8 @@ function threadCard(th, opts) {
 export function renderPreview(m, { guildId = null, channelLabel = null, onJump = null, extra = null } = {}) {
   const date = messageDate(m);
   const content = h('div.content');
-  if (m.content) content.append(renderMarkdown(m.content, markdownContext(m)));
+  const text = m.content || componentPreview(m);
+  if (text) content.append(renderMarkdown(text, markdownContext(m)));
   const notes = [];
   if (m.attachments && m.attachments.length) notes.push(tn('search.attachments', m.attachments.length));
   if (m.poll) notes.push(`📊 ${(m.poll.question && m.poll.question.text) || t('messages.poll')}`);
@@ -220,7 +269,7 @@ export function renderPreview(m, { guildId = null, channelLabel = null, onJump =
         name,
         channelLabel ? h('span.pv-channel', null, icon('hash'), h('span', { text: channelLabel })) : null,
         h('time', { datetime: date.toISOString(), title: formatFull(date), text: formatMessageTime(date) })),
-      m.content ? content : null,
+      text ? content : null,
       notes.length ? h('div.pv-notes', { text: notes.join(' · ') }) : null),
     h('div.pv-actions', null,
       extra,
@@ -231,7 +280,7 @@ function replyRef(ref, guildId, opts) {
   if (!ref) {
     return h('div.reply-ref', null, h('span.rtext', { text: t('messages.replyDeleted') }));
   }
-  let text = plainPreview(ref.content, markdownContext(ref), 140);
+  let text = plainPreview(ref.content || componentPreview(ref), markdownContext(ref), 140);
   if (!text) text = ref.attachments && ref.attachments.length ? t('messages.attachment') : (ref.embeds && ref.embeds.length ? t('messages.embeds') : '…');
   const name = h('span.rname', { text: authorName(ref, guildId) });
   const color = authorColor(ref, guildId);

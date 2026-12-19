@@ -7,6 +7,7 @@ import { popover } from './overlay.js';
 import { t } from '../i18n.js';
 import {
   loadEmoji, searchEmoji, searchCustom, recentEmoji, rememberEmoji, serverEmoji, parseEmojiText, emojiKey, parseKey,
+  SKIN_TONES, skinTone, setSkinTone, toned,
 } from '../emoji.js';
 
 const GROUP_ICONS = {
@@ -14,16 +15,22 @@ const GROUP_ICONS = {
   activities: '⚽', objects: '💡', symbols: '💜', flags: '🏳️',
 };
 const DEFAULT_RECENT = ['👍', '❤️', '😂', '😮', '😢', '🎉', '🔥', '👀'];
+const TONE_HAND = '\u270B';
+const TONE_LABELS = ['toneDefault', 'toneLight', 'toneMediumLight', 'toneMedium', 'toneMediumDark', 'toneDark'];
 
 // Die Unicode-Abschnitte werden nur einmal gebaut (knapp 1900 Knöpfe) und wiederverwendet.
 let unicodeCache = null;
 
-function emojiButton(key, label, content) {
-  return h('button.ep-emoji', { type: 'button', tabindex: '-1', 'data-key': key, title: label, 'aria-label': label }, content);
+/** key: für „zuletzt benutzt“; char: einzufügendes Zeichen (mit Hautfarbe), falls anders */
+function emojiButton(key, label, content, char = null) {
+  return h('button.ep-emoji', {
+    type: 'button', tabindex: '-1', 'data-key': key, title: label, 'aria-label': label, dataset: char ? { char } : undefined,
+  }, content);
 }
 
-function unicodeButton(e) {
-  return emojiButton(e.char, `:${e.short}:`, e.char);
+function unicodeButton(e, tone) {
+  const char = toned(e, tone);
+  return emojiButton(e.char, `:${e.short}:`, char, char !== e.char ? char : null);
 }
 
 function customButton(e) {
@@ -37,12 +44,13 @@ function section(id, label, buttons) {
     h('div.ep-grid', { role: 'group', 'aria-label': label }, buttons));
 }
 
-function unicodeSections(groups) {
+function unicodeSections(groups, tone) {
   const lang = document.documentElement.lang;
-  if (!unicodeCache || unicodeCache.lang !== lang) {
+  if (!unicodeCache || unicodeCache.lang !== lang || unicodeCache.tone !== tone) {
     unicodeCache = {
       lang,
-      sections: groups.map((g) => section(g.id, t(`emoji.${g.id}`), g.items.map(unicodeButton))),
+      tone,
+      sections: groups.map((g) => section(g.id, t(`emoji.${g.id}`), g.items.map((e) => unicodeButton(e, tone)))),
     };
   }
   for (const s of unicodeCache.sections) s.hidden = false;
@@ -66,12 +74,66 @@ export function openEmojiPicker({ anchor = null, guildId = null, onPick, onClose
   const previewName = h('span.ep-name');
   const foot = h('div.ep-foot', null, previewIcon, previewName);
   const pop = popover({ anchor, label, className: 'emoji-picker', placement: 'vertical', onClose });
-  pop.el.append(h('div.ep-top', null, search), tabs, body, foot);
+  let tone = skinTone();
+
+  // Hautfarbe: Knopf neben der Suche, klappt die sechs Töne auf
+  const toneBtn = h('button.ep-tone-btn', {
+    type: 'button', title: t('emoji.skinTone'), 'aria-label': t('emoji.skinTone'), 'aria-expanded': 'false',
+    onClick: () => toggleTones(),
+  });
+  const tones = h('div.ep-tones', { role: 'radiogroup', 'aria-label': t('emoji.skinTone'), hidden: true },
+    SKIN_TONES.map((mod, i) => h('button.ep-tone', {
+      type: 'button', role: 'radio', title: t(`emoji.${TONE_LABELS[i]}`), 'aria-label': t(`emoji.${TONE_LABELS[i]}`),
+      text: TONE_HAND + mod, onClick: () => pickTone(i),
+    })));
+  const top = h('div.ep-top', null, search, tones, toneBtn);
+  pop.el.append(top, tabs, body, foot);
   body.append(results, empty);
 
   let data = null;
   let custom = { sets: [], all: [] };
   let sections = [];
+
+  function showTone() {
+    toneBtn.textContent = TONE_HAND + SKIN_TONES[tone];
+    [...tones.children].forEach((b, i) => b.setAttribute('aria-checked', String(i === tone)));
+  }
+
+  function toggleTones(open = tones.hidden) {
+    tones.hidden = !open;
+    top.classList.toggle('tones-open', open);
+    toneBtn.setAttribute('aria-expanded', String(open));
+    if (open) tones.children[tone].focus();
+  }
+
+  function pickTone(i) {
+    toggleTones(false);
+    toneBtn.focus();
+    if (i === tone) return;
+    tone = i;
+    setSkinTone(i);
+    showTone();
+    if (!data) return;
+    const y = body.scrollTop;
+    render();
+    body.scrollTop = y;
+    if (search.value.trim()) runSearch();
+  }
+
+  tones.addEventListener('keydown', (e) => {
+    const list = [...tones.children];
+    const i = list.indexOf(document.activeElement);
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      toggleTones(false);
+      toneBtn.focus();
+    } else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+      e.preventDefault();
+      list[(i + (e.key === 'ArrowRight' ? 1 : list.length - 1)) % list.length].focus();
+    }
+  });
+  showTone();
 
   // ------------------------------------------------------------ Aufbau
   function tab(id, title, content) {
@@ -93,12 +155,12 @@ export function openEmojiPicker({ anchor = null, guildId = null, onPick, onClose
     const recentButtons = recent.map((k) => {
       if (byKey.has(k)) return customButton(byKey.get(k));
       const u = data.all.find((e) => e.char === k);
-      return u ? unicodeButton(u) : emojiButton(k, k, k);
+      return u ? unicodeButton(u, tone) : emojiButton(k, k, k);
     });
     sections = [
       section('recent', t('emoji.recent'), recentButtons),
       ...custom.sets.map((s) => section(`g${s.guild_id}`, s.guild_name, s.emojis.map(customButton))),
-      ...unicodeSections(data.groups),
+      ...unicodeSections(data.groups, tone),
     ];
     body.replaceChildren(results, empty, ...sections);
     tabs.replaceChildren(
@@ -141,7 +203,7 @@ export function openEmojiPicker({ anchor = null, guildId = null, onPick, onClose
     const pasted = parseEmojiText(q);
     if (pasted) items.push(pasted.id ? customButton(pasted) : emojiButton(pasted.char, pasted.char, pasted.char));
     for (const e of searchCustom(custom.all, q)) items.push(customButton(e));
-    for (const e of searchEmoji(data.all, q, 90)) items.push(unicodeButton(e));
+    for (const e of searchEmoji(data.all, q, 90)) items.push(unicodeButton(e, tone));
     resultsGrid.replaceChildren(...items);
     results.hidden = !items.length;
     empty.hidden = items.length > 0;
@@ -156,7 +218,7 @@ export function openEmojiPicker({ anchor = null, guildId = null, onPick, onClose
     const key = button.dataset.key;
     rememberEmoji(key);
     if (!keepOpen) pop.close();
-    onPick(parseKey(key));
+    onPick(button.dataset.char ? { char: button.dataset.char } : parseKey(key));
   }
 
   function preview(button) {

@@ -53,8 +53,8 @@ Android: Wie du prüfst, ob eine APK echt ist, steht in der
 - **Dateien anhängen** (zusammen bis 10 MB) – per Knopf, Einfügen (Strg+V) oder Drag & Drop
 - **Discord-Markdown**: fett, kursiv, unterstrichen, durchgestrichen, Code, Codeblöcke,
   Zitate, Spoiler, Überschriften, Listen, Zeitstempel, Erwähnungen, Server-Emojis
-- **Reaktionen** mit Emoji-Auswahl (Suche, zuletzt benutzt, Server-Emojis), Antworten,
-  weitergeleitete Nachrichten, Link-Vorschauen, Sticker
+- **Reaktionen** mit Emoji-Auswahl (Suche, zuletzt benutzt, Server-Emojis, Hautfarben),
+  Antworten, weitergeleitete Nachrichten, Link-Vorschauen, Sticker
 - **Umfragen**: abstimmen, Stimme zurückziehen, Ergebnisse ansehen
 - **Suche** in einem Kanal, einer Direktnachricht oder dem ganzen Server – und direkt zum
   Treffer springen
@@ -68,7 +68,10 @@ Android: Wie du prüfst, ob eine APK echt ist, steht in der
 - **Threads und Foren**: Threads öffnen, beitreten und verlassen, einen Thread zu einer
   Nachricht starten, aktive und archivierte Threads durchsuchen, Forenbeiträge mit Tags lesen
   und neue schreiben
-- **Vorschläge beim Tippen** für `@` Mitglieder, `#` Kanäle und `:` Emojis
+- **Apps und Bots**: Slash-Befehle mit Optionen und Vorschlägen der App, Knöpfe, Auswahlmenüs
+  und Formulare in Bot-Nachrichten, die neueren Bot-Nachrichten, Nachrichtenbefehle im
+  Kontextmenü und Antworten, die nur du sehen kannst
+- **Vorschläge beim Tippen** für `@` Mitglieder, `#` Kanäle, `:` Emojis und `/` Befehle
 - **Dein Status**: online, abwesend, bitte nicht stören oder unsichtbar
 - **Ungelesen-Markierungen** und Erwähnungszähler; Stummschaltungen werden beachtet
 - Anzeige, wer gerade tippt – dein eigenes Tippen wird standardmäßig **nicht** gesendet
@@ -303,8 +306,8 @@ eingefügter Token wird beim Abmelden nur lokal gelöscht (die Browser-Sitzung b
 - Push-Benachrichtigungen im Hintergrund unter Android: Benachrichtigungen kommen nur,
   solange Rostfrei geöffnet ist, denn Android friert Apps im Hintergrund nach kurzer Zeit ein.
   Geplant ist eine Lösung ohne Google, z. B. ein Vordergrunddienst oder UnifiedPush.
-- Hautfarben in der Emoji-Auswahl (die Emoji-Suche nutzt die englischen Namen)
-- Slash-Befehle, Server-Einstellungen
+- Emoji-Suche in deiner Sprache (sie nutzt die englischen Namen)
+- Server-Einstellungen; App-Aktivitäten (Webseiten innerhalb von Discord) und Käufe in Apps
 
 ## Aufbau
 

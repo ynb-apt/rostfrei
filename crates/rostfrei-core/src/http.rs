@@ -54,6 +54,17 @@ pub enum Page<'a> {
     Around(&'a str),
 }
 
+/// Welcher Befehlsindex geladen wird.
+#[derive(Debug, Clone, Copy)]
+pub enum IndexScope<'a> {
+    /// Apps, die auf dem Server installiert sind
+    Guild(&'a str),
+    /// Direktnachricht mit einem Bot bzw. Apps einer Gruppen-DM
+    Channel(&'a str),
+    /// Apps, die man selbst zum Konto hinzugefügt hat
+    User,
+}
+
 /// Wo gesucht wird: ganzer Server (optional nur ein Kanal) oder eine Direktnachricht.
 #[derive(Debug, Clone, Copy)]
 pub enum SearchScope<'a> {
@@ -620,6 +631,50 @@ impl Http {
             Ok(form)
         };
         self.request(Method::POST, &path, Body::Multipart(&build)).await
+    }
+
+    // ------------------------------------------------------------- Apps und Bots
+
+    /// Befehle (Slash-, Nutzer- und Nachrichtenbefehle) der Apps an einem Ort.
+    pub async fn command_index(&self, scope: IndexScope<'_>) -> Result<Value> {
+        let path = match scope {
+            IndexScope::Guild(id) => {
+                check_id(id)?;
+                format!("/guilds/{id}/application-command-index")
+            }
+            IndexScope::Channel(id) => {
+                check_id(id)?;
+                format!("/channels/{id}/application-command-index")
+            }
+            IndexScope::User => "/users/@me/application-command-index".to_string(),
+        };
+        self.get(&path).await
+    }
+
+    /// Schickt eine Interaktion (Befehl, Knopf, Auswahl, Formular); siehe
+    /// [`crate::interactions`]. Mit Dateien als `multipart/form-data`.
+    pub async fn create_interaction(&self, payload: &Value, files: &[UploadFile]) -> Result<()> {
+        let total: usize = files.iter().map(|f| f.data.len()).sum();
+        if total > MAX_UPLOAD_BYTES {
+            return Err(Error::Invalid(tr("core.error.attachmentsTooLarge")));
+        }
+        if files.is_empty() {
+            self.request(Method::POST, "/interactions", Body::Json(payload)).await?;
+            return Ok(());
+        }
+        let payload_text = payload.to_string();
+        let build = move || -> Result<Form> {
+            let mut form = Form::new().text("payload_json", payload_text.clone());
+            for (i, f) in files.iter().enumerate() {
+                let part = Part::bytes(f.data.clone())
+                    .file_name(f.name.clone())
+                    .mime_str(if f.mime.is_empty() { "application/octet-stream" } else { &f.mime })?;
+                form = form.part(format!("files[{i}]"), part);
+            }
+            Ok(form)
+        };
+        self.request(Method::POST, "/interactions", Body::Multipart(&build)).await?;
+        Ok(())
     }
 
     pub async fn edit_message(&self, channel_id: &str, message_id: &str, content: &str) -> Result<Value> {

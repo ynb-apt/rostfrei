@@ -11,6 +11,7 @@ import { createFriends } from './views/friends.js';
 import { createMemberList, memberTarget } from './views/memberlist.js';
 import { addThreads, askThreadName, createForum, isForum, isThread, newPostDialog, showThreadBrowser } from './views/threads.js';
 import { plainPreview } from './markdown.js';
+import * as interactions from './interactions.js';
 import { openSettings } from './views/settings.js';
 import { openDirectMessage } from './views/profile.js';
 import { applyAppearance, applyCachedLook } from './appearance.js';
@@ -751,6 +752,10 @@ async function registerEvents() {
     listen('rf:pins_update', (p) => shell && shell.chat.onPinsUpdate(p)),
     listen('rf:typing', (t) => shell && shell.chat.onTyping(t)),
     listen('rf:web_login', (result) => emit('web-login', result)),
+    listen('rf:interaction', interactions.onInteractionEvent),
+    listen('rf:modal', interactions.onModal),
+    listen('rf:autocomplete', interactions.onAutocomplete),
+    listen('rf:command_index', interactions.onIndexUpdate),
   ]);
 }
 

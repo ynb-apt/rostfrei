@@ -80,6 +80,11 @@ export function bannerUrl(userId, hash, size = 600) {
   return `${CDN}/banners/${userId}/${hash}.${hash.startsWith('a_') ? 'gif' : 'webp'}?size=${size}`;
 }
 
+export function appIconUrl(app, size = 64) {
+  if (!app || !app.icon || !/^(a_)?[0-9a-f]{32}$/.test(app.icon) || !/^\d{1,20}$/.test(String(app.id))) return null;
+  return `${CDN}/app-icons/${app.id}/${app.icon}.webp?size=${size}`;
+}
+
 export function guildIconUrl(guild, size = 96) {
   return guild.icon ? `${CDN}/icons/${guild.id}/${guild.icon}.webp?size=${size}` : null;
 }

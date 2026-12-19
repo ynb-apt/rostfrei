@@ -11,6 +11,7 @@ pub mod error;
 pub mod gateway;
 pub mod http;
 pub mod i18n;
+pub mod interactions;
 pub mod member_list;
 pub mod permissions;
 pub mod proxy;
@@ -23,7 +24,7 @@ mod util;
 pub use client_info::ClientInfo;
 pub use error::{Error, Result};
 pub use gateway::{GatewayEvent, GatewayHandle, IdentifyOptions};
-pub use http::{Http, OutgoingMessage, UploadFile};
+pub use http::{Http, IndexScope, OutgoingMessage, UploadFile};
 pub use proxy::Proxy;
 pub use session::Session;
 

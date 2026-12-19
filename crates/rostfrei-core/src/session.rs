@@ -29,6 +29,9 @@ pub const GUILD_STAGE_VOICE: u8 = 13;
 pub const GUILD_FORUM: u8 = 15;
 pub const GUILD_MEDIA: u8 = 16;
 
+/// Nachrichten-Flag: nur für mich sichtbar (Antworten von Apps)
+pub const MESSAGE_EPHEMERAL: u64 = 1 << 6;
+
 const LISTED_KINDS: [u8; 7] = [
     GUILD_TEXT,
     GUILD_VOICE,
@@ -347,6 +350,8 @@ pub struct ChannelView {
     pub slowmode: u32,
     /// Threads erstellen (Text) bzw. Beiträge schreiben (Forum)
     pub can_create_threads: bool,
+    /// Slash-Befehle und Apps benutzen
+    pub can_use_commands: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thread: Option<ThreadView>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -398,6 +403,22 @@ pub struct EmojiSet {
 /// Rolle für die Anzeige im Profil.
 #[derive(Debug, Clone, Serialize)]
 pub struct RoleView {
+    pub name: String,
+    pub color: Option<u32>,
+}
+
+/// Wo ein Kanal liegt (für Befehle von Apps).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CommandPlace {
+    Guild { guild_id: String, perms: u64 },
+    BotDm,
+    Private,
+}
+
+/// Rolle zum Auswählen (Befehlsoptionen, Auswahlmenüs von Apps).
+#[derive(Debug, Clone, Serialize)]
+pub struct RoleChoice {
+    pub id: String,
     pub name: String,
     pub color: Option<u32>,
 }
@@ -455,6 +476,8 @@ pub struct Session {
     relationships: HashMap<String, Relationship>,
     presences: HashMap<String, Presence>,
     member_list: Option<MemberList>,
+    /// Gateway-Sitzung: Antworten auf Interaktionen gehen an sie
+    gateway_session: Option<String>,
 }
 
 /// Eintrag der Mitgliederliste fürs Anzeigen.
@@ -529,6 +552,7 @@ impl Session {
             relationships: HashMap::new(),
             presences: HashMap::new(),
             member_list: None,
+            gateway_session: d["session_id"].as_str().map(str::to_string),
         };
 
         for u in d["users"].as_array().into_iter().flatten() {
@@ -1085,9 +1109,44 @@ impl Session {
             muted: self.guild_muted(&guild.id) || self.channel_muted(&guild.id, ch),
             slowmode: ch.slowmode,
             can_create_threads,
+            can_use_commands: is_messageable(ch.kind) && perms & permissions::USE_APPLICATION_COMMANDS != 0,
             thread: ch.thread.as_ref().map(|t| ThreadView::new(t, ch.last_message_id)),
             tags: ch.tags.clone(),
         }
+    }
+
+    /// Gateway-Sitzung (für Interaktionen).
+    pub fn gateway_session(&self) -> Option<&str> {
+        self.gateway_session.as_deref()
+    }
+
+    /// Wo ein Kanal liegt – für den Befehlsindex: Server (mit Rechten im
+    /// Kanal), Direktnachricht mit einem Bot oder andere private Kanäle.
+    pub fn command_place(&self, channel_id: &str) -> Option<CommandPlace> {
+        if let Some(gid) = self.channel_guild.get(channel_id) {
+            let guild = self.guilds.get(gid)?;
+            let ch = guild.channels.get(channel_id)?;
+            if !self.can_view(guild, ch) {
+                return None;
+            }
+            return Some(CommandPlace::Guild { guild_id: gid.clone(), perms: self.channel_permissions(guild, ch) });
+        }
+        let pc = self.private_channels.get(channel_id)?;
+        let bot = pc.kind == DM
+            && pc.recipients.len() == 1
+            && self.users.get(&pc.recipients[0]).is_some_and(|u| u.bot);
+        Some(if bot { CommandPlace::BotDm } else { CommandPlace::Private })
+    }
+
+    /// Rollen eines Servers zum Auswählen (ohne @everyone), oberste zuerst.
+    pub fn guild_roles(&self, guild_id: &str) -> Vec<RoleChoice> {
+        let Some(guild) = self.guilds.get(guild_id) else { return Vec::new() };
+        let mut roles: Vec<&Role> = guild.roles.values().filter(|r| r.id != guild.id).collect();
+        roles.sort_by_key(|r| (std::cmp::Reverse(r.position), snowflake_of(&r.id)));
+        roles
+            .into_iter()
+            .map(|r| RoleChoice { id: r.id.clone(), name: r.name.clone(), color: (r.color != 0).then_some(r.color) })
+            .collect()
     }
 
     pub fn user_display_name(&self, user_id: &str) -> Option<String> {
@@ -1187,6 +1246,10 @@ impl Session {
         let (Some(channel_id), Some(message_id)) = (id_field(msg, "channel_id"), id_field(msg, "id")) else {
             return (None, None);
         };
+        // Nur für mich sichtbare Antworten von Apps: kein Ungelesen, keine Mitteilung
+        if msg["flags"].as_u64().unwrap_or(0) & MESSAGE_EPHEMERAL != 0 {
+            return (None, None);
+        }
         let mid = snowflake::parse(&message_id).unwrap_or(0);
         let author_id = id_field(&msg["author"], "id").unwrap_or_default();
         let from_me = author_id == self.me.id;
@@ -2067,6 +2130,43 @@ mod tests {
             ]},
             "user_guild_settings": {"version": 1, "partial": false, "entries": []}
         })
+    }
+
+    #[test]
+    fn apps_commands_place_roles_and_ephemeral() {
+        let mut ready = ready_new();
+        ready["users"].as_array_mut().unwrap().push(json!({"id": "400", "username": "wetterbot", "bot": true, "avatar": null, "discriminator": "0"}));
+        ready["private_channels"].as_array_mut().unwrap().push(json!({"id": "301", "type": 1, "recipient_ids": ["400"], "last_message_id": "10"}));
+        let mut s = Session::from_ready(&ready).unwrap();
+        assert_eq!(s.gateway_session(), Some("abc"));
+
+        match s.command_place("11") {
+            Some(CommandPlace::Guild { guild_id, perms }) => {
+                assert_eq!(guild_id, "1");
+                assert_eq!(perms & permissions::USE_APPLICATION_COMMANDS, 0);
+            }
+            other => panic!("Server erwartet, war {other:?}"),
+        }
+        assert_eq!(s.command_place("13"), None, "unsichtbarer Kanal");
+        assert_eq!(s.command_place("300"), Some(CommandPlace::Private));
+        assert_eq!(s.command_place("301"), Some(CommandPlace::BotDm));
+        assert!(!s.guild_channel_view("11").unwrap().can_use_commands);
+
+        let roles = s.guild_roles("1");
+        assert_eq!(roles.len(), 1, "ohne @everyone");
+        assert_eq!((roles[0].name.as_str(), roles[0].color), ("Mods", Some(16711680)));
+
+        // Nur für mich sichtbare Antwort: weder ungelesen noch Mitteilung
+        let ephemeral = json!({"id": "9000", "channel_id": "301", "flags": 64, "content": "geheim",
+            "author": {"id": "400", "username": "wetterbot", "bot": true}});
+        let (unread, notify) = s.on_message_create(&ephemeral);
+        assert!(unread.is_none() && notify.is_none());
+        assert!(!s.snapshot().dms.iter().any(|d| d.id == "301" && d.unread));
+
+        let mut with_perm = ready_new();
+        with_perm["guilds"][0]["roles"][0]["permissions"] = json!((1u64 << 10 | 1u64 << 11 | 1u64 << 31).to_string());
+        let s = Session::from_ready(&with_perm).unwrap();
+        assert!(s.guild_channel_view("11").unwrap().can_use_commands);
     }
 
     #[test]

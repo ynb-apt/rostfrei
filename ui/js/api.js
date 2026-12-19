@@ -77,6 +77,13 @@ export const api = {
   /** messageId: Thread zu dieser Nachricht; ohne: neuer Thread im Kanal */
   createThread: (channelId, messageId, name) => invoke('create_thread', { channelId, messageId, name }),
   createForumPost: (channelId, name, content, tags = []) => invoke('create_forum_post', { channelId, name, content, tags }),
+  // Apps und Bots
+  commandIndex: (channelId) => invoke('command_index', { channelId }),
+  guildRoles: (guildId) => invoke('guild_roles', { guildId }),
+  runCommand: (channelId, applicationId, command, options, targetId, files, nonce) => invoke('run_command', { channelId, applicationId, command, options, targetId, files, nonce }),
+  commandAutocomplete: (channelId, applicationId, command, options, nonce) => invoke('command_autocomplete', { channelId, applicationId, command, options, nonce }),
+  clickComponent: (channelId, messageId, messageFlags, applicationId, componentType, customId, values, nonce) => invoke('click_component', { channelId, messageId, messageFlags, applicationId, componentType, customId, values, nonce }),
+  submitModal: (channelId, applicationId, modalId, customId, components, files, nonce) => invoke('submit_modal', { channelId, applicationId, modalId, customId, components, files, nonce }),
 };
 
 /** Fehlermeldung aus einem abgelehnten invoke() lesbar machen. */
