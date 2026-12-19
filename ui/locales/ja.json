@@ -63,6 +63,7 @@
   "account.logoutConfirm": "ログアウトしますか？保存されたアクセス情報はこの端末から削除されます。",
 
   "sidebar.servers": "サーバー",
+  "sidebar.folder": "フォルダー: {name}",
   "sidebar.dms": "ダイレクトメッセージ",
   "sidebar.noDms": "ダイレクトメッセージはまだありません。",
   "sidebar.noChannels": "表示できるチャンネルがありません。",

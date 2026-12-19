@@ -63,6 +63,7 @@
   "account.logoutConfirm": "Yakin ingin keluar? Akses yang tersimpan akan dihapus dari perangkat ini.",
 
   "sidebar.servers": "Server",
+  "sidebar.folder": "Folder: {name}",
   "sidebar.dms": "Pesan langsung",
   "sidebar.noDms": "Belum ada pesan langsung.",
   "sidebar.noChannels": "Tidak ada saluran yang terlihat.",

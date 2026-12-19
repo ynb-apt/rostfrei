@@ -63,6 +63,7 @@
   "account.logoutConfirm": "Do you want to sign out? The saved access will be deleted from this device.",
 
   "sidebar.servers": "Servers",
+  "sidebar.folder": "Folder: {name}",
   "sidebar.dms": "Direct messages",
   "sidebar.noDms": "No direct messages yet.",
   "sidebar.noChannels": "No visible channels.",

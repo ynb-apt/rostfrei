@@ -63,6 +63,7 @@
   "account.logoutConfirm": "Wil je je afmelden? De opgeslagen toegang wordt van dit apparaat verwijderd.",
 
   "sidebar.servers": "Servers",
+  "sidebar.folder": "Map: {name}",
   "sidebar.dms": "Privéberichten",
   "sidebar.noDms": "Nog geen privéberichten.",
   "sidebar.noChannels": "Geen zichtbare kanalen.",

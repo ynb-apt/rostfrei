@@ -63,6 +63,7 @@
   "account.logoutConfirm": "Möchtest du dich abmelden? Der gespeicherte Zugang wird von diesem Gerät gelöscht.",
 
   "sidebar.servers": "Server",
+  "sidebar.folder": "Ordner: {name}",
   "sidebar.dms": "Direktnachrichten",
   "sidebar.noDms": "Noch keine Direktnachrichten.",
   "sidebar.noChannels": "Keine sichtbaren Kanäle.",

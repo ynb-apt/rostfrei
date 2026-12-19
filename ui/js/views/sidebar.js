@@ -15,6 +15,26 @@ import { t, tn } from '../i18n.js';
 const OPENABLE = new Set([0, 5, 15, 16]);
 const topicCtx = { channelName: (id) => (store.channel(id) || {}).name || null };
 
+const OPEN_FOLDERS_KEY = 'rf.openFolders';
+
+/** Aufgeklappte Ordner (nur auf diesem Gerät, wie bei Discord) */
+function openFolders() {
+  try {
+    const list = JSON.parse(localStorage.getItem(OPEN_FOLDERS_KEY) || '[]');
+    return new Set(Array.isArray(list) ? list.filter((x) => typeof x === 'string') : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function saveOpenFolders(set) {
+  try {
+    localStorage.setItem(OPEN_FOLDERS_KEY, JSON.stringify([...set].slice(-200)));
+  } catch {
+    /* Speicher voll – egal */
+  }
+}
+
 function badgeText(n) {
   return n > 99 ? '99+' : String(n);
 }
@@ -41,23 +61,75 @@ export function createSidebar({ onSelectGuild, onSelectChannel, onOpenSettings, 
 
   /** id → Element der Server-Leiste ('@me' für Direktnachrichten) */
   const railEls = new Map();
+  /** Ordner-ID → { el, guildIds, open } */
+  const folderEls = new Map();
   /** Kanal-ID → Element der aktuellen Liste */
   const listEls = new Map();
 
   // ------------------------------------------------------------ Server-Leiste
   function renderRail() {
+    const top = rail.scrollTop;
     clear(rail);
     railEls.clear();
+    folderEls.clear();
     rail.append(railItem('@me', t('sidebar.dms'), h('img.app-logo', { src: logoUrl(), alt: '' }), 'home'));
     rail.append(h('div.rail-sep'));
+    // Server in Ordnern stehen zusammen an der Stelle ihres Ordners
+    const folderOf = new Map();
+    for (const f of store.folders) for (const gid of f.guild_ids) if (!folderOf.has(gid)) folderOf.set(gid, f);
+    const open = openFolders();
+    const done = new Set();
     for (const g of store.guilds) {
-      const url = guildIconUrl(g);
-      const content = url && store.settings.loadMedia !== false
-        ? h('img', { src: url, alt: '', loading: 'lazy' })
-        : guildInitials(g.name);
-      rail.append(railItem(g.id, g.name, content, g.unavailable ? 'unavailable' : null));
+      const f = folderOf.get(g.id);
+      if (!f) {
+        rail.append(guildItem(g));
+      } else if (!done.has(f.id)) {
+        done.add(f.id);
+        rail.append(folderItem(f, open.has(f.id)));
+      }
     }
     updateRail();
+    rail.scrollTop = top;
+  }
+
+  function guildIcon(g) {
+    const url = guildIconUrl(g);
+    return url && store.settings.loadMedia !== false
+      ? h('img', { src: url, alt: '', loading: 'lazy' })
+      : guildInitials(g.name);
+  }
+
+  function guildItem(g) {
+    return railItem(g.id, g.name, guildIcon(g), g.unavailable ? 'unavailable' : null);
+  }
+
+  function folderItem(f, isOpen) {
+    const guilds = f.guild_ids.map((id) => store.guild(id)).filter(Boolean);
+    const name = f.name || guilds.map((g) => g.name).join(', ');
+    const label = t('sidebar.folder', { name });
+    const content = isOpen
+      ? icon('folder')
+      : h('span.folder-grid', null, guilds.slice(0, 4).map((g) => h('span.folder-mini', null, guildIcon(g))));
+    const head = h('div.folder-head', null,
+      h('span.rail-pill'),
+      h('button', {
+        type: 'button', title: name, 'aria-label': label, 'aria-expanded': String(isOpen),
+        onClick: () => toggleFolder(f.id),
+      }, content));
+    const el = h(`div.rail-folder${isOpen ? '.open' : ''}`, { dataset: { folder: f.id }, role: 'group', 'aria-label': label }, head);
+    if (Number.isInteger(f.color)) el.style.setProperty('--folder-color', `#${f.color.toString(16).padStart(6, '0')}`);
+    if (isOpen) el.append(...guilds.map(guildItem));
+    folderEls.set(f.id, { el, guildIds: guilds.map((g) => g.id), open: isOpen });
+    return el;
+  }
+
+  function toggleFolder(id) {
+    const open = openFolders();
+    if (open.has(id)) open.delete(id);
+    else open.add(id);
+    saveOpenFolders(open);
+    renderRail();
+    rail.querySelector(`.rail-folder[data-folder="${CSS.escape(id)}"] .folder-head button`)?.focus();
   }
 
   function railItem(id, label, content, extra) {
@@ -78,6 +150,14 @@ export function createSidebar({ onSelectGuild, onSelectChannel, onOpenSettings, 
       home.classList.toggle('unread', store.dms.some((d) => d.unread && !d.muted));
       home.querySelector('button').setAttribute('aria-current', active === '@me' ? 'page' : 'false');
       setBadge(home, mentions);
+    }
+    // Zugeklappte Ordner zeigen, was in ihren Servern los ist
+    for (const { el, guildIds, open } of folderEls.values()) {
+      const head = el.querySelector('.folder-head');
+      const guilds = open ? [] : guildIds.map((id) => store.guild(id)).filter(Boolean);
+      head.classList.toggle('active', guilds.some((g) => g.id === active));
+      head.classList.toggle('unread', guilds.some((g) => g.unread && !g.muted));
+      setBadge(head, guilds.reduce((n, g) => n + (g.mentions || 0), 0));
     }
     for (const g of store.guilds) {
       const item = railEls.get(g.id);

@@ -63,6 +63,7 @@
   "account.logoutConfirm": "Вийти з облікового запису? Збережений доступ буде видалено з цього пристрою.",
 
   "sidebar.servers": "Сервери",
+  "sidebar.folder": "Тека: {name}",
   "sidebar.dms": "Особисті повідомлення",
   "sidebar.noDms": "Особистих повідомлень поки немає.",
   "sidebar.noChannels": "Немає видимих каналів.",

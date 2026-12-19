@@ -63,6 +63,7 @@
   "account.logoutConfirm": "Veux-tu te déconnecter ? L’accès enregistré sera supprimé de cet appareil.",
 
   "sidebar.servers": "Serveurs",
+  "sidebar.folder": "Dossier : {name}",
   "sidebar.dms": "Messages privés",
   "sidebar.noDms": "Aucun message privé pour l’instant.",
   "sidebar.noChannels": "Aucun salon visible.",

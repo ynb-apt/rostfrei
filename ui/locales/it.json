@@ -63,6 +63,7 @@
   "account.logoutConfirm": "Vuoi uscire? L'accesso salvato verrà eliminato da questo dispositivo.",
 
   "sidebar.servers": "Server",
+  "sidebar.folder": "Cartella: {name}",
   "sidebar.dms": "Messaggi diretti",
   "sidebar.noDms": "Ancora nessun messaggio diretto.",
   "sidebar.noChannels": "Nessun canale visibile.",

@@ -63,6 +63,7 @@
   "account.logoutConfirm": "Czy chcesz się wylogować? Zapisany dostęp zostanie usunięty z tego urządzenia.",
 
   "sidebar.servers": "Serwery",
+  "sidebar.folder": "Folder: {name}",
   "sidebar.dms": "Wiadomości prywatne",
   "sidebar.noDms": "Nie masz jeszcze wiadomości prywatnych.",
   "sidebar.noChannels": "Brak widocznych kanałów.",

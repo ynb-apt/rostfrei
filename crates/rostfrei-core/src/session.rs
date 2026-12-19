@@ -317,7 +317,20 @@ struct NotifySettings {
 pub struct Snapshot {
     pub me: User,
     pub guilds: Vec<GuildSummary>,
+    /// Server-Ordner der Leiste (nur echte Ordner, Server in Leisten-Reihenfolge)
+    pub folders: Vec<FolderView>,
     pub dms: Vec<DmView>,
+}
+
+/// Ordner in der Server-Leiste (aus den Discord-Einstellungen, `guild_folders`).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct FolderView {
+    pub id: String,
+    /// Ohne Namen zeigt Discord die Servernamen, mit Komma getrennt
+    pub name: Option<String>,
+    /// Farbe als 0xRRGGBB
+    pub color: Option<u32>,
+    pub guild_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -466,6 +479,7 @@ pub struct Session {
     pub premium: bool,
     guilds: HashMap<String, Guild>,
     guild_order: Vec<String>,
+    folders: Vec<FolderView>,
     private_channels: HashMap<String, PrivateChannel>,
     users: HashMap<String, User>,
     members: HashMap<String, HashMap<String, Member>>,
@@ -542,6 +556,7 @@ impl Session {
             premium: d["user"]["premium_type"].as_u64().unwrap_or(0) > 0,
             guilds: HashMap::new(),
             guild_order: Vec::new(),
+            folders: Vec::new(),
             private_channels: HashMap::new(),
             users: HashMap::new(),
             members: HashMap::new(),
@@ -596,10 +611,12 @@ impl Session {
         for r in d["relationships"].as_array().into_iter().flatten() {
             s.store_relationship(r);
         }
-        // Älteres Format; sonst kommt der Status mit READY_SUPPLEMENTAL
+        // Status von Freunden (und Mitgliedern kleiner Server): ohne PRIORITIZED_READY_PAYLOAD
+        // steht er hier in merged_presences, sonst erst in READY_SUPPLEMENTAL; ganz alt: presences.
         for p in d["presences"].as_array().into_iter().flatten() {
             s.store_presence(p);
         }
+        s.store_merged_presences(&d["merged_presences"]);
 
         Some(s)
     }
@@ -623,12 +640,27 @@ impl Session {
     fn apply_guild_order(&mut self, settings: &Value) {
         let mut ordered: Vec<String> = Vec::new();
         if let Some(folders) = settings["guild_folders"].as_array() {
-            for f in folders {
-                for gid in f["guild_ids"].as_array().into_iter().flatten() {
-                    if let Some(id) = id_of(gid) {
-                        ordered.push(id);
-                    }
+            self.folders.clear();
+            for (i, f) in folders.iter().enumerate() {
+                let ids: Vec<String> = f["guild_ids"].as_array().into_iter().flatten().filter_map(id_of).collect();
+                ordered.extend(ids.iter().cloned());
+                // id null mit einem Server: kein Ordner, nur die Stelle dieses Servers
+                let id = match &f["id"] {
+                    Value::Number(n) => Some(n.to_string()),
+                    Value::String(s) if !s.is_empty() => Some(s.clone()),
+                    _ if ids.len() > 1 => Some(format!("n{i}")),
+                    _ => None,
+                };
+                let Some(id) = id else { continue };
+                if ids.is_empty() {
+                    continue;
                 }
+                self.folders.push(FolderView {
+                    id,
+                    name: str_field(f, "name").map(|n| n.trim().chars().take(100).collect::<String>()).filter(|n| !n.is_empty()),
+                    color: f["color"].as_u64().filter(|c| *c <= 0xFF_FF_FF).map(|c| c as u32),
+                    guild_ids: ids,
+                });
             }
         } else if let Some(pos) = settings["guild_positions"].as_array() {
             ordered.extend(pos.iter().filter_map(id_of));
@@ -773,6 +805,21 @@ impl Session {
                 self.presences.insert(uid, Presence::parse(&m["presence"]));
             }
         }
+    }
+
+    /// `merged_presences` aus READY bzw. READY_SUPPLEMENTAL: `friends` und je Server eine Liste.
+    /// `true`, wenn sich bei einem Freund etwas geändert hat.
+    fn store_merged_presences(&mut self, merged: &Value) -> bool {
+        let mut friends = false;
+        for p in merged["friends"].as_array().into_iter().flatten() {
+            friends |= self.store_presence(p);
+        }
+        for list in merged["guilds"].as_array().into_iter().flatten() {
+            for p in list.as_array().into_iter().flatten() {
+                friends |= self.store_presence(p);
+            }
+        }
+        friends
     }
 
     /// Speichert einen Status; `true`, wenn sich bei einem Freund etwas geändert hat.
@@ -964,9 +1011,19 @@ impl Session {
         });
         let dms = dms.into_iter().map(|pc| self.dm_view(pc)).collect();
 
+        let folders = self
+            .folders
+            .iter()
+            .filter_map(|f| {
+                let ids: Vec<String> = f.guild_ids.iter().filter(|g| self.guilds.contains_key(*g)).cloned().collect();
+                (!ids.is_empty()).then(|| FolderView { guild_ids: ids, ..f.clone() })
+            })
+            .collect();
+
         Snapshot {
             me: self.me.clone(),
             guilds,
+            folders,
             dms,
         }
     }
@@ -2017,12 +2074,15 @@ impl Session {
                     }
                 }
             }
-            "READY_SUPPLEMENTAL" => {
-                let mut friends = false;
-                for p in d["merged_presences"]["friends"].as_array().into_iter().flatten() {
-                    friends |= self.store_presence(p);
+            // Ordner/Reihenfolge im offiziellen Client geändert (Teil-Einstellungen)
+            "USER_SETTINGS_UPDATE" => {
+                if d.get("guild_folders").is_some() || d.get("guild_positions").is_some() {
+                    self.apply_guild_order(d);
+                    changes.push(Change::Structure);
                 }
-                if friends {
+            }
+            "READY_SUPPLEMENTAL" => {
+                if self.store_merged_presences(&d["merged_presences"]) {
                     changes.push(Change::Friends);
                 }
                 let merged = d["merged_members"].as_array();
@@ -2297,6 +2357,25 @@ mod tests {
     }
 
     #[test]
+    fn friend_presence_already_in_ready() {
+        // Ohne PRIORITIZED_READY_PAYLOAD steht der Status schon in READY (merged_presences)
+        let mut ready = ready_new();
+        ready["relationships"] = json!([
+            {"user_id": "200", "type": 1, "nickname": null},
+            {"id": "203", "type": 1, "user": {"id": "203", "username": "jonas", "global_name": "Jonas"}}
+        ]);
+        ready["merged_presences"] = json!({
+            "friends": [{"user_id": "200", "status": "dnd", "activities": [{"type": 2, "name": "Spotify", "details": "Lied"}]}],
+            "guilds": [[{"user_id": "203", "status": "online", "activities": []}]]
+        });
+        let s = Session::from_ready(&ready).expect("READY");
+        let f = s.friends();
+        let status: Vec<_> = f.iter().map(|x| (x.user.id.as_str(), x.status.as_str())).collect();
+        assert!(status.contains(&("200", "dnd")) && status.contains(&("203", "online")), "{status:?}");
+        assert_eq!(f.iter().find(|x| x.user.id == "200").and_then(|x| x.activity.as_ref()).map(|a| a.name.as_str()), Some("Spotify"));
+    }
+
+    #[test]
     fn friends_requests_and_presence() {
         let mut ready = ready_new();
         ready["relationships"] = json!([
@@ -2420,6 +2499,43 @@ mod tests {
         assert_eq!(snap.dms[0].name, "a, b");
         // Besitzer sieht alles, auch ohne Rechte in @everyone
         assert_eq!(s.guild_channels("1").len(), 1);
+    }
+
+    #[test]
+    fn guild_folders_in_snapshot_and_updates() {
+        let guild = |id: &str, name: &str| {
+            json!({"id": id, "name": name, "icon": null, "owner_id": ME, "roles": [{"id": id, "permissions": 0, "position": 0}],
+                "channels": [], "members": [{"user": {"id": ME, "username": "ich"}, "roles": []}]})
+        };
+        let ready = json!({
+            "user": {"id": ME, "username": "ich"},
+            "guilds": [guild("1", "Eins"), guild("2", "Zwei"), guild("3", "Drei"), guild("4", "Vier")],
+            "private_channels": [], "read_state": [], "user_guild_settings": [],
+            "user_settings": {"guild_folders": [
+                {"id": null, "name": null, "color": null, "guild_ids": ["3"]},
+                {"id": 2_147_483_647u64, "name": " Spiele ", "color": 0x00ff_8800, "guild_ids": ["1", "9", "2"]}
+            ]}
+        });
+        let mut s = Session::from_ready(&ready).expect("READY");
+        let snap = s.snapshot();
+        // Neuer Server ohne Eintrag oben, dann wie in den Ordnern
+        assert_eq!(snap.guilds.iter().map(|g| g.id.as_str()).collect::<Vec<_>>(), ["4", "3", "1", "2"]);
+        assert_eq!(snap.folders, [FolderView { id: "2147483647".into(), name: Some("Spiele".into()), color: Some(0xff8800), guild_ids: vec!["1".into(), "2".into()] }]);
+
+        // Ordner im offiziellen Client geändert: zwei Server ohne Namen und Farbe
+        let changes = s.apply("USER_SETTINGS_UPDATE", &json!({"guild_folders": [
+            {"id": 5, "guild_ids": ["4", "3"]}, {"id": null, "guild_ids": ["1"]}, {"id": null, "guild_ids": ["2"]}
+        ]}));
+        assert!(changes.iter().any(|c| matches!(c, Change::Structure)));
+        let snap = s.snapshot();
+        assert_eq!(snap.guilds.iter().map(|g| g.id.as_str()).collect::<Vec<_>>(), ["4", "3", "1", "2"]);
+        assert_eq!(snap.folders.len(), 1);
+        assert_eq!((snap.folders[0].name.clone(), snap.folders[0].color), (None, None));
+        // Andere Einstellungen ändern die Leiste nicht
+        assert!(s.apply("USER_SETTINGS_UPDATE", &json!({"status": "idle"})).is_empty());
+        // Server verlassen: verschwindet auch aus dem Ordner
+        s.apply("GUILD_DELETE", &json!({"id": "3"}));
+        assert_eq!(s.snapshot().folders[0].guild_ids, ["4"]);
     }
 
     #[test]

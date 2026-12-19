@@ -63,6 +63,7 @@
   "account.logoutConfirm": "Çıkış yapmak istiyor musun? Kayıtlı erişim bu cihazdan silinecek.",
 
   "sidebar.servers": "Sunucular",
+  "sidebar.folder": "Klasör: {name}",
   "sidebar.dms": "Direkt mesajlar",
   "sidebar.noDms": "Henüz direkt mesaj yok.",
   "sidebar.noChannels": "Görünür kanal yok.",

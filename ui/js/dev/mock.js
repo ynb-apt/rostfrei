@@ -45,12 +45,18 @@ const PROFILES = {
 const G1 = '300000000000000001';
 const G2 = '300000000000000002';
 const G3 = '300000000000000003';
+// Zwei Server in einem Ordner (am Ende der Leiste, zugeklappt)
+const G4 = '300000000000000004';
+const G5 = '300000000000000005';
 
 const guilds = [
   { id: G1, name: L('Rostschmiede', 'Rust Workshop'), icon: null, unread: true, mentions: 2, muted: false, unavailable: false },
   { id: G2, name: L('Linux-Café', 'Linux Café'), icon: null, unread: true, mentions: 0, muted: false, unavailable: false },
   { id: G3, name: L('Datenschutz-Ecke', 'Privacy Corner'), icon: null, unread: false, mentions: 0, muted: true, unavailable: false },
+  { id: G4, name: L('Spieleabend', 'Game Night'), icon: null, unread: true, mentions: 1, muted: false, unavailable: false },
+  { id: G5, name: L('Musikecke', 'Music Corner'), icon: null, unread: true, mentions: 0, muted: false, unavailable: false },
 ];
+const folders = [{ id: '7301', name: L('Freizeit', 'Free time'), color: 0x2f9e44, guild_ids: [G4, G5] }];
 
 const chan = (id, name, kind, parent_id, extra = {}) => ({
   id, name, kind, parent_id, topic: null, nsfw: false, can_send: true, can_attach: true, can_react: true,
@@ -114,6 +120,12 @@ const channels = {
     chan('400000000000000101', L('willkommen', 'welcome'), 0, null),
     chan('400000000000000102', 'distros', 0, null, { unread: true }),
     chan('400000000000000103', 'dotfiles', 0, null),
+  ],
+  [G4]: [
+    chan('400000000000000301', L('treffpunkt', 'lobby'), 0, null, { unread: true, mentions: 1 }),
+  ],
+  [G5]: [
+    chan('400000000000000401', L('empfehlungen', 'recommendations'), 0, null, { unread: true }),
   ],
   [G3]: [
     chan('400000000000000201', L('allgemein', 'general'), 0, null),
@@ -532,7 +544,7 @@ let settings = {
 let activeChannel = null;
 const searchWarm = new Set();
 
-const snapshot = () => ({ me: ME, guilds, dms });
+const snapshot = () => ({ me: ME, guilds, folders, dms });
 
 function setStatus(state, detail = null) {
   status = { state, detail };
@@ -718,7 +730,7 @@ const handlers = {
     const u = PEOPLE.find((x) => x.id === userId);
     if (!u) return fail(L('Unbekannter Nutzer', 'Unknown user'));
     const extra = PROFILES[userId] || {};
-    const mutual = guilds.filter((g) => u.id !== ME.id && (u.id === MARA.id || g.id !== G3)).map((g) => ({ id: g.id, name: g.name, icon: null }));
+    const mutual = guilds.filter((g) => u.id !== ME.id && (u.id === MARA.id || g.id !== G3) && g.id !== G4 && g.id !== G5).map((g) => ({ id: g.id, name: g.name, icon: null }));
     return new Promise((resolve) => setTimeout(() => resolve({
       id: u.id, username: u.username, global_name: u.global_name, avatar: null, banner: null,
       accent_color: extra.accent ?? null, bot: u.bot, bio: extra.bio || null, pronouns: extra.pronouns || null,

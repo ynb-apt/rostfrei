@@ -63,6 +63,7 @@
   "account.logoutConfirm": "로그아웃할까요? 저장된 접근 정보가 이 기기에서 삭제돼요.",
 
   "sidebar.servers": "서버",
+  "sidebar.folder": "폴더: {name}",
   "sidebar.dms": "다이렉트 메시지",
   "sidebar.noDms": "아직 다이렉트 메시지가 없어요.",
   "sidebar.noChannels": "볼 수 있는 채널이 없어요.",

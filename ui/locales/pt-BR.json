@@ -63,6 +63,7 @@
   "account.logoutConfirm": "Deseja sair? O acesso salvo será excluído deste dispositivo.",
 
   "sidebar.servers": "Servidores",
+  "sidebar.folder": "Pasta: {name}",
   "sidebar.dms": "Mensagens diretas",
   "sidebar.noDms": "Ainda não há mensagens diretas.",
   "sidebar.noChannels": "Nenhum canal visível.",

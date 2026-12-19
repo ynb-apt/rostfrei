@@ -48,7 +48,7 @@ Android: Wie du prüfst, ob eine APK echt ist, steht in der
 
 - **Anmeldung** über die echte Discord-Loginseite in einem abgeschotteten Fenster
   (Captcha, Zwei-Faktor und Passkeys funktionieren wie gewohnt) oder per Token
-- **Server** mit Kategorien und Berechtigungen, **Direktnachrichten** und Gruppen
+- **Server** mit Kategorien und Berechtigungen, deine **Server-Ordner**, **Direktnachrichten** und Gruppen
 - Nachrichten **lesen, senden, antworten, bearbeiten, löschen**
 - **Dateien anhängen** (zusammen bis 10 MB) – per Knopf, Einfügen (Strg+V) oder Drag & Drop
 - **Discord-Markdown**: fett, kursiv, unterstrichen, durchgestrichen, Code, Codeblöcke,

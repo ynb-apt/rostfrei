@@ -45,6 +45,8 @@ export const store = {
 
   me: null,
   guilds: [],
+  /** Server-Ordner der Leiste: { id, name, color, guild_ids } */
+  folders: [],
   dms: [],
   /** guildId → ChannelView[] */
   channels: new Map(),
@@ -121,6 +123,7 @@ export const store = {
   reset() {
     this.me = null;
     this.guilds = [];
+    this.folders = [];
     this.dms = [];
     this.channels.clear();
     this.messages.clear();

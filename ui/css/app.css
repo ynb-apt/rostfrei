@@ -179,7 +179,7 @@ details.help li { margin: .25em 0; }
 }
 .rail::-webkit-scrollbar { display: none; }
 .rail-sep { width: 32px; height: 2px; border-radius: 1px; background: var(--line); flex: none; }
-.rail-item { position: relative; width: 48px; height: 48px; flex: none; }
+.rail-item, .folder-head { position: relative; width: 48px; height: 48px; flex: none; }
 .rail-item > button {
   width: 48px; height: 48px; border: 0; padding: 0; border-radius: 50%; overflow: hidden;
   background: var(--bg-3); color: var(--text); display: grid; place-items: center;
@@ -200,13 +200,31 @@ details.help li { margin: .25em 0; }
   position: absolute; left: -12px; top: 50%; width: 8px; height: 8px; margin-top: -4px;
   border-radius: 0 4px 4px 0; background: var(--text); transition: height .15s, margin .15s;
 }
-.rail-item.active .rail-pill { height: 36px; margin-top: -18px; }
-.rail-item:not(.active):not(.unread) .rail-pill { height: 0; margin-top: 0; }
+:is(.rail-item, .folder-head).active .rail-pill { height: 36px; margin-top: -18px; }
+:is(.rail-item, .folder-head):not(.active):not(.unread) .rail-pill { height: 0; margin-top: 0; }
 .badge {
   min-width: 1.15rem; height: 1.15rem; padding: 0 .35rem; border-radius: 999px; background: var(--danger);
   color: #fff; font-size: .7rem; font-weight: 700; display: inline-grid; place-items: center; line-height: 1;
 }
-.rail-item .badge { position: absolute; right: -4px; bottom: -4px; box-shadow: 0 0 0 3px var(--bg-0); }
+:is(.rail-item, .folder-head) .badge { position: absolute; right: -4px; bottom: -4px; box-shadow: 0 0 0 3px var(--bg-0); }
+/* Server-Ordner: zu als 2×2-Raster, offen mit Ordnersymbol und den Servern darunter */
+.rail-folder { display: flex; flex-direction: column; align-items: center; gap: 8px; flex: none; width: 48px; border-radius: 16px; }
+.rail-folder.open { background: color-mix(in srgb, var(--folder-color, var(--accent)) 16%, var(--bg-1)); padding-bottom: 8px; }
+.folder-head > button {
+  width: 48px; height: 48px; border: 0; padding: 0; border-radius: 16px; display: grid; place-items: center;
+  background: color-mix(in srgb, var(--folder-color, var(--accent)) 22%, var(--bg-3)); color: var(--folder-color, var(--accent));
+  transition: background .15s;
+}
+.rail-folder.open .folder-head > button { background: transparent; }
+.folder-head > button:hover { background: color-mix(in srgb, var(--folder-color, var(--accent)) 32%, var(--bg-3)); }
+.folder-head > button svg.icon { width: 26px; height: 26px; fill: currentColor; fill-opacity: .25; }
+.folder-grid { display: grid; grid-template-columns: repeat(2, 17px); grid-auto-rows: 17px; gap: 3px; }
+.folder-mini {
+  width: 17px; height: 17px; border-radius: 50%; overflow: hidden; background: var(--bg-3); color: var(--text);
+  display: grid; place-items: center; font-size: .45rem; font-weight: 700; line-height: 1;
+}
+.folder-mini img { width: 100%; height: 100%; object-fit: cover; }
+.folder-mini span { overflow: hidden; white-space: nowrap; max-width: 100%; }
 
 .sidebar { background: var(--side-bg, var(--bg-1)); display: flex; flex-direction: column; min-width: 0; padding-top: var(--safe-top); }
 .sidebar-head {

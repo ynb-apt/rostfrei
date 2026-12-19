@@ -47,7 +47,7 @@ Android: how to check that an APK is genuine is explained in
 
 - **Sign in** through the real Discord login page in an isolated window (captcha,
   two-factor authentication and passkeys work as usual) or with a token
-- **Servers** with categories and permissions, **direct messages** and groups
+- **Servers** with categories and permissions, your **server folders**, **direct messages** and groups
 - **Read, send, reply to, edit and delete** messages
 - **Attach files** (up to 10 MB in total) – with the button, by pasting (Ctrl+V) or by drag and drop
 - **Discord Markdown**: bold, italic, underline, strikethrough, code, code blocks, quotes,

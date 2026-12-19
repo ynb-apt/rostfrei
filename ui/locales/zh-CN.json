@@ -63,6 +63,7 @@
   "account.logoutConfirm": "要退出登录吗？已保存的登录信息将从这台设备上删除。",
 
   "sidebar.servers": "服务器",
+  "sidebar.folder": "文件夹：{name}",
   "sidebar.dms": "私信",
   "sidebar.noDms": "还没有私信。",
   "sidebar.noChannels": "没有可见的频道。",

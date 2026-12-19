@@ -63,6 +63,7 @@
   "account.logoutConfirm": "Bạn có muốn đăng xuất không? Quyền truy cập đã lưu sẽ bị xóa khỏi thiết bị này.",
 
   "sidebar.servers": "Máy chủ",
+  "sidebar.folder": "Thư mục: {name}",
   "sidebar.dms": "Tin nhắn trực tiếp",
   "sidebar.noDms": "Chưa có tin nhắn trực tiếp.",
   "sidebar.noChannels": "Không có kênh nào hiển thị.",

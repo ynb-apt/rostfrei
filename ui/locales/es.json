@@ -63,6 +63,7 @@
   "account.logoutConfirm": "¿Quieres cerrar sesión? El acceso guardado se eliminará de este dispositivo.",
 
   "sidebar.servers": "Servidores",
+  "sidebar.folder": "Carpeta: {name}",
   "sidebar.dms": "Mensajes directos",
   "sidebar.noDms": "Aún no hay mensajes directos.",
   "sidebar.noChannels": "No hay canales visibles.",

@@ -63,6 +63,7 @@
   "account.logoutConfirm": "Выйти из аккаунта? Сохранённый доступ будет удалён с этого устройства.",
 
   "sidebar.servers": "Серверы",
+  "sidebar.folder": "Папка: {name}",
   "sidebar.dms": "Личные сообщения",
   "sidebar.noDms": "Личных сообщений пока нет.",
   "sidebar.noChannels": "Нет видимых каналов.",

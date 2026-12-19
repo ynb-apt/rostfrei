@@ -227,6 +227,7 @@ function applySnapshot(snapshot) {
   if (!snapshot) return;
   store.me = snapshot.me;
   store.guilds = snapshot.guilds;
+  store.folders = Array.isArray(snapshot.folders) ? snapshot.folders : [];
   store.dms = snapshot.dms;
   // Kanallisten von Servern, in denen du nicht mehr bist, verwerfen
   for (const gid of [...store.channels.keys()]) if (!store.guild(gid)) store.channels.delete(gid);
