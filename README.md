@@ -47,19 +47,24 @@ Android: how to check that an APK is genuine is explained in
 
 - **Sign in** through the real Discord login page in an isolated window (captcha,
   two-factor authentication and passkeys work as usual) or with a token
-- **Servers** with categories and permissions, your **server folders**, **direct messages** and groups
+- **Servers** with categories and permissions, **direct messages** and groups
+- **Join servers** with an invite link – invites in the chat show a preview card – and **leave** them
+- **Server folders**: create, rename and recolor them, rearrange servers by drag and drop or from
+  the menu
 - **Read, send, reply to, edit and delete** messages
 - **Attach files** (up to 10 MB in total) – with the button, by pasting (Ctrl+V) or by drag and drop
 - **Discord Markdown**: bold, italic, underline, strikethrough, code, code blocks, quotes,
   spoilers, headings, lists, timestamps, mentions, server emojis
 - **Reactions** with an emoji picker (search, recently used, server emojis, skin tones), replies,
-  forwarded messages, link previews, stickers
+  link previews; **forward messages** to up to five places and **send stickers**
 - **Polls**: vote, take your vote back, see the results
 - **Search** in a channel, a direct message or a whole server – and jump straight to a result
 - **Pinned messages**: view, pin and unpin
 - **Profiles** with bio, roles and mutual servers – start a direct message from there
 - **Friends**: see who is online and what they are playing or listening to; accept, decline,
-  cancel and send friend requests; remove friends and unblock people
+  cancel and send friend requests; give friends a nickname; remove, block and unblock people
+- **Group chats**: create them, rename them, add and remove people, leave them
+- **Your profile**: display name, avatar, pronouns and bio; your nickname on each server
 - **Member list** next to the chat, sorted by role and online status – on phones it opens as
   a page of its own
 - **Threads and forums**: open, follow and leave threads, start a thread from a message,
@@ -69,9 +74,17 @@ Android: how to check that an APK is genuine is explained in
   menu, and replies only you can see
 - **Suggestions while typing** for `@` members, `#` channels, `:` emojis and `/` commands
 - **Your status**: online, idle, do not disturb or invisible
-- **Unread markers** and mention counters; muted channels and servers are respected
+- **Unread markers** and mention counters; **mark as read**; a **mentions inbox** across all servers
+- **Notification settings** for servers, channels and direct messages: mute for a while or until
+  you turn it back on; all messages, only @mentions or nothing; ignore @everyone and role mentions
+- **Moderation** with the right permissions: kick, ban, timeout, nicknames and roles; create,
+  edit and delete channels; rename a server and change its icon; create invite links
+- **Voice channels**: see who is in them (muted, deafened, streaming) – joining a call is not
+  supported yet
 - See who is typing – your own typing is **not** sent by default
-- **Notifications** for mentions and direct messages
+- **Notifications** for mentions and direct messages – on Android also in the background if you
+  turn on “Stay connected in the background” (a foreground service with a permanent
+  notification, no Google services; it uses more battery)
 - **Tor and proxies**: send all of your account's traffic through Tor or another proxy – see
   [Tor and proxies](#tor-and-proxies)
 - **Customizable**: nine themes or your own colors, a gradient or your own background image,
@@ -292,12 +305,12 @@ deleted locally when you sign out (the browser session stays valid).
 
 ## Not included yet
 
-- Voice and video chat, screen sharing
-- Background push notifications on Android: notifications only arrive while Rostfrei is open,
-  because Android freezes background apps after a short time. A solution without Google is
-  planned, e.g. a foreground service or UnifiedPush.
+- Joining voice and video calls, screen sharing (you can see who is in a voice channel)
+- Push notifications without a permanent connection (e.g. UnifiedPush)
+- Accepting invite links to group chats and friend invite links
 - Emoji search in your own language (it uses the English names)
-- Server settings; app activities (web pages inside Discord) and purchases inside apps
+- Advanced server settings (roles and permissions, emojis, AutoMod, audit log); app activities
+  (web pages inside Discord) and purchases inside apps
 
 ## Project structure
 

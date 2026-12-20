@@ -3,10 +3,15 @@
     xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET" />
 
-    <!-- Das Benachrichtigungs-Plugin braucht beides nur für geplante Benachrichtigungen,
-         die Rostfrei nicht nutzt: kein Start beim Hochfahren, keine Wakelocks. -->
+    <!-- Das Benachrichtigungs-Plugin braucht das nur für geplante Benachrichtigungen,
+         die Rostfrei nicht nutzt: kein Start beim Hochfahren. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" tools:node="remove" />
-    <uses-permission android:name="android.permission.WAKE_LOCK" tools:node="remove" />
+
+    <!-- Hintergrundverbindung (Einstellungen → Benachrichtigungen, standardmäßig aus):
+         Vordergrunddienst mit dauerhafter Mitteilung und Wakelock, nur solange er läuft. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <!-- AndroidTV support -->
     <uses-feature android:name="android.software.leanback" android:required="false" />
@@ -128,6 +133,16 @@
         <receiver
             android:name="app.tauri.notification.LocalNotificationRestoreReceiver"
             tools:node="remove" />
+
+        <service
+            android:name=".BackgroundService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse"
+            android:stopWithTask="true">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeps the chat connection open for message notifications without Google push services" />
+        </service>
 
         <provider
           android:name="androidx.core.content.FileProvider"

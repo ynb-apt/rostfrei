@@ -43,6 +43,8 @@ pub struct OutgoingMessage {
     pub reply_to: Option<String>,
     pub guild_id: Option<String>,
     pub files: Vec<UploadFile>,
+    /// Bis zu drei Sticker (Nachricht darf dann leer sein)
+    pub sticker_ids: Vec<String>,
 }
 
 /// Welche Nachrichten eines Kanals geladen werden.
@@ -204,6 +206,22 @@ impl Http {
     /// Wie [`Self::request`], mit `X-Context-Properties` (wo in Discords Client die
     /// Aktion ausgelöst wurde) – so schickt es auch der offizielle Client mit.
     async fn request_ctx(&self, method: Method, path: &str, body: Body<'_>, context: Option<&Value>) -> Result<Value> {
+        self.request_full(method, path, body, context, None).await
+    }
+
+    /// Mit Grund fürs Audit-Log des Servers (`X-Audit-Log-Reason`, schon URL-kodiert).
+    async fn request_reason(&self, method: Method, path: &str, body: Body<'_>, reason: Option<&str>) -> Result<Value> {
+        self.request_full(method, path, body, None, reason).await
+    }
+
+    async fn request_full(
+        &self,
+        method: Method,
+        path: &str,
+        body: Body<'_>,
+        context: Option<&Value>,
+        reason: Option<&str>,
+    ) -> Result<Value> {
         use base64::Engine as _;
         let url = format!("{API_BASE}{path}");
         let context = context.map(|c| base64::engine::general_purpose::STANDARD.encode(c.to_string()));
@@ -216,6 +234,9 @@ impl Http {
             }
             if let Some(c) = &context {
                 req = req.header("X-Context-Properties", c);
+            }
+            if let Some(r) = reason {
+                req = req.header("X-Audit-Log-Reason", r);
             }
             req = match &body {
                 Body::None => req,
@@ -581,8 +602,11 @@ impl Http {
 
     pub async fn send_message(&self, channel_id: &str, msg: OutgoingMessage) -> Result<Value> {
         check_id(channel_id)?;
-        if msg.content.trim().is_empty() && msg.files.is_empty() {
+        if msg.content.trim().is_empty() && msg.files.is_empty() && msg.sticker_ids.is_empty() {
             return Err(Error::Invalid(tr("core.error.messageEmpty")));
+        }
+        if msg.sticker_ids.len() > 3 || !msg.sticker_ids.iter().all(|id| snowflake::is_valid(id)) {
+            return Err(Error::Invalid(tr("core.error.badInput")));
         }
         if msg.content.chars().count() > 4000 {
             return Err(Error::Invalid(tr("core.error.messageTooLong")));
@@ -605,6 +629,9 @@ impl Http {
                 reference["guild_id"] = json!(g);
             }
             payload["message_reference"] = reference;
+        }
+        if !msg.sticker_ids.is_empty() {
+            payload["sticker_ids"] = json!(msg.sticker_ids);
         }
 
         let path = format!("/channels/{channel_id}/messages");
@@ -631,6 +658,225 @@ impl Http {
             Ok(form)
         };
         self.request(Method::POST, &path, Body::Multipart(&build)).await
+    }
+
+    // ------------------------------------------------------------- Verwaltung
+
+    /// Einladung ansehen (mit ungefähren Mitgliederzahlen).
+    pub async fn invite(&self, code: &str) -> Result<Value> {
+        if !crate::manage::valid_invite_code(code) {
+            return Err(Error::Invalid(tr("core.error.badInvite")));
+        }
+        self.get(&format!("/invites/{code}?with_counts=true&with_expiration=true")).await
+    }
+
+    /// Einladung annehmen. Verlangt Discord ein Captcha, bricht Rostfrei ab –
+    /// das geht nur in Discords eigener App.
+    pub async fn accept_invite(&self, code: &str) -> Result<Value> {
+        if !crate::manage::valid_invite_code(code) {
+            return Err(Error::Invalid(tr("core.error.badInvite")));
+        }
+        let ctx = json!({ "location": "Join Guild" });
+        match self.request_ctx(Method::POST, &format!("/invites/{code}"), Body::Json(&json!({})), Some(&ctx)).await {
+            Err(Error::Api { code: -1, .. }) => Err(Error::Other(tr("core.error.inviteCaptcha"))),
+            other => other,
+        }
+    }
+
+    pub async fn create_invite(&self, channel_id: &str, body: &Value) -> Result<Value> {
+        check_id(channel_id)?;
+        let v = self.request(Method::POST, &format!("/channels/{channel_id}/invites"), Body::Json(body)).await?;
+        if v.is_null() {
+            // Discord hat Einladungen auf diesem Server abgeschaltet (204 ohne Inhalt)
+            return Err(Error::Other(tr("core.error.invitesDisabled")));
+        }
+        Ok(v)
+    }
+
+    pub async fn leave_guild(&self, guild_id: &str) -> Result<()> {
+        check_id(guild_id)?;
+        let body = json!({ "lurking": false });
+        self.request(Method::DELETE, &format!("/users/@me/guilds/{guild_id}"), Body::Json(&body)).await.map(|_| ())
+    }
+
+    /// Benachrichtigungen eines Servers ändern; `None` = Direktnachrichten (`@me`).
+    pub async fn guild_settings(&self, guild_id: Option<&str>, body: &Value) -> Result<Value> {
+        let target = match guild_id {
+            Some(g) => {
+                check_id(g)?;
+                g
+            }
+            None => "@me",
+        };
+        self.request(Method::PATCH, &format!("/users/@me/guilds/{target}/settings"), Body::Json(body)).await
+    }
+
+    /// Mehrere Kanäle auf einmal als gelesen markieren.
+    pub async fn ack_bulk(&self, targets: &[(String, String)]) -> Result<()> {
+        for chunk in targets.chunks(100) {
+            let mut states = Vec::new();
+            for (cid, mid) in chunk {
+                check_id(cid)?;
+                check_id(mid)?;
+                states.push(json!({ "channel_id": cid, "message_id": mid, "read_state_type": 0 }));
+            }
+            self.request(Method::POST, "/read-states/ack-bulk", Body::Json(&json!({ "read_states": states })))
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// Erwähnungen der letzten sieben Tage.
+    pub async fn mentions(&self, before: Option<&str>, guild_id: Option<&str>, roles: bool, everyone: bool) -> Result<Vec<Value>> {
+        let mut path = format!("/users/@me/mentions?limit=25&roles={roles}&everyone={everyone}");
+        if let Some(b) = before {
+            check_id(b)?;
+            path.push_str(&format!("&before={b}"));
+        }
+        if let Some(g) = guild_id {
+            check_id(g)?;
+            path.push_str(&format!("&guild_id={g}"));
+        }
+        let v = self.get(&path).await?;
+        Ok(v.as_array().cloned().unwrap_or_default())
+    }
+
+    pub async fn delete_mention(&self, message_id: &str) -> Result<()> {
+        check_id(message_id)?;
+        self.request(Method::DELETE, &format!("/users/@me/mentions/{message_id}"), Body::None).await.map(|_| ())
+    }
+
+    pub async fn block_user(&self, user_id: &str) -> Result<()> {
+        check_id(user_id)?;
+        let ctx = json!({ "location": "ContextMenu" });
+        self.request_ctx(Method::PUT, &format!("/users/@me/relationships/{user_id}"), Body::Json(&json!({ "type": 2 })), Some(&ctx))
+            .await
+            .map(|_| ())
+    }
+
+    pub async fn set_friend_nickname(&self, user_id: &str, nickname: Option<&str>) -> Result<()> {
+        check_id(user_id)?;
+        self.request(Method::PATCH, &format!("/users/@me/relationships/{user_id}"), Body::Json(&json!({ "nickname": nickname })))
+            .await
+            .map(|_| ())
+    }
+
+    pub async fn create_group(&self, body: &Value) -> Result<Value> {
+        self.request(Method::POST, "/users/@me/channels", Body::Json(body)).await
+    }
+
+    pub async fn add_group_member(&self, channel_id: &str, user_id: &str) -> Result<()> {
+        check_id(channel_id)?;
+        check_id(user_id)?;
+        self.request(Method::PUT, &format!("/channels/{channel_id}/recipients/{user_id}"), Body::None).await.map(|_| ())
+    }
+
+    pub async fn remove_group_member(&self, channel_id: &str, user_id: &str) -> Result<()> {
+        check_id(channel_id)?;
+        check_id(user_id)?;
+        self.request(Method::DELETE, &format!("/channels/{channel_id}/recipients/{user_id}"), Body::None).await.map(|_| ())
+    }
+
+    /// Direktnachricht schließen oder Gruppe verlassen.
+    pub async fn close_channel(&self, channel_id: &str) -> Result<()> {
+        check_id(channel_id)?;
+        self.request(Method::DELETE, &format!("/channels/{channel_id}?silent=false"), Body::None).await.map(|_| ())
+    }
+
+    /// Kanal ändern (Name, Thema …) – auch Gruppennamen.
+    pub async fn modify_channel(&self, channel_id: &str, body: &Value, reason: Option<&str>) -> Result<Value> {
+        check_id(channel_id)?;
+        self.request_reason(Method::PATCH, &format!("/channels/{channel_id}"), Body::Json(body), reason).await
+    }
+
+    pub async fn create_channel(&self, guild_id: &str, body: &Value) -> Result<Value> {
+        check_id(guild_id)?;
+        self.request(Method::POST, &format!("/guilds/{guild_id}/channels"), Body::Json(body)).await
+    }
+
+    pub async fn delete_channel(&self, channel_id: &str) -> Result<()> {
+        check_id(channel_id)?;
+        self.request(Method::DELETE, &format!("/channels/{channel_id}"), Body::None).await.map(|_| ())
+    }
+
+    pub async fn modify_guild(&self, guild_id: &str, body: &Value) -> Result<Value> {
+        check_id(guild_id)?;
+        self.request(Method::PATCH, &format!("/guilds/{guild_id}"), Body::Json(body)).await
+    }
+
+    pub async fn modify_me(&self, body: &Value) -> Result<Value> {
+        self.request(Method::PATCH, "/users/@me", Body::Json(body)).await
+    }
+
+    pub async fn modify_profile(&self, body: &Value) -> Result<Value> {
+        self.request(Method::PATCH, "/users/@me/profile", Body::Json(body)).await
+    }
+
+    pub async fn set_own_nick(&self, guild_id: &str, body: &Value) -> Result<Value> {
+        check_id(guild_id)?;
+        self.request(Method::PATCH, &format!("/guilds/{guild_id}/members/@me"), Body::Json(body)).await
+    }
+
+    pub async fn set_folders(&self, body: &Value) -> Result<Value> {
+        self.request(Method::PATCH, "/users/@me/settings", Body::Json(body)).await
+    }
+
+    /// Leitet eine Nachricht in einen anderen Kanal weiter.
+    pub async fn forward_message(&self, target: &str, channel_id: &str, message_id: &str, guild_id: Option<&str>) -> Result<Value> {
+        check_id(target)?;
+        check_id(channel_id)?;
+        check_id(message_id)?;
+        let mut reference = json!({ "type": 1, "channel_id": channel_id, "message_id": message_id });
+        if let Some(g) = guild_id {
+            check_id(g)?;
+            reference["guild_id"] = json!(g);
+        }
+        let payload = json!({
+            "content": "",
+            "nonce": snowflake::nonce(),
+            "tts": false,
+            "flags": 0,
+            "message_reference": reference,
+        });
+        self.request(Method::POST, &format!("/channels/{target}/messages"), Body::Json(&payload)).await
+    }
+
+    /// Standard-Sticker-Pakete von Discord.
+    pub async fn sticker_packs(&self) -> Result<Value> {
+        self.get("/sticker-packs").await
+    }
+
+    pub async fn kick(&self, guild_id: &str, user_id: &str, reason: Option<&str>) -> Result<()> {
+        check_id(guild_id)?;
+        check_id(user_id)?;
+        self.request_reason(Method::DELETE, &format!("/guilds/{guild_id}/members/{user_id}"), Body::None, reason)
+            .await
+            .map(|_| ())
+    }
+
+    pub async fn ban(&self, guild_id: &str, user_id: &str, body: &Value, reason: Option<&str>) -> Result<()> {
+        check_id(guild_id)?;
+        check_id(user_id)?;
+        self.request_reason(Method::PUT, &format!("/guilds/{guild_id}/bans/{user_id}"), Body::Json(body), reason)
+            .await
+            .map(|_| ())
+    }
+
+    /// Mitglied ändern (Timeout, Spitzname).
+    pub async fn modify_member(&self, guild_id: &str, user_id: &str, body: &Value, reason: Option<&str>) -> Result<Value> {
+        check_id(guild_id)?;
+        check_id(user_id)?;
+        self.request_reason(Method::PATCH, &format!("/guilds/{guild_id}/members/{user_id}"), Body::Json(body), reason).await
+    }
+
+    pub async fn set_member_role(&self, guild_id: &str, user_id: &str, role_id: &str, add: bool) -> Result<()> {
+        check_id(guild_id)?;
+        check_id(user_id)?;
+        check_id(role_id)?;
+        let method = if add { Method::PUT } else { Method::DELETE };
+        self.request(method, &format!("/guilds/{guild_id}/members/{user_id}/roles/{role_id}"), Body::None)
+            .await
+            .map(|_| ())
     }
 
     // ------------------------------------------------------------- Apps und Bots

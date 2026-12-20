@@ -112,13 +112,18 @@ For signed APKs from GitHub Actions, create three repository secrets:
 
 ## Notes
 
-- **Notifications** only arrive while Rostfrei is open. Android freezes background apps after a
-  short time; a solution for reliable notifications without Google is planned, using a
-  foreground service or UnifiedPush.
+- **Notifications** arrive while Rostfrei is open. Android freezes background apps after a short
+  time – for notifications in the background, turn on **Settings → Notifications → Stay
+  connected in the background**. Rostfrei then keeps its connection open with a foreground
+  service, without Google services. Android shows a permanent notification for this (you can
+  hide it in the system settings of the “Background connection” category), and it uses more
+  battery. Swiping Rostfrei away from the recent apps ends the connection.
 - The **back gesture** first closes menus and the open chat; on the start view it sends
   Rostfrei to the background without closing the app.
-- Rostfrei only requests two permissions: **Internet** and **Notifications**. It does not start
-  by itself when the phone boots.
+- Rostfrei only asks for one permission: **Notifications**. It also declares **Internet** and,
+  for the optional background connection, a foreground service and keeping the processor
+  awake – both are only used while that setting is on. Rostfrei does not start by itself when
+  the phone boots.
 - Sign-in data and settings are **excluded from backups and device transfers** – so the token
   does not leave the device through Seedvault either. After a restore, simply sign in again.
 - Signing in briefly opens the real Discord page inside the app; at the top right there is

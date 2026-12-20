@@ -8,6 +8,7 @@ import { store } from '../store.js';
 import { avatarEl, h, isTouch, userAvatarUrl } from '../util.js';
 import { confirmDialog, menu, toast } from './overlay.js';
 import { openProfile } from './profile.js';
+import { friendNicknameDialog, friendPicker, blockUser } from './manage.js';
 
 export const FRIEND = 1;
 export const BLOCKED = 2;
@@ -147,7 +148,10 @@ export function createFriends(app) {
       anchor,
       items: [
         { icon: 'people', label: t('friends.profile'), action: () => showProfile(f, anchor) },
+        { icon: 'pencil', label: t('friends.nickname'), action: () => friendNicknameDialog(f) },
+        { icon: 'plus', label: t('group.newWith'), action: () => friendPicker({ preselect: [f.user.id] }) },
         { icon: 'x', label: t('friends.remove'), danger: true, action: () => act(f, 'remove') },
+        { icon: 'slash', label: t('friends.block'), danger: true, action: () => blockUser(f.user) },
       ],
     });
   }

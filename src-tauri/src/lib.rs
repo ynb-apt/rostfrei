@@ -4,10 +4,12 @@
 mod android;
 mod app_icon;
 mod auth;
+mod background;
 mod commands;
 mod events;
 mod features;
 mod interactions;
+mod manage;
 mod media;
 mod network;
 mod social;
@@ -75,6 +77,7 @@ pub fn run() {
             commands::get_snapshot,
             commands::get_channels,
             commands::set_active_channel,
+            commands::set_app_visible,
             commands::fetch_messages,
             commands::send_message,
             commands::edit_message,
@@ -114,6 +117,38 @@ pub fn run() {
             interactions::command_autocomplete,
             interactions::click_component,
             interactions::submit_modal,
+            manage::get_invite,
+            manage::join_invite,
+            manage::create_invite,
+            manage::leave_guild,
+            manage::get_notify,
+            manage::set_notify,
+            manage::mark_read,
+            manage::get_mentions,
+            manage::delete_mention,
+            manage::block_user,
+            manage::set_friend_nickname,
+            manage::create_group,
+            manage::rename_group,
+            manage::add_group_member,
+            manage::remove_group_member,
+            manage::close_dm,
+            manage::update_profile,
+            manage::set_guild_nick,
+            manage::save_folders,
+            manage::forward_message,
+            manage::get_stickers,
+            manage::sticker_packs,
+            manage::get_moderation,
+            manage::kick_member,
+            manage::ban_member,
+            manage::timeout_member,
+            manage::set_member_nick,
+            manage::set_member_role,
+            manage::edit_channel,
+            manage::create_channel,
+            manage::delete_channel,
+            manage::edit_guild,
         ])
         .run(tauri::generate_context!())
         .expect("Rostfrei konnte nicht gestartet werden");

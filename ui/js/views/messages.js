@@ -9,6 +9,7 @@ import { renderMarkdown, isEmojiOnly, plainPreview } from '../markdown.js';
 import { store } from '../store.js';
 import { t, tn, formatPercent } from '../i18n.js';
 import { renderComponents, componentText, hasComponents } from './components.js';
+import { findInvites, inviteCard } from './invites.js';
 
 const GROUP_WINDOW_MS = 7 * 60 * 1000;
 /** Nachrichten-Flags von Apps */
@@ -177,7 +178,7 @@ export function renderMessage(m, opts) {
 
   for (const snap of m.message_snapshots || []) {
     const inner = snap.message || {};
-    const fw = h('div.forwarded', null, h('div.fw-label', null, icon('reply'), t('messages.forwarded')));
+    const fw = h('div.forwarded', null, h('div.fw-label', null, icon('forward'), t('messages.forwarded')));
     if (inner.content) fw.append(h('div.content', null, renderMarkdown(inner.content, markdownContext(inner, opts))));
     if (inner.attachments && inner.attachments.length) fw.append(attachments(inner.attachments));
     if (inner.embeds && inner.embeds.length && settingsRef.showEmbeds !== false) fw.append(embeds(inner.embeds, opts));
@@ -187,6 +188,8 @@ export function renderMessage(m, opts) {
   if (m.poll) body.append(poll(m, opts));
   if (m.attachments && m.attachments.length) body.append(attachments(m.attachments));
   if (m.sticker_items && m.sticker_items.length) body.append(stickers(m.sticker_items));
+  // Einladungen als Karte (Daten kommen über den Rust-Kern von Discord)
+  if (!m.pending && !m.failed && settingsRef.showEmbeds !== false) for (const code of findInvites(m.content)) body.append(inviteCard(code));
   if (m.embeds && m.embeds.length && settingsRef.showEmbeds !== false) body.append(embeds(m.embeds, opts));
   if (hasComponents(m)) body.append(renderComponents(m, componentContext(m, ctx, opts)));
   if ((m.flags & LOADING) && !m.content && !hasComponents(m) && !(m.embeds && m.embeds.length)) {

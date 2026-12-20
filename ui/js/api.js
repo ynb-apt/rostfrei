@@ -30,12 +30,13 @@ export const api = {
   getSnapshot: () => invoke('get_snapshot'),
   getChannels: (guildId) => invoke('get_channels', { guildId }),
   setActiveChannel: (channelId) => invoke('set_active_channel', { channelId }),
+  setAppVisible: (visible) => invoke('set_app_visible', { visible }),
   /** page: { before } | { after } | { around } – ohne: die neuesten */
   fetchMessages: (channelId, page = {}) => invoke('fetch_messages', {
     channelId, before: page.before || null, after: page.after || null, around: page.around || null,
   }),
-  sendMessage: (channelId, content, nonce, replyTo = null, files = null) =>
-    invoke('send_message', { channelId, content, nonce, replyTo, files }),
+  sendMessage: (channelId, content, nonce, replyTo = null, files = null, stickerIds = null) =>
+    invoke('send_message', { channelId, content, nonce, replyTo, files, stickerIds }),
   editMessage: (channelId, messageId, content) => invoke('edit_message', { channelId, messageId, content }),
   deleteMessage: (channelId, messageId) => invoke('delete_message', { channelId, messageId }),
   ack: (channelId, messageId) => invoke('ack_message', { channelId, messageId }),
@@ -84,6 +85,53 @@ export const api = {
   commandAutocomplete: (channelId, applicationId, command, options, nonce) => invoke('command_autocomplete', { channelId, applicationId, command, options, nonce }),
   clickComponent: (channelId, messageId, messageFlags, applicationId, componentType, customId, values, nonce) => invoke('click_component', { channelId, messageId, messageFlags, applicationId, componentType, customId, values, nonce }),
   submitModal: (channelId, applicationId, modalId, customId, components, files, nonce) => invoke('submit_modal', { channelId, applicationId, modalId, customId, components, files, nonce }),
+  // Einladungen und Server
+  getInvite: (code) => invoke('get_invite', { code }),
+  /** → { guildId, channelId, verification } */
+  joinInvite: (code) => invoke('join_invite', { code }),
+  /** → Link; channelId optional (sonst ein passender Kanal) */
+  createInvite: (guildId, channelId, maxAge, maxUses) => invoke('create_invite', { guildId, channelId, maxAge, maxUses }),
+  leaveGuild: (guildId) => invoke('leave_guild', { guildId }),
+  // Benachrichtigungen ('@me' = Direktnachrichten)
+  getNotify: (guildId) => invoke('get_notify', { guildId }),
+  /** change: { channelId?, muted?, duration?, level?, suppressEveryone?, suppressRoles? } */
+  setNotify: (guildId, change) => invoke('set_notify', { guildId, change }),
+  markRead: ({ guildId = null, channelId = null }) => invoke('mark_read', { guildId, channelId }),
+  getMentions: (before = null, guildId = null, roles = true, everyone = true) => invoke('get_mentions', { before, guildId, roles, everyone }),
+  deleteMention: (messageId) => invoke('delete_mention', { messageId }),
+  // Freunde und Gruppen
+  blockUser: (userId) => invoke('block_user', { userId }),
+  setFriendNickname: (userId, nickname) => invoke('set_friend_nickname', { userId, nickname }),
+  createGroup: (userIds) => invoke('create_group', { userIds }),
+  renameGroup: (channelId, name) => invoke('rename_group', { channelId, name }),
+  addGroupMember: (channelId, userId) => invoke('add_group_member', { channelId, userId }),
+  removeGroupMember: (channelId, userId) => invoke('remove_group_member', { channelId, userId }),
+  /** Direktnachricht schließen oder Gruppe verlassen */
+  closeDm: (channelId) => invoke('close_dm', { channelId }),
+  // Profil und Ordner
+  /** change: { globalName?, avatar? (data-URL), removeAvatar?, bio?, pronouns? } */
+  updateProfile: (change) => invoke('update_profile', { change }),
+  setGuildNick: (guildId, nick) => invoke('set_guild_nick', { guildId, nick }),
+  /** folders: [{ id, name, color, guild_ids }] – id null bei einzelnen Servern */
+  saveFolders: (folders) => invoke('save_folders', { folders }),
+  // Weiterleiten und Sticker
+  forwardMessage: (channelId, messageId, targets, comment = null) => invoke('forward_message', { channelId, messageId, targets, comment }),
+  getStickers: (channelId) => invoke('get_stickers', { channelId }),
+  stickerPacks: () => invoke('sticker_packs'),
+  // Moderation und Einstellungen
+  getModeration: (guildId, userId) => invoke('get_moderation', { guildId, userId }),
+  kickMember: (guildId, userId, reason = null) => invoke('kick_member', { guildId, userId, reason }),
+  banMember: (guildId, userId, deleteSeconds, reason = null) => invoke('ban_member', { guildId, userId, deleteSeconds, reason }),
+  /** seconds null hebt den Timeout auf */
+  timeoutMember: (guildId, userId, seconds, reason = null) => invoke('timeout_member', { guildId, userId, seconds, reason }),
+  setMemberNick: (guildId, userId, nick) => invoke('set_member_nick', { guildId, userId, nick }),
+  setMemberRole: (guildId, userId, roleId, add) => invoke('set_member_role', { guildId, userId, roleId, add }),
+  /** change: { name?, topic?, slowmode?, nsfw? } */
+  editChannel: (channelId, change) => invoke('edit_channel', { channelId, change }),
+  createChannel: (guildId, name, kind, parentId = null) => invoke('create_channel', { guildId, name, kind, parentId }),
+  deleteChannel: (channelId) => invoke('delete_channel', { channelId }),
+  /** change: { name?, icon? (data-URL), removeIcon? } */
+  editGuild: (guildId, change) => invoke('edit_guild', { guildId, change }),
 };
 
 /** Fehlermeldung aus einem abgelehnten invoke() lesbar machen. */

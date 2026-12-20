@@ -12,6 +12,7 @@ import {
 } from '../appearance.js';
 import { getAsset, putAsset, assetBlob } from '../assets.js';
 import { t, LANGUAGES, languageName, resolveLanguage, formatNumber, formatPercent } from '../i18n.js';
+import { profileEditor } from './manage.js';
 
 const ACCENTS = ['#e8590c', '#e03131', '#d6336c', '#ae3ec9', '#7048e8', '#4263eb', '#1c7ed6', '#1098ad', '#0ca678', '#37b24d', '#f59f00'];
 const PLATFORMS = { linux: 'Linux', windows: 'Windows', android: 'Android', macos: 'macOS' };
@@ -596,7 +597,10 @@ export function openSettings({ onChange, onLogout }) {
     return group(t('settings.notify.title'),
       toggle('notifications', t('settings.notify.enable'),
         t(store.platform === 'android' ? 'settings.notify.hintAndroid' : 'settings.notify.hint'), askNotifications),
-      toggle('notificationContent', t('settings.notify.content'), t('settings.notify.contentHint')));
+      toggle('notificationContent', t('settings.notify.content'), t('settings.notify.contentHint')),
+      store.platform === 'android'
+        ? toggle('backgroundConnection', t('settings.notify.background'), t('settings.notify.backgroundHint'), askNotifications)
+        : null);
   }
 
   function accountTab() {
@@ -608,6 +612,7 @@ export function openSettings({ onChange, onLogout }) {
           avatarEl(me ? userAvatarUrl(me, 64) : null, myName, me ? me.id : 'x'),
           h('div.label', null, h('b', { text: myName }), me ? h('small', { text: `@${me.username}` }) : null),
           h('button.btn.danger', { type: 'button', onClick: () => onLogout() }, icon('logout'), t('account.logout')))),
+      me ? group(t('editprofile.title'), profileEditor()) : null,
       group(t('settings.about.title'),
         h('div.about', null,
           h('p', null, h('b', { text: `Rostfrei ${store.version}` }), ` · ${PLATFORMS[store.platform] || store.platform}`),

@@ -47,6 +47,8 @@ pub struct Settings {
     pub start_invisible: bool,
     pub notifications: bool,
     pub notification_content: bool,
+    /// Android: Verbindung im Hintergrund per Vordergrunddienst offen halten
+    pub background_connection: bool,
     /// Bilder und Videos automatisch laden
     pub load_media: bool,
     pub show_embeds: bool,
@@ -141,6 +143,7 @@ impl Default for Settings {
             start_invisible: false,
             notifications: true,
             notification_content: true,
+            background_connection: false,
             load_media: true,
             show_embeds: true,
             confirm_links: true,

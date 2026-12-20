@@ -95,6 +95,8 @@ pub struct Role {
     pub color: u32,
     pub position: i64,
     pub permissions: u64,
+    /// Von einer App oder einem Boost verwaltet – nicht von Hand vergebbar
+    pub managed: bool,
 }
 
 impl Role {
@@ -110,6 +112,7 @@ impl Role {
             color,
             position: v["position"].as_i64().unwrap_or(0),
             permissions: u64_of(&v["permissions"]),
+            managed: v["managed"].as_bool().unwrap_or(false),
         })
     }
 }
@@ -176,6 +179,8 @@ pub struct Member {
     pub nick: Option<String>,
     pub roles: Vec<String>,
     pub avatar: Option<String>,
+    /// Timeout bis (ISO 8601), nur wenn noch nicht abgelaufen
+    pub timeout_until: Option<String>,
 }
 
 impl Member {
@@ -187,6 +192,9 @@ impl Member {
                 .map(|a| a.iter().filter_map(id_of).collect())
                 .unwrap_or_default(),
             avatar: str_field(v, "avatar"),
+            timeout_until: str_field(v, "communication_disabled_until").filter(|t| {
+                snowflake::parse_iso8601_ms(t).is_some_and(|end| end > snowflake::now_ms())
+            }),
         }
     }
 }
@@ -233,7 +241,12 @@ pub struct Guild {
     pub roles: HashMap<String, Role>,
     pub channels: HashMap<String, Channel>,
     pub emojis: Vec<Emoji>,
+    pub stickers: Vec<Sticker>,
     pub unavailable: bool,
+    /// Server-Standard für Benachrichtigungen (0 alle, 1 nur Erwähnungen)
+    pub default_notifications: u8,
+    /// Sprachkanäle: Nutzer-ID → Status
+    pub voice: HashMap<String, VoiceState>,
 }
 
 impl Guild {
@@ -281,7 +294,15 @@ impl Guild {
             roles,
             channels,
             emojis: Emoji::list(&g["emojis"]),
+            stickers: Sticker::list(&g["stickers"]),
             unavailable,
+            default_notifications: p["default_message_notifications"].as_u64().unwrap_or(1).min(1) as u8,
+            voice: g["voice_states"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(VoiceState::from_value)
+                .collect(),
             id,
         })
     }
@@ -295,6 +316,8 @@ pub struct PrivateChannel {
     pub icon: Option<String>,
     pub recipients: Vec<String>,
     pub last_message_id: u64,
+    /// Gruppen: wer sie erstellt hat (darf Mitglieder entfernen)
+    pub owner_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -309,6 +332,145 @@ struct NotifySettings {
     muted_channels: HashSet<String>,
     suppress_everyone: bool,
     suppress_roles: bool,
+    /// `message_notifications` (0 alle, 1 Erwähnungen, 2 nichts); `None` = Server-Standard
+    level: Option<u8>,
+    mute_end: Option<String>,
+    channels: HashMap<String, ChannelNotify>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+pub struct ChannelNotify {
+    pub muted: bool,
+    pub mute_end: Option<String>,
+    /// 0 alle, 1 Erwähnungen, 2 nichts, 3 wie Server
+    pub level: u8,
+}
+
+/// Benachrichtigungen eines Servers (oder `@me` für Direktnachrichten).
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct NotifyView {
+    pub muted: bool,
+    pub mute_end: Option<String>,
+    pub level: u8,
+    pub suppress_everyone: bool,
+    pub suppress_roles: bool,
+    pub channels: HashMap<String, ChannelNotify>,
+}
+
+/// Wer in einem Sprachkanal ist.
+#[derive(Debug, Clone, PartialEq)]
+pub struct VoiceState {
+    pub channel_id: String,
+    pub muted: bool,
+    pub deafened: bool,
+    pub video: bool,
+    pub stream: bool,
+}
+
+impl VoiceState {
+    fn from_value(v: &Value) -> Option<(String, Self)> {
+        let uid = id_field(v, "user_id")?;
+        let channel_id = id_field(v, "channel_id")?;
+        let b = |k: &str| v[k].as_bool().unwrap_or(false);
+        Some((
+            uid,
+            Self {
+                channel_id,
+                muted: b("self_mute") || b("mute") || b("suppress"),
+                deafened: b("self_deaf") || b("deaf"),
+                video: b("self_video"),
+                stream: b("self_stream"),
+            },
+        ))
+    }
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct VoiceMemberView {
+    pub user_id: String,
+    pub name: String,
+    pub avatar: Option<String>,
+    pub guild_avatar: Option<String>,
+    pub muted: bool,
+    pub deafened: bool,
+    pub video: bool,
+    pub stream: bool,
+}
+
+/// Sticker eines Servers oder eines Standard-Pakets.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Sticker {
+    pub id: String,
+    pub name: String,
+    /// 1 PNG, 2 APNG, 3 Lottie, 4 GIF
+    pub format_type: u8,
+    pub available: bool,
+}
+
+impl Sticker {
+    pub fn from_value(v: &Value) -> Option<Self> {
+        Some(Self {
+            id: id_field(v, "id")?,
+            name: str_field(v, "name").unwrap_or_default(),
+            format_type: v["format_type"].as_u64().unwrap_or(1).min(255) as u8,
+            available: v["available"].as_bool().unwrap_or(true),
+        })
+    }
+
+    pub fn list(v: &Value) -> Vec<Self> {
+        v.as_array()
+            .map(|a| a.iter().filter_map(Sticker::from_value).collect())
+            .unwrap_or_default()
+    }
+}
+
+/// Sticker eines Servers für die Auswahl.
+#[derive(Debug, Clone, Serialize)]
+pub struct StickerSet {
+    pub guild_id: String,
+    pub guild_name: String,
+    pub guild_icon: Option<String>,
+    pub stickers: Vec<Sticker>,
+    /// Hier benutzbar (Rechte, Nitro)
+    pub usable: bool,
+}
+
+/// Was man bei einem Mitglied als Moderator tun darf.
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct ModerationView {
+    pub kick: bool,
+    pub ban: bool,
+    pub timeout: bool,
+    pub roles: bool,
+    pub nick: bool,
+    pub timeout_until: Option<String>,
+    pub current_nick: Option<String>,
+    /// Alle Rollen außer @everyone, höchste zuerst
+    pub role_list: Vec<RoleEdit>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RoleEdit {
+    pub id: String,
+    pub name: String,
+    pub color: Option<u32>,
+    pub assigned: bool,
+    /// Unter der eigenen höchsten Rolle und nicht von einer App verwaltet
+    pub editable: bool,
+}
+
+/// Was man auf einem Server darf (für Menüs).
+#[derive(Debug, Clone, Serialize, Default, PartialEq)]
+pub struct GuildCan {
+    pub manage_guild: bool,
+    pub manage_channels: bool,
+    pub kick: bool,
+    pub ban: bool,
+    pub moderate: bool,
+    pub manage_roles: bool,
+    pub manage_nicknames: bool,
+    pub change_nickname: bool,
+    pub invite: bool,
 }
 
 // ------------------------------------------------------------- Ansichten
@@ -342,6 +504,10 @@ pub struct GuildSummary {
     pub mentions: u32,
     pub muted: bool,
     pub unavailable: bool,
+    pub owner: bool,
+    /// Eigener Spitzname auf dem Server
+    pub nick: Option<String>,
+    pub can: GuildCan,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -365,6 +531,12 @@ pub struct ChannelView {
     pub can_create_threads: bool,
     /// Slash-Befehle und Apps benutzen
     pub can_use_commands: bool,
+    pub can_invite: bool,
+    /// Kanal bearbeiten oder löschen
+    pub can_manage: bool,
+    /// Wer im Sprachkanal ist
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub voice: Vec<VoiceMemberView>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thread: Option<ThreadView>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -382,6 +554,8 @@ pub struct DmView {
     pub unread: bool,
     pub mentions: u32,
     pub muted: bool,
+    /// Gruppe, die du erstellt hast
+    pub owner: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -592,6 +766,7 @@ impl Session {
             for m in candidates {
                 s.store_member(&gid, m);
             }
+            s.store_voice_members(&gid, &g["voice_states"]);
         }
 
         s.apply_guild_order(&d["user_settings"]);
@@ -720,6 +895,7 @@ impl Session {
             icon: str_field(c, "icon"),
             recipients,
             last_message_id: u64_of(&c["last_message_id"]),
+            owner_id: id_field(c, "owner_id"),
             id: id.clone(),
         };
         self.private_channels.insert(id.clone(), pc);
@@ -840,18 +1016,35 @@ impl Session {
 
     fn store_notify_settings(&mut self, v: &Value) -> String {
         let key = id_field(v, "guild_id").unwrap_or_else(|| DM_SETTINGS_KEY.into());
+        let muted = v["muted"].as_bool().unwrap_or(false) && mute_active(&v["mute_config"]);
         let mut ns = NotifySettings {
-            muted: v["muted"].as_bool().unwrap_or(false) && mute_active(&v["mute_config"]),
+            muted,
             suppress_everyone: v["suppress_everyone"].as_bool().unwrap_or(false),
             suppress_roles: v["suppress_roles"].as_bool().unwrap_or(false),
+            level: v["message_notifications"].as_u64().filter(|l| *l <= 2).map(|l| l as u8),
+            mute_end: muted.then(|| str_field(&v["mute_config"], "end_time")).flatten(),
             ..Default::default()
         };
-        for o in v["channel_overrides"].as_array().into_iter().flatten() {
-            if o["muted"].as_bool().unwrap_or(false) && mute_active(&o["mute_config"]) {
-                if let Some(cid) = id_field(o, "channel_id") {
-                    ns.muted_channels.insert(cid);
-                }
+        // Vollständig ist es eine Liste, in Änderungen auch ein Objekt (Kanal-ID → Einstellung)
+        let overrides: Vec<(Option<String>, &Value)> = match &v["channel_overrides"] {
+            Value::Array(a) => a.iter().map(|o| (id_field(o, "channel_id"), o)).collect(),
+            Value::Object(m) => m.iter().map(|(k, o)| (id_field(o, "channel_id").or_else(|| Some(k.clone())), o)).collect(),
+            _ => Vec::new(),
+        };
+        for (cid, o) in overrides {
+            let Some(cid) = cid.filter(|c| snowflake::is_valid(c)) else { continue };
+            let muted = o["muted"].as_bool().unwrap_or(false) && mute_active(&o["mute_config"]);
+            if muted {
+                ns.muted_channels.insert(cid.clone());
             }
+            ns.channels.insert(
+                cid,
+                ChannelNotify {
+                    muted,
+                    mute_end: muted.then(|| str_field(&o["mute_config"], "end_time")).flatten(),
+                    level: o["message_notifications"].as_u64().filter(|l| *l <= 3).map(|l| l as u8).unwrap_or(3),
+                },
+            );
         }
         self.notify.insert(key.clone(), ns);
         key
@@ -880,16 +1073,25 @@ impl Session {
             .member(&guild.id, me)
             .map(|m| m.roles.as_slice())
             .unwrap_or(&[]);
+        let base = self.guild_permissions(guild, me);
+        permissions::apply_overwrites(base, &guild.id, me, roles, &channel.overwrites)
+    }
+
+    /// Rechte eines Mitglieds auf Server-Ebene (ohne Kanal-Überschreibungen).
+    fn guild_permissions(&self, guild: &Guild, user_id: &str) -> u64 {
+        let roles: &[String] = self
+            .member(&guild.id, user_id)
+            .map(|m| m.roles.as_slice())
+            .unwrap_or(&[]);
         let everyone = guild.roles.get(&guild.id).map(|r| r.permissions).unwrap_or(0);
-        let base = permissions::base_permissions(
-            guild.owner_id.as_deref() == Some(me.as_str()),
+        permissions::base_permissions(
+            guild.owner_id.as_deref() == Some(user_id),
             everyone,
             roles
                 .iter()
                 .filter_map(|r| guild.roles.get(r))
                 .map(|r| r.permissions),
-        );
-        permissions::apply_overwrites(base, &guild.id, me, roles, &channel.overwrites)
+        )
     }
 
     fn can_view(&self, guild: &Guild, channel: &Channel) -> bool {
@@ -999,6 +1201,9 @@ impl Session {
                     mentions,
                     muted: self.guild_muted(&g.id),
                     unavailable: g.unavailable,
+                    owner: g.owner_id.as_deref() == Some(self.me.id.as_str()),
+                    nick: self.member(&g.id, &self.me.id).and_then(|m| m.nick.clone()),
+                    can: self.guild_can(g),
                 }
             })
             .collect();
@@ -1065,6 +1270,7 @@ impl Session {
             unread,
             mentions,
             muted: self.dm_muted(&pc.id),
+            owner: pc.kind == GROUP_DM && pc.owner_id.as_deref() == Some(self.me.id.as_str()),
         }
     }
 
@@ -1167,6 +1373,10 @@ impl Session {
             slowmode: ch.slowmode,
             can_create_threads,
             can_use_commands: is_messageable(ch.kind) && perms & permissions::USE_APPLICATION_COMMANDS != 0,
+            can_invite: ch.thread.is_none() && ch.kind != 4 && perms & permissions::CREATE_INSTANT_INVITE != 0,
+            can_manage: perms & permissions::MANAGE_CHANNELS != 0
+                || (ch.thread.is_some() && perms & permissions::MANAGE_THREADS != 0),
+            voice: self.voice_members(guild, &ch.id),
             thread: ch.thread.as_ref().map(|t| ThreadView::new(t, ch.last_message_id)),
             tags: ch.tags.clone(),
         }
@@ -1757,6 +1967,7 @@ impl Session {
                     for m in d["members"].as_array().into_iter().flatten() {
                         self.store_member(&gid, m);
                     }
+                    self.store_voice_members(&gid, &d["voice_states"]);
                     changes.push(Change::Structure);
                     changes.push(Change::Channels(gid));
                 }
@@ -1777,6 +1988,12 @@ impl Session {
                         }
                         if d["emojis"].is_array() {
                             g.emojis = Emoji::list(&d["emojis"]);
+                        }
+                        if d["stickers"].is_array() {
+                            g.stickers = Sticker::list(&d["stickers"]);
+                        }
+                        if let Some(n) = p["default_message_notifications"].as_u64() {
+                            g.default_notifications = n.min(1) as u8;
                         }
                         if let Some(roles) = d["roles"].as_array() {
                             g.roles = roles
@@ -1806,6 +2023,45 @@ impl Session {
                         self.members.remove(&gid);
                     }
                     changes.push(Change::Structure);
+                }
+            }
+            "CHANNEL_RECIPIENT_ADD" | "CHANNEL_RECIPIENT_REMOVE" => {
+                if let (Some(cid), Some(u)) = (id_field(d, "channel_id"), User::from_value(&d["user"])) {
+                    if let Some(pc) = self.private_channels.get_mut(&cid) {
+                        pc.recipients.retain(|r| *r != u.id);
+                        if name == "CHANNEL_RECIPIENT_ADD" && u.id != self.me.id {
+                            pc.recipients.push(u.id.clone());
+                        }
+                        self.users.entry(u.id.clone()).or_insert(u);
+                        changes.push(Change::Structure);
+                    }
+                }
+            }
+            "GUILD_STICKERS_UPDATE" => {
+                if let Some(g) = id_field(d, "guild_id").and_then(|gid| self.guilds.get_mut(&gid)) {
+                    g.stickers = Sticker::list(&d["stickers"]);
+                }
+            }
+            "VOICE_STATE_UPDATE" => {
+                if let (Some(gid), Some(uid)) = (id_field(d, "guild_id"), id_field(d, "user_id")) {
+                    if self.guilds.contains_key(&gid) {
+                        if d["member"].is_object() {
+                            let mut m = d["member"].clone();
+                            m["user_id"] = json!(uid);
+                            self.store_member(&gid, &m);
+                        }
+                        let new = VoiceState::from_value(d).map(|(_, v)| v);
+                        if let Some(g) = self.guilds.get_mut(&gid) {
+                            let changed = g.voice.get(&uid) != new.as_ref();
+                            match new {
+                                Some(v) => g.voice.insert(uid, v),
+                                None => g.voice.remove(&uid),
+                            };
+                            if changed {
+                                changes.push(Change::Channels(gid));
+                            }
+                        }
+                    }
                 }
             }
             "GUILD_EMOJIS_UPDATE" => {
@@ -2102,6 +2358,307 @@ impl Session {
             _ => {}
         }
         changes
+    }
+}
+
+// ------------------------------------------------------------ Verwaltung
+
+impl Session {
+    fn store_voice_members(&mut self, guild_id: &str, states: &Value) {
+        for v in states.as_array().into_iter().flatten() {
+            if let (Some(uid), true) = (id_field(v, "user_id"), v["member"].is_object()) {
+                let mut m = v["member"].clone();
+                m["user_id"] = json!(uid);
+                self.store_member(guild_id, &m);
+            }
+        }
+    }
+
+    fn voice_members(&self, guild: &Guild, channel_id: &str) -> Vec<VoiceMemberView> {
+        let mut out: Vec<VoiceMemberView> = guild
+            .voice
+            .iter()
+            .filter(|(_, v)| v.channel_id == channel_id)
+            .map(|(uid, v)| {
+                let member = self.member(&guild.id, uid);
+                let user = self.users.get(uid);
+                VoiceMemberView {
+                    user_id: uid.clone(),
+                    name: member
+                        .and_then(|m| m.nick.clone())
+                        .or_else(|| user.map(|u| u.display_name().to_string()))
+                        .unwrap_or_else(|| tr("core.unknownUser")),
+                    avatar: user.and_then(|u| u.avatar.clone()),
+                    guild_avatar: member.and_then(|m| m.avatar.clone()),
+                    muted: v.muted,
+                    deafened: v.deafened,
+                    video: v.video,
+                    stream: v.stream,
+                }
+            })
+            .collect();
+        out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then_with(|| a.user_id.cmp(&b.user_id)));
+        out
+    }
+
+    /// Höchste Rollenposition (Besitzer: ganz oben).
+    fn top_position(&self, guild: &Guild, user_id: &str) -> i64 {
+        if guild.owner_id.as_deref() == Some(user_id) {
+            return i64::MAX;
+        }
+        self.member(&guild.id, user_id)
+            .map(|m| m.roles.iter().filter_map(|r| guild.roles.get(r)).map(|r| r.position).max().unwrap_or(0))
+            .unwrap_or(0)
+    }
+
+    fn guild_can(&self, guild: &Guild) -> GuildCan {
+        if guild.unavailable {
+            return GuildCan::default();
+        }
+        let p = self.guild_permissions(guild, &self.me.id);
+        let has = |bit: u64| p & bit != 0;
+        GuildCan {
+            manage_guild: has(permissions::MANAGE_GUILD),
+            manage_channels: has(permissions::MANAGE_CHANNELS),
+            kick: has(permissions::KICK_MEMBERS),
+            ban: has(permissions::BAN_MEMBERS),
+            moderate: has(permissions::MODERATE_MEMBERS),
+            manage_roles: has(permissions::MANAGE_ROLES),
+            manage_nicknames: has(permissions::MANAGE_NICKNAMES),
+            change_nickname: has(permissions::CHANGE_NICKNAME) || has(permissions::MANAGE_NICKNAMES),
+            invite: self.invite_channel(&guild.id, None).is_some(),
+        }
+    }
+
+    /// Kanal für eine neue Einladung: der gewünschte, sonst der erste sichtbare
+    /// Text- oder Sprachkanal, in dem man einladen darf.
+    pub fn invite_channel(&self, guild_id: &str, preferred: Option<&str>) -> Option<String> {
+        let guild = self.guilds.get(guild_id)?;
+        let ok = |c: &Channel| {
+            c.thread.is_none()
+                && matches!(c.kind, 0 | 2 | 5 | 13 | 15 | 16)
+                && self.can_view(guild, c)
+                && self.channel_permissions(guild, c) & permissions::CREATE_INSTANT_INVITE != 0
+        };
+        if let Some(c) = preferred.and_then(|id| guild.channels.get(id)).filter(|c| ok(c)) {
+            return Some(c.id.clone());
+        }
+        let mut list: Vec<&Channel> = guild.channels.values().filter(|c| ok(c)).collect();
+        // Textkanäle zuerst, dann nach Position
+        list.sort_by_key(|c| (c.kind == 2 || c.kind == 13, c.position, snowflake_of(&c.id)));
+        list.first().map(|c| c.id.clone())
+    }
+
+    /// Benachrichtigungen eines Servers bzw. der Direktnachrichten (`@me`).
+    pub fn notify_view(&self, key: &str) -> NotifyView {
+        let key = if key == "@me" { DM_SETTINGS_KEY } else { key };
+        let default_level = self.guilds.get(key).map(|g| g.default_notifications).unwrap_or(0);
+        match self.notify.get(key) {
+            Some(n) => NotifyView {
+                muted: n.muted,
+                mute_end: n.mute_end.clone(),
+                level: n.level.unwrap_or(default_level),
+                suppress_everyone: n.suppress_everyone,
+                suppress_roles: n.suppress_roles,
+                channels: n.channels.clone(),
+            },
+            None => NotifyView {
+                muted: false,
+                mute_end: None,
+                level: default_level,
+                suppress_everyone: false,
+                suppress_roles: false,
+                channels: HashMap::new(),
+            },
+        }
+    }
+
+    /// Antwort von `PATCH …/settings` übernehmen (wie USER_GUILD_SETTINGS_UPDATE).
+    pub fn apply_notify_settings(&mut self, v: &Value) -> Vec<Change> {
+        self.apply("USER_GUILD_SETTINGS_UPDATE", v)
+    }
+
+    /// Ungelesene Kanäle zum Gelesen-Markieren: (Kanal, letzte Nachricht).
+    /// Mit `guild_id` alle eines Servers, sonst nur `channel_id`.
+    pub fn ack_targets(&self, guild_id: Option<&str>, channel_id: Option<&str>) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        if let Some(guild) = guild_id.and_then(|g| self.guilds.get(g)) {
+            for ch in guild.channels.values() {
+                if !is_messageable(ch.kind) || !self.can_view(guild, ch) {
+                    continue;
+                }
+                let (unread, mentions) = self.channel_unread(guild, ch);
+                if (unread || mentions > 0) && ch.last_message_id > 0 {
+                    out.push((ch.id.clone(), ch.last_message_id.to_string()));
+                }
+            }
+        } else if let Some(cid) = channel_id {
+            if let Some(pc) = self.private_channels.get(cid) {
+                if pc.last_message_id > 0 {
+                    out.push((pc.id.clone(), pc.last_message_id.to_string()));
+                }
+            } else if let Some((guild, ch)) = self
+                .channel_guild
+                .get(cid)
+                .and_then(|g| self.guilds.get(g))
+                .and_then(|g| Some((g, g.channels.get(cid)?)))
+            {
+                if ch.last_message_id > 0 {
+                    out.push((ch.id.clone(), ch.last_message_id.to_string()));
+                }
+                // Threads des Kanals gleich mit
+                for t in guild.channels.values().filter(|t| t.parent_id.as_deref() == Some(cid) && t.thread.is_some()) {
+                    let (unread, mentions) = self.channel_unread(guild, t);
+                    if (unread || mentions > 0) && t.last_message_id > 0 {
+                        out.push((t.id.clone(), t.last_message_id.to_string()));
+                    }
+                }
+            }
+        }
+        out.sort();
+        out
+    }
+
+    /// Nach erfolgreichem Ack: lokal als gelesen markieren.
+    pub fn mark_all_read(&mut self, targets: &[(String, String)]) -> Vec<Change> {
+        let mut changes = Vec::new();
+        let mut guilds: Vec<String> = Vec::new();
+        for (cid, mid) in targets {
+            if let Some(u) = self.mark_read(cid, mid, 0) {
+                if let Some(g) = &u.guild_id {
+                    if !guilds.contains(g) {
+                        guilds.push(g.clone());
+                    }
+                }
+                changes.push(Change::Unread(u));
+            }
+        }
+        changes.push(Change::Structure);
+        changes.extend(guilds.into_iter().map(Change::Channels));
+        changes
+    }
+
+    /// Bekanntes Mitglied (z. B. aus einem Profil) speichern.
+    pub fn store_guild_member(&mut self, guild_id: &str, user_id: &str, member: &Value) {
+        if member.is_object() && self.guilds.contains_key(guild_id) {
+            let mut m = member.clone();
+            m["user_id"] = json!(user_id);
+            self.store_member(guild_id, &m);
+        }
+    }
+
+    pub fn is_member_known(&self, guild_id: &str, user_id: &str) -> bool {
+        self.member(guild_id, user_id).is_some()
+    }
+
+    /// Was man bei einem Mitglied als Moderator tun darf.
+    pub fn moderation_view(&self, guild_id: &str, user_id: &str) -> ModerationView {
+        let Some(guild) = self.guilds.get(guild_id) else { return ModerationView::default() };
+        let me = self.me.id.as_str();
+        let mine = self.guild_permissions(guild, me);
+        let has = |bit: u64| mine & bit != 0;
+        let my_top = self.top_position(guild, me);
+        let is_self = user_id == me;
+        let target_owner = guild.owner_id.as_deref() == Some(user_id);
+        // Nur bei Mitgliedern unter der eigenen höchsten Rolle
+        let above = !is_self && !target_owner && my_top > self.top_position(guild, user_id);
+        let target_admin = self.guild_permissions(guild, user_id) & permissions::ADMINISTRATOR != 0;
+        let member = self.member(guild_id, user_id);
+        let assigned: &[String] = member.map(|m| m.roles.as_slice()).unwrap_or(&[]);
+        let mut roles: Vec<&Role> = guild.roles.values().filter(|r| r.id != guild.id).collect();
+        roles.sort_by_key(|r| (std::cmp::Reverse(r.position), snowflake_of(&r.id)));
+        let can_roles = has(permissions::MANAGE_ROLES) && member.is_some();
+        ModerationView {
+            kick: has(permissions::KICK_MEMBERS) && above,
+            ban: has(permissions::BAN_MEMBERS) && above,
+            timeout: has(permissions::MODERATE_MEMBERS) && above && !target_admin,
+            roles: can_roles,
+            nick: member.is_some()
+                && if is_self {
+                    has(permissions::CHANGE_NICKNAME) || has(permissions::MANAGE_NICKNAMES)
+                } else {
+                    has(permissions::MANAGE_NICKNAMES) && above
+                },
+            timeout_until: member.and_then(|m| m.timeout_until.clone()),
+            current_nick: member.and_then(|m| m.nick.clone()),
+            role_list: roles
+                .into_iter()
+                .map(|r| RoleEdit {
+                    id: r.id.clone(),
+                    name: r.name.clone(),
+                    color: (r.color != 0).then_some(r.color),
+                    assigned: assigned.contains(&r.id),
+                    editable: can_roles && !r.managed && r.position < my_top,
+                })
+                .collect(),
+        }
+    }
+
+    /// Rolle lokal setzen (nach erfolgreichem PUT/DELETE, bis GUILD_MEMBER_UPDATE kommt).
+    pub fn set_member_role(&mut self, guild_id: &str, user_id: &str, role_id: &str, add: bool) {
+        if let Some(m) = self.members.get_mut(guild_id).and_then(|g| g.get_mut(user_id)) {
+            m.roles.retain(|r| r != role_id);
+            if add {
+                m.roles.push(role_id.to_string());
+            }
+        }
+    }
+
+    /// Sticker-Sammlungen der Server für einen Kanal; der eigene Server zuerst.
+    pub fn sticker_sets(&self, channel_id: &str) -> Vec<StickerSet> {
+        let here = self.channel_guild.get(channel_id).cloned();
+        let external = match &here {
+            Some(gid) => self.guilds.get(gid).and_then(|g| Some((g, g.channels.get(channel_id)?))).is_some_and(|(g, c)| {
+                let c = match &c.thread {
+                    Some(_) => c.parent_id.as_ref().and_then(|p| g.channels.get(p)).unwrap_or(c),
+                    None => c,
+                };
+                self.channel_permissions(g, c) & permissions::USE_EXTERNAL_STICKERS != 0
+            }),
+            None => true,
+        };
+        let mut order: Vec<&String> = self.guild_order.iter().collect();
+        if let Some(h) = &here {
+            order.retain(|g| *g != h);
+            order.insert(0, h);
+        }
+        order
+            .into_iter()
+            .filter_map(|gid| self.guilds.get(gid))
+            .filter(|g| !g.stickers.is_empty())
+            .map(|g| {
+                let own = here.as_deref() == Some(g.id.as_str());
+                StickerSet {
+                    guild_id: g.id.clone(),
+                    guild_name: g.name.clone(),
+                    guild_icon: g.icon.clone(),
+                    stickers: g.stickers.clone(),
+                    usable: own || (self.premium && external),
+                }
+            })
+            .collect()
+    }
+
+    /// Server-IDs in der Reihenfolge der Leiste (für Ordner-Änderungen).
+    pub fn guild_ids(&self) -> Vec<String> {
+        self.guild_order.clone()
+    }
+
+    /// Neue Ordner sofort übernehmen (USER_SETTINGS_UPDATE folgt).
+    pub fn apply_folders(&mut self, body: &Value) {
+        self.apply_guild_order(body);
+    }
+
+    pub fn channel_kind(&self, channel_id: &str) -> Option<u8> {
+        if let Some(pc) = self.private_channels.get(channel_id) {
+            return Some(pc.kind);
+        }
+        let gid = self.channel_guild.get(channel_id)?;
+        self.guilds.get(gid)?.channels.get(channel_id).map(|c| c.kind)
+    }
+
+    pub fn is_group_owner(&self, channel_id: &str) -> bool {
+        self.private_channels.get(channel_id).is_some_and(|pc| pc.owner_id.as_deref() == Some(self.me.id.as_str()))
     }
 }
 
@@ -2499,6 +3056,107 @@ mod tests {
         assert_eq!(snap.dms[0].name, "a, b");
         // Besitzer sieht alles, auch ohne Rechte in @everyone
         assert_eq!(s.guild_channels("1").len(), 1);
+    }
+
+    #[test]
+    fn manage_views() {
+        // Server 1: ich bin Moderator (Rolle 10, Position 5), Mara hat Rolle 11 (Position 2),
+        // Kai ist Admin (Rolle 12, Position 9), Besitzerin ist 900.
+        let ready = json!({
+            "user": {"id": ME, "username": "ich"},
+            "guilds": [{
+                "id": "1", "name": "Eins", "owner_id": "900", "default_message_notifications": 1,
+                "roles": [
+                    {"id": "1", "permissions": "1025", "position": 0},
+                    {"id": "10", "name": "Mod", "permissions": (1u64 << 1 | 1 << 2 | 1 << 40 | 1 << 28 | 1 << 27 | 1 << 4).to_string(), "position": 5},
+                    {"id": "11", "name": "Mitglied", "permissions": "0", "position": 2},
+                    {"id": "12", "name": "Admin", "permissions": "8", "position": 9},
+                    {"id": "13", "name": "Bot", "permissions": "0", "position": 1, "managed": true}
+                ],
+                "channels": [
+                    {"id": "20", "type": 0, "name": "allgemein", "position": 0, "last_message_id": "500"},
+                    {"id": "21", "type": 2, "name": "Lounge", "position": 1},
+                    {"id": "22", "type": 0, "name": "regeln", "position": 2, "last_message_id": "300"}
+                ],
+                "stickers": [{"id": "70", "name": "winken", "format_type": 1}],
+                "members": [
+                    {"user": {"id": ME, "username": "ich"}, "roles": ["10"]},
+                    {"user": {"id": "201", "username": "mara"}, "roles": ["11"], "communication_disabled_until": "2999-01-01T00:00:00+00:00"},
+                    {"user": {"id": "202", "username": "kai"}, "roles": ["12"]}
+                ],
+                "voice_states": [
+                    {"user_id": "201", "channel_id": "21", "self_mute": true, "member": {"user": {"id": "201", "username": "mara"}, "roles": ["11"], "nick": "Mara", "communication_disabled_until": "2999-01-01T00:00:00+00:00"}}
+                ]
+            }],
+            "private_channels": [{"id": "40", "type": 3, "owner_id": ME, "last_message_id": "600", "recipients": [{"id": "201", "username": "mara"}, {"id": "202", "username": "kai"}]}],
+            "read_state": [{"id": "20", "last_message_id": "400", "mention_count": 2}, {"id": "22", "last_message_id": "300"}],
+            "user_guild_settings": [{"guild_id": "1", "muted": false, "message_notifications": 0,
+                "channel_overrides": [{"channel_id": "22", "muted": true, "mute_config": {"end_time": null, "selected_time_window": -1}, "message_notifications": 3}]}],
+            "user_settings": {}
+        });
+        let mut s = Session::from_ready(&ready).expect("READY");
+        let snap = s.snapshot();
+        let g = &snap.guilds[0];
+        assert!(!g.owner && g.can.kick && g.can.ban && g.can.moderate && g.can.manage_channels && !g.can.manage_guild);
+        assert!(g.can.invite, "@everyone darf einladen (Bit 0)");
+        assert!(snap.dms[0].owner);
+
+        // Sprachkanal: Mara mit Spitzname, stumm
+        let chans = s.guild_channels("1");
+        let lounge = chans.iter().find(|c| c.id == "21").expect("Lounge");
+        assert_eq!(lounge.voice.len(), 1);
+        assert_eq!((lounge.voice[0].name.as_str(), lounge.voice[0].muted), ("Mara", true));
+        assert!(lounge.can_manage && lounge.can_invite);
+        let changes = s.apply("VOICE_STATE_UPDATE", &json!({"guild_id": "1", "user_id": "201", "channel_id": null}));
+        assert!(matches!(changes[..], [Change::Channels(ref g)] if g == "1"));
+        assert!(s.guild_channels("1").iter().all(|c| c.voice.is_empty()));
+        assert!(s.apply("VOICE_STATE_UPDATE", &json!({"guild_id": "1", "user_id": "201", "channel_id": null})).is_empty());
+
+        // Benachrichtigungen
+        let n = s.notify_view("1");
+        assert_eq!((n.level, n.muted), (0, false));
+        assert_eq!(n.channels["22"], ChannelNotify { muted: true, mute_end: None, level: 3 });
+        // Antwort auf PATCH (Overrides als Objekt) wird übernommen
+        s.apply_notify_settings(&json!({"guild_id": "1", "muted": true, "mute_config": {"end_time": "2999-01-01T00:00:00Z"},
+            "channel_overrides": {"20": {"muted": false, "message_notifications": 1}}}));
+        let n = s.notify_view("1");
+        assert!(n.muted && n.mute_end.as_deref() == Some("2999-01-01T00:00:00Z"));
+        assert_eq!(n.channels["20"].level, 1);
+        assert_eq!(s.notify_view("@me").level, 0);
+
+        // Gelesen markieren: nur Kanal 20 ist ungelesen
+        let targets = s.ack_targets(Some("1"), None);
+        assert_eq!(targets, [("20".to_string(), "500".to_string())]);
+        assert_eq!(s.ack_targets(None, Some("40")), [("40".to_string(), "600".to_string())]);
+        s.mark_all_read(&targets);
+        assert!(s.ack_targets(Some("1"), None).is_empty());
+
+        // Moderation
+        let mara = s.moderation_view("1", "201");
+        assert!(mara.kick && mara.ban && mara.timeout && mara.roles && mara.nick);
+        assert_eq!(mara.timeout_until.as_deref(), Some("2999-01-01T00:00:00+00:00"));
+        let editable: Vec<(&str, bool)> = mara.role_list.iter().map(|r| (r.id.as_str(), r.editable)).collect();
+        assert_eq!(editable, [("12", false), ("10", false), ("11", true), ("13", false)]);
+        let kai = s.moderation_view("1", "202");
+        assert!(!kai.kick && !kai.ban && !kai.timeout && !kai.nick);
+        let owner = s.moderation_view("1", "900");
+        assert!(!owner.kick && !owner.roles, "Besitzerin unbekannt und unantastbar");
+        let me = s.moderation_view("1", ME);
+        assert!(!me.kick && me.nick);
+        s.set_member_role("1", "201", "11", false);
+        assert!(!s.moderation_view("1", "201").role_list.iter().any(|r| r.assigned));
+
+        // Sticker: eigener Server benutzbar, im DM nur mit Nitro
+        assert!(s.sticker_sets("20")[0].usable);
+        assert!(!s.sticker_sets("40")[0].usable);
+        s.premium = true;
+        assert!(s.sticker_sets("40")[0].usable);
+        assert_eq!(s.invite_channel("1", Some("21")).as_deref(), Some("21"));
+        assert_eq!(s.invite_channel("1", None).as_deref(), Some("20"));
+
+        // Gruppen: Mitglied kommt hinzu
+        s.apply("CHANNEL_RECIPIENT_REMOVE", &json!({"channel_id": "40", "user": {"id": "202", "username": "kai"}}));
+        assert_eq!(s.snapshot().dms[0].recipients.len(), 1);
     }
 
     #[test]

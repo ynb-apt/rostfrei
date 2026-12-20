@@ -48,21 +48,29 @@ Android: Wie du prüfst, ob eine APK echt ist, steht in der
 
 - **Anmeldung** über die echte Discord-Loginseite in einem abgeschotteten Fenster
   (Captcha, Zwei-Faktor und Passkeys funktionieren wie gewohnt) oder per Token
-- **Server** mit Kategorien und Berechtigungen, deine **Server-Ordner**, **Direktnachrichten** und Gruppen
+- **Server** mit Kategorien und Berechtigungen, **Direktnachrichten** und Gruppen
+- **Servern beitreten** per Einladungslink – Einladungen im Chat zeigen eine Vorschau – und
+  Server **verlassen**
+- **Server-Ordner**: anlegen, umbenennen und einfärben, Server per Drag & Drop oder über das
+  Menü umsortieren
 - Nachrichten **lesen, senden, antworten, bearbeiten, löschen**
 - **Dateien anhängen** (zusammen bis 10 MB) – per Knopf, Einfügen (Strg+V) oder Drag & Drop
 - **Discord-Markdown**: fett, kursiv, unterstrichen, durchgestrichen, Code, Codeblöcke,
   Zitate, Spoiler, Überschriften, Listen, Zeitstempel, Erwähnungen, Server-Emojis
 - **Reaktionen** mit Emoji-Auswahl (Suche, zuletzt benutzt, Server-Emojis, Hautfarben),
-  Antworten, weitergeleitete Nachrichten, Link-Vorschauen, Sticker
+  Antworten, Link-Vorschauen; Nachrichten an bis zu fünf Stellen **weiterleiten** und
+  **Sticker senden**
 - **Umfragen**: abstimmen, Stimme zurückziehen, Ergebnisse ansehen
 - **Suche** in einem Kanal, einer Direktnachricht oder dem ganzen Server – und direkt zum
   Treffer springen
 - **Angeheftete Nachrichten**: ansehen, anheften und lösen
 - **Profile** mit Info, Rollen und gemeinsamen Servern – von dort eine Direktnachricht starten
 - **Freunde**: sehen, wer online ist und was gerade gespielt oder gehört wird;
-  Freundschaftsanfragen annehmen, ablehnen, zurückziehen und senden; Freunde entfernen und
-  Blockierungen aufheben
+  Freundschaftsanfragen annehmen, ablehnen, zurückziehen und senden; Spitznamen für Freunde;
+  Leute entfernen, blockieren und Blockierungen aufheben
+- **Gruppenchats**: erstellen, umbenennen, Leute hinzufügen und entfernen, verlassen
+- **Dein Profil**: Anzeigename, Profilbild, Pronomen und „Über mich“; dein Spitzname auf
+  jedem Server
 - **Mitgliederliste** neben dem Chat, nach Rollen und Online-Status sortiert – auf dem Handy
   als eigene Seite
 - **Threads und Foren**: Threads öffnen, beitreten und verlassen, einen Thread zu einer
@@ -73,9 +81,20 @@ Android: Wie du prüfst, ob eine APK echt ist, steht in der
   Kontextmenü und Antworten, die nur du sehen kannst
 - **Vorschläge beim Tippen** für `@` Mitglieder, `#` Kanäle, `:` Emojis und `/` Befehle
 - **Dein Status**: online, abwesend, bitte nicht stören oder unsichtbar
-- **Ungelesen-Markierungen** und Erwähnungszähler; Stummschaltungen werden beachtet
+- **Ungelesen-Markierungen** und Erwähnungszähler; **als gelesen markieren**; alle
+  **Erwähnungen** serverübergreifend an einem Ort
+- **Benachrichtigungen einstellen** für Server, Kanäle und Direktnachrichten: für eine Weile
+  oder bis auf Weiteres stummschalten; alle Nachrichten, nur @Erwähnungen oder nichts;
+  @everyone und Rollen-Erwähnungen ignorieren
+- **Moderation** mit den passenden Rechten: rauswerfen, bannen, Timeout, Spitznamen und
+  Rollen; Kanäle erstellen, bearbeiten und löschen; Server umbenennen und das Icon ändern;
+  Einladungslinks erstellen
+- **Sprachkanäle**: sehen, wer drin ist (stumm, taub, überträgt) – einem Anruf beitreten geht
+  noch nicht
 - Anzeige, wer gerade tippt – dein eigenes Tippen wird standardmäßig **nicht** gesendet
-- **Benachrichtigungen** bei Erwähnungen und Direktnachrichten
+- **Benachrichtigungen** bei Erwähnungen und Direktnachrichten – unter Android auch im
+  Hintergrund, wenn du „Im Hintergrund verbunden bleiben“ einschaltest (ein Vordergrunddienst
+  mit dauerhafter Mitteilung, ohne Google-Dienste; braucht mehr Akku)
 - **Tor und Proxys**: den gesamten Verkehr deines Kontos über Tor oder einen anderen Proxy
   leiten – siehe [Tor und Proxys](#tor-und-proxys)
 - **Anpassbar**: neun Designs oder eigene Farben, Farbverlauf oder eigenes Hintergrundbild,
@@ -302,12 +321,13 @@ eingefügter Token wird beim Abmelden nur lokal gelöscht (die Browser-Sitzung b
 
 ## Noch nicht enthalten
 
-- Sprach- und Videochat, Bildschirmübertragung
-- Push-Benachrichtigungen im Hintergrund unter Android: Benachrichtigungen kommen nur,
-  solange Rostfrei geöffnet ist, denn Android friert Apps im Hintergrund nach kurzer Zeit ein.
-  Geplant ist eine Lösung ohne Google, z. B. ein Vordergrunddienst oder UnifiedPush.
+- Sprach- und Videoanrufen beitreten, Bildschirmübertragung (wer in einem Sprachkanal ist,
+  siehst du)
+- Push-Benachrichtigungen ohne dauerhafte Verbindung (z. B. UnifiedPush)
+- Einladungslinks zu Gruppenchats und Freundschafts-Einladungslinks annehmen
 - Emoji-Suche in deiner Sprache (sie nutzt die englischen Namen)
-- Server-Einstellungen; App-Aktivitäten (Webseiten innerhalb von Discord) und Käufe in Apps
+- Erweiterte Server-Einstellungen (Rollen und Berechtigungen, Emojis, AutoMod,
+  Audit-Log); App-Aktivitäten (Webseiten innerhalb von Discord) und Käufe in Apps
 
 ## Aufbau
 

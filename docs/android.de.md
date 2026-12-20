@@ -113,13 +113,19 @@ Für signierte APKs aus GitHub Actions drei Repository-Secrets anlegen:
 
 ## Hinweise
 
-- **Benachrichtigungen** kommen nur, solange Rostfrei geöffnet ist. Android friert Apps im
-  Hintergrund nach kurzer Zeit ein; für zuverlässige Benachrichtigungen ohne Google ist eine
-  Lösung über einen Vordergrunddienst oder UnifiedPush geplant.
+- **Benachrichtigungen** kommen, solange Rostfrei geöffnet ist. Android friert Apps im
+  Hintergrund nach kurzer Zeit ein – für Benachrichtigungen im Hintergrund schaltest du
+  **Einstellungen → Mitteilungen → Im Hintergrund verbunden bleiben** ein. Rostfrei hält die
+  Verbindung dann mit einem Vordergrunddienst offen, ohne Google-Dienste. Android zeigt dafür
+  eine dauerhafte Mitteilung (in den Systemeinstellungen kannst du die Kategorie
+  „Hintergrundverbindung“ ausblenden), und es braucht mehr Akku. Wischst du Rostfrei aus den
+  letzten Apps weg, endet die Verbindung.
 - Die **Zurück-Geste** schließt zuerst Menüs und den geöffneten Chat; auf der Startansicht
   schickt sie Rostfrei in den Hintergrund, ohne die App zu beenden.
-- Rostfrei fordert nur zwei Berechtigungen an: **Internet** und **Benachrichtigungen**. Es
-  startet nicht von selbst beim Hochfahren.
+- Rostfrei fragt nur nach einer Berechtigung: **Benachrichtigungen**. Außerdem nutzt es
+  **Internet** und für die freiwillige Hintergrundverbindung einen Vordergrunddienst und das
+  Wachhalten des Prozessors – beides nur, solange diese Einstellung an ist. Rostfrei startet
+  nicht von selbst beim Hochfahren.
 - Anmeldedaten und Einstellungen sind von **Backups und Gerätewechseln ausgenommen** – der
   Token verlässt das Gerät so auch nicht über Seedvault. Nach einer Wiederherstellung einfach
   neu anmelden.

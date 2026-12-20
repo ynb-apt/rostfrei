@@ -202,6 +202,7 @@ pub async fn send_message(
     nonce: Option<String>,
     reply_to: Option<String>,
     files: Option<Vec<FileArg>>,
+    sticker_ids: Option<Vec<String>>,
 ) -> CmdResult<Value> {
     let uploads = decode_files(files.unwrap_or_default())?;
     let guild_id = lock(&state.session)
@@ -217,6 +218,7 @@ pub async fn send_message(
                 reply_to,
                 guild_id,
                 files: uploads,
+                sticker_ids: sticker_ids.unwrap_or_default(),
             },
         )
         .await
@@ -325,7 +327,11 @@ pub fn save_settings(app: AppHandle, state: State<'_, AppState>, settings: Setti
         auth::apply_settings(&mut client, &settings);
         state.http.set_client_info(&client);
     }
+    let background_changed = settings.background_connection != previous.background_connection;
     *lock(&state.settings) = settings;
+    if background_changed {
+        crate::background::sync(&app);
+    }
     if proxy != state.proxy() {
         crate::network::switch_proxy(&app, proxy)?;
     }
@@ -368,4 +374,14 @@ pub fn open_in_browser(app: &AppHandle, url: &str) {
 /// Wird beim Fokuswechsel des Hauptfensters aufgerufen.
 pub fn set_focused(app: &AppHandle, focused: bool) {
     app.state::<AppState>().focused.store(focused, Ordering::SeqCst);
+}
+
+/// Die Oberfläche ist sichtbar bzw. verdeckt (`visibilitychange`). Auf dem Handy
+/// meldet das Fenster keinen Fokuswechsel – ohne das bekäme man im Hintergrund
+/// keine Benachrichtigungen für den zuletzt offenen Kanal.
+#[tauri::command]
+pub fn set_app_visible(app: AppHandle, visible: bool) {
+    if cfg!(mobile) {
+        set_focused(&app, visible);
+    }
 }

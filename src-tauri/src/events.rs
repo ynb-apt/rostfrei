@@ -48,6 +48,7 @@ pub fn start_gateway(app: &AppHandle, token: String) {
     set_status(app, "connecting", None);
 
     tauri::async_runtime::spawn(gw.run());
+    crate::background::sync(app);
     let app = app.clone();
     tauri::async_runtime::spawn(async move { event_loop(app, generation, rx).await });
 }

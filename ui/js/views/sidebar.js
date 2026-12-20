@@ -2,13 +2,14 @@
 // Ungelesen-Änderungen werden direkt an den vorhandenen Elementen
 // aktualisiert, statt alles neu aufzubauen.
 
-import { h, clear, avatarEl, userAvatarUrl, guildIconUrl, groupIconUrl, firstGrapheme, PRESENCES } from '../util.js';
+import { h, clear, avatarEl, userAvatarUrl, guildIconUrl, groupIconUrl, firstGrapheme, isTouch, PRESENCES } from '../util.js';
 import { logoUrl } from '../appearance.js';
 import { icon, channelIcon } from '../icons.js';
 import { store } from '../store.js';
 import { plainPreview } from '../markdown.js';
 import { menu } from './overlay.js';
 import { avatarWithStatus, incomingCount } from './friends.js';
+import { guildMenu, folderMenu, channelMenu, dmMenu, joinDialog, moveInRail, showMentions, friendPicker } from './manage.js';
 import { t, tn } from '../i18n.js';
 
 // Text, Ankündigungen und Foren lassen sich öffnen (Threads eigens)
@@ -39,6 +40,69 @@ function badgeText(n) {
   return n > 99 ? '99+' : String(n);
 }
 
+const pointAnchor = (x, y) => ({ getBoundingClientRect: () => ({ left: x, right: x, top: y, bottom: y }) });
+
+/**
+ * Kontextmenüs per Rechtsklick und langem Drücken für alle Elemente mit
+ * data-menu in `container`; open(el, anchor) – anchor null auf Touch-Geräten.
+ */
+function bindMenus(container, open) {
+  let timer = null;
+  // Zeitpunkt des letzten langen Drückens: Android schickt danach oft noch ein contextmenu
+  let fired = 0;
+  let pressOpened = false;
+  let start = null;
+  container.addEventListener('contextmenu', (e) => {
+    const el = e.target.closest('[data-menu]');
+    if (!el || !container.contains(el)) return;
+    e.preventDefault();
+    if (Date.now() - fired < 800) return;
+    open(el, isTouch() ? null : pointAnchor(e.clientX, e.clientY));
+  });
+  container.addEventListener('touchstart', (e) => {
+    const el = e.target.closest('[data-menu]');
+    clearTimeout(timer);
+    if (!el || e.touches.length !== 1) return;
+    start = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+    pressOpened = false;
+    timer = setTimeout(() => {
+      timer = null;
+      fired = Date.now();
+      pressOpened = true;
+      if (navigator.vibrate) navigator.vibrate(12);
+      open(el, null);
+    }, 550);
+  }, { passive: true });
+  container.addEventListener('touchmove', (e) => {
+    if (!timer || !start) return;
+    const t0 = e.touches[0];
+    if (Math.abs(t0.clientX - start.x) > 10 || Math.abs(t0.clientY - start.y) > 10) {
+      clearTimeout(timer);
+      timer = null;
+    }
+  }, { passive: true });
+  container.addEventListener('touchend', (e) => {
+    clearTimeout(timer);
+    timer = null;
+    // Sonst wertet der Browser das Loslassen als Tippen, und der nachgebildete
+    // Mausklick schließt das gerade geöffnete Menü sofort wieder.
+    if (pressOpened && e.cancelable) e.preventDefault();
+    pressOpened = false;
+  });
+  container.addEventListener('touchcancel', () => {
+    clearTimeout(timer);
+    timer = null;
+    pressOpened = false;
+  });
+  // Nach langem Drücken kein Klick hinterher
+  container.addEventListener('click', (e) => {
+    if (Date.now() - fired < 700 && e.target.closest('[data-menu]')) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  }, true);
+}
+
 function setBadge(holder, count) {
   let badge = holder.querySelector(':scope > .badge');
   if (!count) {
@@ -54,10 +118,88 @@ function setBadge(holder, count) {
 
 export function createSidebar({ onSelectGuild, onSelectChannel, onOpenSettings, onSetStatus, onOpenFriends }) {
   const rail = h('nav.rail', { 'aria-label': t('sidebar.servers') });
-  const title = h('div.title');
+  const titleText = h('span.title-text');
+  const title = h('button.title', {
+    type: 'button',
+    onClick: () => {
+      const g = store.guild(store.view.guildId);
+      if (g) guildMenu(g, title);
+    },
+  }, titleText, icon('chevron', 'title-chev'));
+  const headActions = h('div.head-actions');
   const list = h('div.channel-list');
   const userbar = h('div.userbar');
-  const sidebar = h('aside.sidebar', null, h('div.sidebar-head', null, title), list, userbar);
+  const sidebar = h('aside.sidebar', null, h('div.sidebar-head', null, title, headActions), list, userbar);
+
+  // Kontextmenüs: Server, Ordner, Kanäle, Direktnachrichten
+  bindMenus(rail, (el, anchor) => {
+    const { menu: kind, id } = el.dataset;
+    if (kind === 'guild') {
+      const g = store.guild(id);
+      if (g && !g.unavailable) guildMenu(g, anchor || null);
+    } else if (kind === 'folder') {
+      const f = store.folders.find((x) => x.id === id);
+      if (f) folderMenu(f, anchor || null);
+    }
+  });
+  bindMenus(list, (el, anchor) => {
+    const { menu: kind, id } = el.dataset;
+    if (kind === 'dm') {
+      const dm = store.dm(id);
+      if (dm) dmMenu(dm, anchor);
+    } else if (kind === 'channel') {
+      const c = store.channel(id);
+      if (c) channelMenu(c, anchor);
+    }
+  });
+
+  // Ziehen und Ablegen in der Server-Leiste (Maus)
+  let dragSrc = null;
+  const dropClasses = ['drop-before', 'drop-after', 'drop-merge'];
+  const clearDrop = () => rail.querySelectorAll('.drop-before, .drop-after, .drop-merge').forEach((x) => x.classList.remove(...dropClasses));
+  const dropTarget = (e) => {
+    const el = e.target.closest('[data-menu]');
+    if (!el || !rail.contains(el) || !dragSrc) return null;
+    const r = el.getBoundingClientRect();
+    const y = (e.clientY - r.top) / r.height;
+    let zone;
+    if (dragSrc.type === 'folder') zone = y < 0.5 ? 'before' : 'after';
+    else zone = y < 0.3 ? 'before' : (y > 0.7 ? 'after' : 'merge');
+    // In einen Ordner hinein nur über seinen Kopf; Ordner nicht in Ordner
+    if (dragSrc.type === 'folder' && el.closest('.rail-folder.open') && el.dataset.menu === 'guild') return null;
+    return { el, zone, target: { type: el.dataset.menu, id: el.dataset.id } };
+  };
+  rail.addEventListener('dragstart', (e) => {
+    const el = e.target.closest('[data-menu]');
+    if (!el) return;
+    dragSrc = { type: el.dataset.menu, id: el.dataset.id };
+    e.dataTransfer.effectAllowed = 'move';
+    try { e.dataTransfer.setData('text/plain', ''); } catch { /* egal */ }
+    el.classList.add('dragging');
+  });
+  rail.addEventListener('dragover', (e) => {
+    const d = dropTarget(e);
+    clearDrop();
+    if (!d || (d.target.type === dragSrc.type && d.target.id === dragSrc.id)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    d.el.classList.add(`drop-${d.zone}`);
+  });
+  rail.addEventListener('dragleave', (e) => { if (!rail.contains(e.relatedTarget)) clearDrop(); });
+  rail.addEventListener('drop', (e) => {
+    const d = dropTarget(e);
+    clearDrop();
+    if (!d) return;
+    e.preventDefault();
+    const src = dragSrc;
+    dragSrc = null;
+    moveInRail(src, d.target, d.zone);
+  });
+  rail.addEventListener('dragend', () => {
+    clearDrop();
+    rail.querySelectorAll('.dragging').forEach((x) => x.classList.remove('dragging'));
+    dragSrc = null;
+  });
 
   /** id → Element der Server-Leiste ('@me' für Direktnachrichten) */
   const railEls = new Map();
@@ -88,6 +230,9 @@ export function createSidebar({ onSelectGuild, onSelectChannel, onOpenSettings, 
         rail.append(folderItem(f, open.has(f.id)));
       }
     }
+    rail.append(h('div.rail-item.rail-add', null,
+      h('span.rail-pill'),
+      h('button', { type: 'button', title: t('invite.joinTitle'), 'aria-label': t('invite.joinTitle'), onClick: () => joinDialog() }, icon('plus'))));
     updateRail();
     rail.scrollTop = top;
   }
@@ -100,7 +245,11 @@ export function createSidebar({ onSelectGuild, onSelectChannel, onOpenSettings, 
   }
 
   function guildItem(g) {
-    return railItem(g.id, g.name, guildIcon(g), g.unavailable ? 'unavailable' : null);
+    const item = railItem(g.id, g.name, guildIcon(g), g.unavailable ? 'unavailable' : null);
+    item.dataset.menu = 'guild';
+    item.dataset.id = g.id;
+    if (!isTouch()) item.querySelector('button').draggable = true;
+    return item;
   }
 
   function folderItem(f, isOpen) {
@@ -110,10 +259,11 @@ export function createSidebar({ onSelectGuild, onSelectChannel, onOpenSettings, 
     const content = isOpen
       ? icon('folder')
       : h('span.folder-grid', null, guilds.slice(0, 4).map((g) => h('span.folder-mini', null, guildIcon(g))));
-    const head = h('div.folder-head', null,
+    const head = h('div.folder-head', { dataset: { menu: 'folder', id: f.id } },
       h('span.rail-pill'),
       h('button', {
         type: 'button', title: name, 'aria-label': label, 'aria-expanded': String(isOpen),
+        draggable: isTouch() ? null : 'true',
         onClick: () => toggleFolder(f.id),
       }, content));
     const el = h(`div.rail-folder${isOpen ? '.open' : ''}`, { dataset: { folder: f.id }, role: 'group', 'aria-label': label }, head);
@@ -185,8 +335,14 @@ export function createSidebar({ onSelectGuild, onSelectChannel, onOpenSettings, 
   }
 
   function fillList(gid) {
+    const inbox = h('button.icon-btn', { type: 'button', title: t('mentions.title'), 'aria-label': t('mentions.title'), onClick: (e) => showMentions(e.currentTarget) }, icon('inbox'));
     if (gid === '@me') {
-      title.textContent = t('sidebar.dms');
+      titleText.textContent = t('sidebar.dms');
+      title.disabled = true;
+      title.classList.remove('menu');
+      headActions.replaceChildren(
+        h('button.icon-btn', { type: 'button', title: t('group.newTitle'), 'aria-label': t('group.newTitle'), onClick: () => friendPicker() }, icon('plus')),
+        inbox);
       if (store.me) list.append(friendsItem());
       if (!store.me) list.append(h('div.list-empty', null, h('span.spinner')));
       else if (!store.dms.length) list.append(h('div.list-empty', { text: t('sidebar.noDms') }));
@@ -195,7 +351,11 @@ export function createSidebar({ onSelectGuild, onSelectChannel, onOpenSettings, 
       return;
     }
     const guild = store.guild(gid);
-    title.textContent = guild ? guild.name : '';
+    titleText.textContent = guild ? guild.name : '';
+    title.disabled = !guild || guild.unavailable;
+    title.classList.toggle('menu', !title.disabled);
+    title.setAttribute('aria-label', guild ? t('manage.serverMenu', { name: guild.name }) : '');
+    headActions.replaceChildren(inbox);
     const channels = store.channels.get(gid);
     if (!channels) {
       list.append(h('div.list-empty', null, h('span.spinner')));
@@ -213,6 +373,7 @@ export function createSidebar({ onSelectGuild, onSelectChannel, onOpenSettings, 
         collapsed = store.collapsed.has(c.id);
         list.append(h(`button.category${collapsed ? '.collapsed' : ''}`, {
           type: 'button',
+          dataset: { menu: 'channel', id: c.id },
           'aria-expanded': String(!collapsed),
           onClick: () => { store.toggleCollapsed(c.id); renderList(); },
         }, icon('chevron'), h('span', { text: c.name })));
@@ -228,8 +389,11 @@ export function createSidebar({ onSelectGuild, onSelectChannel, onOpenSettings, 
       }
       // In eingeklappten Kategorien nur aktive oder ungelesene Kanäle zeigen
       const hidden = collapsed && c.parent_id === categoryId && store.view.channelId !== c.id
-        && !c.mentions && !(c.unread && !c.muted);
-      if (!hidden) list.append(channelItem(c));
+        && !c.mentions && !(c.unread && !c.muted) && !(c.voice && c.voice.length);
+      if (!hidden) {
+        list.append(channelItem(c));
+        if (c.voice && c.voice.length) list.append(voiceMembers(gid, c));
+      }
     }
     updateList();
   }
@@ -237,6 +401,7 @@ export function createSidebar({ onSelectGuild, onSelectChannel, onOpenSettings, 
   function threadItem(c) {
     const el = h(`button.chan.thread-item${c.muted ? '.muted' : ''}`, {
       type: 'button',
+      dataset: { menu: 'channel', id: c.id },
       title: c.name,
       onClick: () => onSelectChannel(c.id),
     }, h('span.thread-branch', { 'aria-hidden': 'true' }), h('span.name', { text: c.name }));
@@ -248,7 +413,8 @@ export function createSidebar({ onSelectGuild, onSelectChannel, onOpenSettings, 
     const textual = OPENABLE.has(c.kind);
     const el = h(`button.chan${textual ? '' : '.disabled'}${c.muted ? '.muted' : ''}`, {
       type: 'button',
-      title: textual ? (c.topic ? `${c.name} – ${plainPreview(c.topic, topicCtx, 200)}` : c.name) : t('sidebar.voiceUnsupported'),
+      dataset: { menu: 'channel', id: c.id },
+      title: textual ? (c.topic ? `${c.name} – ${plainPreview(c.topic, topicCtx, 200)}` : c.name) : t('sidebar.voiceInfo'),
       'aria-disabled': textual ? null : 'true',
       onClick: () => { if (textual) onSelectChannel(c.id); },
     },
@@ -257,6 +423,19 @@ export function createSidebar({ onSelectGuild, onSelectChannel, onOpenSettings, 
       c.nsfw ? h('span.tag', { text: '18+' }) : null);
     listEls.set(c.id, el);
     return el;
+  }
+
+  /** Wer im Sprachkanal ist (beitreten kann Rostfrei noch nicht). */
+  function voiceMembers(gid, c) {
+    return h('div.voice-members', { role: 'list', 'aria-label': tn('sidebar.voiceConnected', c.voice.length, { name: c.name }) },
+      c.voice.map((v) => h('div.voice-member', { role: 'listitem' },
+        avatarEl(userAvatarUrl({ id: v.user_id, avatar: v.avatar }, 32, gid, v.guild_avatar), v.name, v.user_id, 'xs'),
+        h('span.name', { text: v.name }),
+        h('span.voice-flags', null,
+          v.stream ? h('span.live', { text: t('sidebar.live'), title: t('sidebar.streaming') }) : null,
+          v.video ? h('span', { title: t('sidebar.camera'), 'aria-label': t('sidebar.camera'), role: 'img' }, icon('video')) : null,
+          v.muted ? h('span', { title: t('sidebar.voiceMuted'), 'aria-label': t('sidebar.voiceMuted'), role: 'img' }, icon('micOff')) : null,
+          v.deafened ? h('span', { title: t('sidebar.voiceDeafened'), 'aria-label': t('sidebar.voiceDeafened'), role: 'img' }, icon('headOff')) : null))));
   }
 
   function friendsItem() {
@@ -273,7 +452,7 @@ export function createSidebar({ onSelectGuild, onSelectChannel, onOpenSettings, 
     else if (first) avatar = avatarWithStatus(first, dm.name, store.presenceOf(first.id));
     else avatar = avatarEl(null, dm.name, dm.id);
     const sub = dm.kind === 3 ? tn('sidebar.members', dm.recipients.length + 1) : (first && first.bot ? t('messages.tagBot') : null);
-    const el = h(`button.chan.dm-item${dm.muted ? '.muted' : ''}`, { type: 'button', onClick: () => onSelectChannel(dm.id) },
+    const el = h(`button.chan.dm-item${dm.muted ? '.muted' : ''}`, { type: 'button', dataset: { menu: 'dm', id: dm.id }, onClick: () => onSelectChannel(dm.id) },
       avatar,
       h('span.name', null, dm.name, sub ? h('span.sub', { text: sub }) : null));
     listEls.set(dm.id, el);

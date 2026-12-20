@@ -1,0 +1,499 @@
+//! Befehle für Einladungen, Benachrichtigungen, Erwähnungen, Gruppen,
+//! Profil, Server-Ordner, Weiterleiten, Sticker, Moderation und
+//! Kanal-/Server-Einstellungen.
+
+use rostfrei_core::i18n::tr;
+use rostfrei_core::manage::{self, ChannelChange, FolderEdit, GuildChange, InviteView, NotifyChange, ProfileChange};
+use rostfrei_core::session::{ModerationView, NotifyView, Sticker, StickerSet};
+use serde::Serialize;
+use serde_json::{json, Value};
+use tauri::{AppHandle, State};
+
+use crate::events::{emit, handle_changes};
+use crate::state::{lock, AppState};
+
+type CmdResult<T> = Result<T, String>;
+
+fn err(e: impl ToString) -> String {
+    e.to_string()
+}
+
+fn snapshot(app: &AppHandle, state: &AppState) {
+    if let Some(s) = lock(&state.session).as_ref().map(|s| s.snapshot()) {
+        emit(app, "rf:snapshot", s);
+    }
+}
+
+// ------------------------------------------------------------ Einladungen
+
+/// Einladung aus Link oder Code ansehen.
+#[tauri::command]
+pub async fn get_invite(state: State<'_, AppState>, code: String) -> CmdResult<InviteView> {
+    let code = manage::parse_invite(&code).ok_or_else(|| tr("core.error.badInvite"))?;
+    let v = state.http.invite(&code).await.map_err(err)?;
+    let mut view = InviteView::from_value(&v).ok_or_else(|| tr("core.error.badInvite"))?;
+    if let Some(gid) = &view.guild_id {
+        view.joined = lock(&state.session).as_ref().is_some_and(|s| s.guild_ids().contains(gid));
+    }
+    Ok(view)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Joined {
+    guild_id: Option<String>,
+    channel_id: Option<String>,
+    /// Der Server verlangt, zuerst seine Regeln zu bestätigen
+    verification: bool,
+}
+
+#[tauri::command]
+pub async fn join_invite(state: State<'_, AppState>, code: String) -> CmdResult<Joined> {
+    let code = manage::parse_invite(&code).ok_or_else(|| tr("core.error.badInvite"))?;
+    let v = state.http.accept_invite(&code).await.map_err(err)?;
+    Ok(Joined {
+        guild_id: v["guild"]["id"].as_str().or_else(|| v["guild_id"].as_str()).map(str::to_string),
+        channel_id: v["channel"]["id"].as_str().map(str::to_string),
+        verification: v["show_verification_form"].as_bool().unwrap_or(false),
+    })
+}
+
+/// Neue Einladung; mit `guild_id` sucht Rostfrei einen passenden Kanal.
+#[tauri::command]
+pub async fn create_invite(
+    state: State<'_, AppState>,
+    guild_id: String,
+    channel_id: Option<String>,
+    max_age: u32,
+    max_uses: u32,
+) -> CmdResult<String> {
+    let body = manage::invite_body(max_age, max_uses).map_err(err)?;
+    let channel = lock(&state.session)
+        .as_ref()
+        .and_then(|s| s.invite_channel(&guild_id, channel_id.as_deref()))
+        .ok_or_else(|| tr("core.error.noInvitePermission"))?;
+    let v = state.http.create_invite(&channel, &body).await.map_err(err)?;
+    v["code"].as_str().map(|c| format!("https://discord.gg/{c}")).ok_or_else(|| tr("core.error.badInvite"))
+}
+
+#[tauri::command]
+pub async fn leave_guild(state: State<'_, AppState>, guild_id: String) -> CmdResult<()> {
+    let owner = lock(&state.session)
+        .as_ref()
+        .map(|s| s.snapshot().guilds.iter().any(|g| g.id == guild_id && g.owner))
+        .unwrap_or(false);
+    if owner {
+        return Err(tr("core.error.ownerCannotLeave"));
+    }
+    // Die Leiste aktualisiert sich über GUILD_DELETE
+    state.http.leave_guild(&guild_id).await.map_err(err)
+}
+
+// ------------------------------------------------------- Benachrichtigungen
+
+/// `guild_id` = Server-ID oder `@me` (Direktnachrichten).
+#[tauri::command]
+pub fn get_notify(state: State<'_, AppState>, guild_id: String) -> Option<NotifyView> {
+    lock(&state.session).as_ref().map(|s| s.notify_view(&guild_id))
+}
+
+#[tauri::command]
+pub async fn set_notify(app: AppHandle, state: State<'_, AppState>, guild_id: String, change: NotifyChange) -> CmdResult<NotifyView> {
+    let body = change.body().map_err(err)?;
+    let target = (guild_id != "@me").then_some(guild_id.as_str());
+    let v = state.http.guild_settings(target, &body).await.map_err(err)?;
+    let (changes, view) = {
+        let mut guard = lock(&state.session);
+        let session = guard.as_mut().ok_or_else(|| tr("core.error.unauthorized"))?;
+        let changes = if v.is_object() { session.apply_notify_settings(&v) } else { Vec::new() };
+        (changes, session.notify_view(&guild_id))
+    };
+    handle_changes(&app, changes);
+    Ok(view)
+}
+
+/// Server (mit `guild_id`) oder einen Kanal samt Threads als gelesen markieren.
+#[tauri::command]
+pub async fn mark_read(app: AppHandle, state: State<'_, AppState>, guild_id: Option<String>, channel_id: Option<String>) -> CmdResult<()> {
+    let targets = lock(&state.session)
+        .as_ref()
+        .map(|s| s.ack_targets(guild_id.as_deref(), channel_id.as_deref()))
+        .unwrap_or_default();
+    if targets.is_empty() {
+        return Ok(());
+    }
+    state.http.ack_bulk(&targets).await.map_err(err)?;
+    let changes = lock(&state.session).as_mut().map(|s| s.mark_all_read(&targets)).unwrap_or_default();
+    handle_changes(&app, changes);
+    Ok(())
+}
+
+// ------------------------------------------------------------ Erwähnungen
+
+#[tauri::command]
+pub async fn get_mentions(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    before: Option<String>,
+    guild_id: Option<String>,
+    roles: bool,
+    everyone: bool,
+) -> CmdResult<Vec<Value>> {
+    let mut list = state
+        .http
+        .mentions(before.as_deref(), guild_id.as_deref(), roles, everyone)
+        .await
+        .map_err(err)?;
+    crate::features::decorate_messages(&app, &mut list);
+    Ok(list)
+}
+
+#[tauri::command]
+pub async fn delete_mention(state: State<'_, AppState>, message_id: String) -> CmdResult<()> {
+    state.http.delete_mention(&message_id).await.map_err(err)
+}
+
+// ------------------------------------------------- Freunde und Gruppen
+
+#[tauri::command]
+pub async fn block_user(state: State<'_, AppState>, user_id: String) -> CmdResult<()> {
+    state.http.block_user(&user_id).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn set_friend_nickname(state: State<'_, AppState>, user_id: String, nickname: String) -> CmdResult<()> {
+    let nick = manage::clean_text(&nickname, 32, || tr("core.error.nickTooLong")).map_err(err)?;
+    state.http.set_friend_nickname(&user_id, nick.as_deref()).await.map_err(err)
+}
+
+/// Neue Gruppe; liefert die Kanal-ID.
+#[tauri::command]
+pub async fn create_group(app: AppHandle, state: State<'_, AppState>, user_ids: Vec<String>) -> CmdResult<String> {
+    let body = manage::group_body(&user_ids).map_err(err)?;
+    let channel = state.http.create_group(&body).await.map_err(err)?;
+    let id = lock(&state.session)
+        .as_mut()
+        .and_then(|s| s.add_private_channel(&channel))
+        .ok_or_else(|| tr("core.error.unknownChannel"))?;
+    snapshot(&app, &state);
+    Ok(id)
+}
+
+#[tauri::command]
+pub async fn rename_group(state: State<'_, AppState>, channel_id: String, name: String) -> CmdResult<()> {
+    let name = manage::clean_text(&name, 100, || tr("core.error.groupName")).map_err(err)?;
+    state.http.modify_channel(&channel_id, &json!({ "name": name }), None).await.map(|_| ()).map_err(err)
+}
+
+#[tauri::command]
+pub async fn add_group_member(state: State<'_, AppState>, channel_id: String, user_id: String) -> CmdResult<()> {
+    state.http.add_group_member(&channel_id, &user_id).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn remove_group_member(state: State<'_, AppState>, channel_id: String, user_id: String) -> CmdResult<()> {
+    if !lock(&state.session).as_ref().is_some_and(|s| s.is_group_owner(&channel_id)) {
+        return Err(tr("core.error.notGroupOwner"));
+    }
+    state.http.remove_group_member(&channel_id, &user_id).await.map_err(err)
+}
+
+/// Direktnachricht schließen oder Gruppe verlassen.
+#[tauri::command]
+pub async fn close_dm(state: State<'_, AppState>, channel_id: String) -> CmdResult<()> {
+    if !matches!(lock(&state.session).as_ref().and_then(|s| s.channel_kind(&channel_id)), Some(1 | 3)) {
+        return Err(tr("core.error.unknownChannel"));
+    }
+    state.http.close_channel(&channel_id).await.map_err(err)
+}
+
+// ------------------------------------------------------------------ Profil
+
+#[tauri::command]
+pub async fn update_profile(state: State<'_, AppState>, change: ProfileChange) -> CmdResult<()> {
+    let (user, profile) = change.bodies().map_err(err)?;
+    if let Some(u) = user {
+        state.http.modify_me(&u).await.map_err(err)?;
+    }
+    if let Some(p) = profile {
+        state.http.modify_profile(&p).await.map_err(err)?;
+    }
+    Ok(())
+}
+
+/// Eigener Spitzname auf einem Server (leer entfernt ihn).
+#[tauri::command]
+pub async fn set_guild_nick(app: AppHandle, state: State<'_, AppState>, guild_id: String, nick: String) -> CmdResult<()> {
+    let body = manage::nick_body(&nick).map_err(err)?;
+    let v = state.http.set_own_nick(&guild_id, &body).await.map_err(err)?;
+    if v.is_object() {
+        let changes = lock(&state.session).as_mut().map(|s| {
+            let mut m = v.clone();
+            m["guild_id"] = json!(guild_id);
+            m["user_id"] = json!(s.me.id);
+            s.apply("GUILD_MEMBER_UPDATE", &m)
+        });
+        handle_changes(&app, changes.unwrap_or_default());
+    }
+    Ok(())
+}
+
+// ------------------------------------------------------------ Server-Ordner
+
+#[tauri::command]
+pub async fn save_folders(app: AppHandle, state: State<'_, AppState>, folders: Vec<FolderEdit>) -> CmdResult<()> {
+    let known = lock(&state.session).as_ref().map(|s| s.guild_ids()).unwrap_or_default();
+    let body = manage::folders_body(&folders, &known).map_err(err)?;
+    state.http.set_folders(&body).await.map_err(err)?;
+    if let Some(s) = lock(&state.session).as_mut() {
+        s.apply_folders(&body);
+    }
+    snapshot(&app, &state);
+    Ok(())
+}
+
+// -------------------------------------------------- Weiterleiten, Sticker
+
+/// Leitet eine Nachricht an bis zu fünf Kanäle weiter, optional mit Kommentar.
+#[tauri::command]
+pub async fn forward_message(
+    state: State<'_, AppState>,
+    channel_id: String,
+    message_id: String,
+    targets: Vec<String>,
+    comment: Option<String>,
+) -> CmdResult<u32> {
+    if targets.is_empty() || targets.len() > 5 {
+        return Err(tr("core.error.badInput"));
+    }
+    let comment = match comment {
+        Some(c) => manage::clean_text(&c, 2000, || tr("core.error.messageTooLong")).map_err(err)?,
+        None => None,
+    };
+    let guild_id = lock(&state.session).as_ref().and_then(|s| s.guild_of_channel(&channel_id));
+    let mut sent = 0;
+    for target in &targets {
+        state
+            .http
+            .forward_message(target, &channel_id, &message_id, guild_id.as_deref())
+            .await
+            .map_err(err)?;
+        if let Some(c) = &comment {
+            let msg = rostfrei_core::OutgoingMessage {
+                content: c.clone(),
+                nonce: None,
+                reply_to: None,
+                guild_id: None,
+                files: Vec::new(),
+                sticker_ids: Vec::new(),
+            };
+            state.http.send_message(target, msg).await.map_err(err)?;
+        }
+        sent += 1;
+    }
+    Ok(sent)
+}
+
+#[derive(Serialize)]
+pub struct StickerPack {
+    id: String,
+    name: String,
+    stickers: Vec<Sticker>,
+}
+
+#[derive(Serialize)]
+pub struct Stickers {
+    premium: bool,
+    guilds: Vec<StickerSet>,
+}
+
+/// Sticker der Server für einen Kanal (eigener Server zuerst).
+#[tauri::command]
+pub fn get_stickers(state: State<'_, AppState>, channel_id: String) -> Stickers {
+    let guard = lock(&state.session);
+    match guard.as_ref() {
+        Some(s) => Stickers { premium: s.premium, guilds: s.sticker_sets(&channel_id) },
+        None => Stickers { premium: false, guilds: Vec::new() },
+    }
+}
+
+/// Discords Standard-Sticker.
+#[tauri::command]
+pub async fn sticker_packs(state: State<'_, AppState>) -> CmdResult<Vec<StickerPack>> {
+    let v = state.http.sticker_packs().await.map_err(err)?;
+    Ok(v["sticker_packs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|p| {
+            Some(StickerPack {
+                id: p["id"].as_str()?.to_string(),
+                name: p["name"].as_str().unwrap_or_default().to_string(),
+                stickers: Sticker::list(&p["stickers"]),
+            })
+        })
+        .filter(|p| !p.stickers.is_empty())
+        .collect())
+}
+
+// --------------------------------------------------------------- Moderation
+
+/// Was man bei einem Mitglied darf; lädt das Mitglied bei Bedarf.
+#[tauri::command]
+pub async fn get_moderation(state: State<'_, AppState>, guild_id: String, user_id: String) -> CmdResult<ModerationView> {
+    let known = lock(&state.session).as_ref().is_some_and(|s| s.is_member_known(&guild_id, &user_id));
+    if !known {
+        if let Ok(v) = state.http.user_profile(&user_id, Some(&guild_id)).await {
+            if let Some(s) = lock(&state.session).as_mut() {
+                s.store_guild_member(&guild_id, &user_id, &v["guild_member"]);
+            }
+        }
+    }
+    Ok(lock(&state.session).as_ref().map(|s| s.moderation_view(&guild_id, &user_id)).unwrap_or_default())
+}
+
+fn check_moderation(state: &AppState, guild_id: &str, user_id: &str, allowed: impl Fn(&ModerationView) -> bool) -> CmdResult<()> {
+    let view = lock(&state.session).as_ref().map(|s| s.moderation_view(guild_id, user_id)).unwrap_or_default();
+    if allowed(&view) {
+        Ok(())
+    } else {
+        Err(tr("core.error.missingPermission"))
+    }
+}
+
+#[tauri::command]
+pub async fn kick_member(state: State<'_, AppState>, guild_id: String, user_id: String, reason: Option<String>) -> CmdResult<()> {
+    check_moderation(&state, &guild_id, &user_id, |v| v.kick)?;
+    let reason = manage::audit_reason(reason.as_deref()).map_err(err)?;
+    state.http.kick(&guild_id, &user_id, reason.as_deref()).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn ban_member(
+    state: State<'_, AppState>,
+    guild_id: String,
+    user_id: String,
+    delete_seconds: u64,
+    reason: Option<String>,
+) -> CmdResult<()> {
+    check_moderation(&state, &guild_id, &user_id, |v| v.ban)?;
+    let body = manage::ban_body(delete_seconds).map_err(err)?;
+    let reason = manage::audit_reason(reason.as_deref()).map_err(err)?;
+    state.http.ban(&guild_id, &user_id, &body, reason.as_deref()).await.map_err(err)
+}
+
+/// Timeout setzen (`seconds`) oder aufheben (`None`).
+#[tauri::command]
+pub async fn timeout_member(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    guild_id: String,
+    user_id: String,
+    seconds: Option<u64>,
+    reason: Option<String>,
+) -> CmdResult<()> {
+    check_moderation(&state, &guild_id, &user_id, |v| v.timeout)?;
+    let body = manage::timeout_body(seconds).map_err(err)?;
+    let reason = manage::audit_reason(reason.as_deref()).map_err(err)?;
+    let v = state.http.modify_member(&guild_id, &user_id, &body, reason.as_deref()).await.map_err(err)?;
+    store_member_update(&app, &state, &guild_id, &user_id, v);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn set_member_nick(app: AppHandle, state: State<'_, AppState>, guild_id: String, user_id: String, nick: String) -> CmdResult<()> {
+    check_moderation(&state, &guild_id, &user_id, |v| v.nick)?;
+    let body = manage::nick_body(&nick).map_err(err)?;
+    let is_me = lock(&state.session).as_ref().is_some_and(|s| s.me.id == user_id);
+    let v = if is_me {
+        state.http.set_own_nick(&guild_id, &body).await
+    } else {
+        state.http.modify_member(&guild_id, &user_id, &body, None).await
+    }
+    .map_err(err)?;
+    store_member_update(&app, &state, &guild_id, &user_id, v);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn set_member_role(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    guild_id: String,
+    user_id: String,
+    role_id: String,
+    add: bool,
+) -> CmdResult<()> {
+    let editable = lock(&state.session)
+        .as_ref()
+        .map(|s| s.moderation_view(&guild_id, &user_id))
+        .is_some_and(|v| v.role_list.iter().any(|r| r.id == role_id && r.editable));
+    if !editable {
+        return Err(tr("core.error.missingPermission"));
+    }
+    state.http.set_member_role(&guild_id, &user_id, &role_id, add).await.map_err(err)?;
+    let changes = lock(&state.session).as_mut().map(|s| {
+        s.set_member_role(&guild_id, &user_id, &role_id, add);
+        let mut c = Vec::new();
+        if let Some(md) = s.member_display(&guild_id, &user_id) {
+            c.push(rostfrei_core::session::Change::Members { guild_id: guild_id.clone(), members: vec![md] });
+        }
+        if s.me.id == user_id {
+            c.push(rostfrei_core::session::Change::Structure);
+            c.push(rostfrei_core::session::Change::Channels(guild_id.clone()));
+        }
+        c
+    });
+    handle_changes(&app, changes.unwrap_or_default());
+    Ok(())
+}
+
+fn store_member_update(app: &AppHandle, state: &AppState, guild_id: &str, user_id: &str, v: Value) {
+    if !v.is_object() {
+        return;
+    }
+    let changes = lock(&state.session).as_mut().map(|s| {
+        let mut m = v;
+        m["guild_id"] = json!(guild_id);
+        m["user_id"] = json!(user_id);
+        s.apply("GUILD_MEMBER_UPDATE", &m)
+    });
+    handle_changes(app, changes.unwrap_or_default());
+}
+
+// ------------------------------------------------------ Kanäle und Server
+
+#[tauri::command]
+pub async fn edit_channel(state: State<'_, AppState>, channel_id: String, change: ChannelChange) -> CmdResult<()> {
+    let kind = lock(&state.session)
+        .as_ref()
+        .and_then(|s| s.channel_kind(&channel_id))
+        .ok_or_else(|| tr("core.error.unknownChannel"))?;
+    let body = change.body(kind).map_err(err)?;
+    // CHANNEL_UPDATE aktualisiert die Liste
+    state.http.modify_channel(&channel_id, &body, None).await.map(|_| ()).map_err(err)
+}
+
+#[tauri::command]
+pub async fn create_channel(
+    state: State<'_, AppState>,
+    guild_id: String,
+    name: String,
+    kind: u8,
+    parent_id: Option<String>,
+) -> CmdResult<String> {
+    let body = manage::create_channel_body(&name, kind, parent_id.as_deref()).map_err(err)?;
+    let v = state.http.create_channel(&guild_id, &body).await.map_err(err)?;
+    v["id"].as_str().map(str::to_string).ok_or_else(|| tr("core.error.unknownChannel"))
+}
+
+#[tauri::command]
+pub async fn delete_channel(state: State<'_, AppState>, channel_id: String) -> CmdResult<()> {
+    state.http.delete_channel(&channel_id).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn edit_guild(state: State<'_, AppState>, guild_id: String, change: GuildChange) -> CmdResult<()> {
+    let body = change.body().map_err(err)?;
+    state.http.modify_guild(&guild_id, &body).await.map(|_| ()).map_err(err)
+}

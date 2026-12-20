@@ -18,6 +18,7 @@ import { createAutocomplete } from './autocomplete.js';
 import { openAppModal } from './components.js';
 import { flattenCommands, searchCommands, contextCommands, createCommandForm } from './commands.js';
 import * as interactions from '../interactions.js';
+import { forwardDialog, openStickerPicker } from './manage.js';
 import { loadEmoji, searchEmoji, searchCustom, serverEmoji, exactEmoji, emojiKey, rememberEmoji, toned } from '../emoji.js';
 import { t, tn, tNodes } from '../i18n.js';
 
@@ -121,11 +122,15 @@ export function createChat(app) {
   const fileInput = h('input', { type: 'file', multiple: true, hidden: true });
   const attachBtn = h('button.icon-btn', { type: 'button', title: t('chat.attach'), 'aria-label': t('chat.attach'), onClick: () => fileInput.click() }, icon('clip'));
   const emojiBtn = h('button.icon-btn', { type: 'button', title: t('chat.emoji'), 'aria-label': t('chat.emoji'), onClick: () => composerEmoji() }, icon('smile'));
+  const stickerBtn = h('button.icon-btn.sticker-btn', {
+    type: 'button', title: t('sticker.title'), 'aria-label': t('sticker.title'),
+    onClick: () => openStickerPicker({ anchor: stickerBtn, channelId, onPick: (s) => sendSticker(s) }),
+  }, icon('sticker'));
   const sendBtn = h('button.icon-btn.send', { type: 'button', title: t('chat.send'), 'aria-label': t('chat.send'), disabled: true, onClick: () => (cmdForm ? cmdForm.run() : submit()) }, icon('send'));
   const barEl = h('div.composer-bar', { hidden: true });
   const filesEl = h('div.composer-files', { hidden: true });
   const counterEl = h('div.composer-hint', { hidden: true });
-  const box = h('div.composer-box', null, barEl, filesEl, h('div.composer-row', null, attachBtn, textarea, emojiBtn, sendBtn), fileInput);
+  const box = h('div.composer-box', null, barEl, filesEl, h('div.composer-row', null, attachBtn, textarea, stickerBtn, emojiBtn, sendBtn), fileInput);
   const toolbar = h('div.msg-actions');
 
   showEmpty();
@@ -845,6 +850,7 @@ export function createChat(app) {
       if (isOwn(m) && !isSystem(m)) items.push({ label: t('chat.edit'), icon: 'pencil', action: () => startEdit(m) });
       if (m.content) items.push({ label: t('chat.copyText'), icon: 'copy', action: async () => { if (await copyText(m.content)) toast(t('chat.textCopied')); } });
       items.push({ label: t('chat.copyLink'), icon: 'external', action: async () => { if (await copyText(messageLink(m))) toast(t('chat.linkCopied')); } });
+      if (!isSystem(m) && !(m.flags & EPHEMERAL)) items.push({ label: t('forward.title'), icon: 'forward', action: () => forwardDialog(m) });
       if (canPin() && !isSystem(m)) {
         items.push({ label: t(m.pinned ? 'pins.unpin' : 'pins.pin'), icon: 'pin', action: () => setPinned(m, !m.pinned).catch(() => {}) });
       }
@@ -1574,7 +1580,20 @@ export function createChat(app) {
     send(channelId, encoded.text, reply, attachments, encoded.names);
   }
 
-  async function send(cid, content, reply, attachments, mentionNames = {}) {
+  /** Sticker sofort senden (als Antwort, wenn gerade geantwortet wird). */
+  async function sendSticker(sticker) {
+    if (!channelId || !canSend() || (mode && mode.type === 'edit')) return;
+    if (store.channelState(channelId).hasNewer) await jumpToPresent();
+    if (!channelId) return;
+    const reply = mode && mode.type === 'reply' ? mode.message : null;
+    if (reply) {
+      mode = null;
+      renderBar();
+    }
+    send(channelId, '', reply, [], {}, [sticker]);
+  }
+
+  async function send(cid, content, reply, attachments, mentionNames = {}, stickers = []) {
     const nonce = makeNonce();
     const local = {
       id: nonce,
@@ -1594,8 +1613,9 @@ export function createChat(app) {
       rf_color: null,
       rf_mention_names: mentionNames,
       rf_mentions_me: false,
+      sticker_items: stickers.map((x) => ({ id: x.id, name: x.name, format_type: x.format_type })),
       pending: true,
-      _send: { content, reply, attachments, mentionNames },
+      _send: { content, reply, attachments, mentionNames, stickers },
     };
     const st = store.channelState(cid);
     insertSorted(st.list, local);
@@ -1609,7 +1629,7 @@ export function createChat(app) {
       const payload = attachments.length
         ? await Promise.all(attachments.map(async (f) => ({ name: f.name, mime: f.mime, data: await fileToBase64(f.file) })))
         : null;
-      const msg = await api.sendMessage(cid, content, nonce, reply ? reply.id : null, payload);
+      const msg = await api.sendMessage(cid, content, nonce, reply ? reply.id : null, payload, stickers.length ? stickers.map((x) => x.id) : null);
       const still = st.list.includes(local);
       if (still) replaceLocal(cid, local, msg);
       else if (!st.list.some((x) => x.id === msg.id)) onMessageCreate(msg);
@@ -1623,9 +1643,9 @@ export function createChat(app) {
   }
 
   function retry(m) {
-    const { content, reply, attachments, mentionNames } = m._send || {};
+    const { content, reply, attachments, mentionNames, stickers } = m._send || {};
     discard(m);
-    send(m.channel_id, content || '', reply || null, attachments || [], mentionNames || {});
+    send(m.channel_id, content || '', reply || null, attachments || [], mentionNames || {}, stickers || []);
   }
 
   function discard(m) {

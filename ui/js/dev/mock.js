@@ -49,19 +49,24 @@ const G3 = '300000000000000003';
 const G4 = '300000000000000004';
 const G5 = '300000000000000005';
 
-const guilds = [
-  { id: G1, name: L('Rostschmiede', 'Rust Workshop'), icon: null, unread: true, mentions: 2, muted: false, unavailable: false },
-  { id: G2, name: L('Linux-Café', 'Linux Café'), icon: null, unread: true, mentions: 0, muted: false, unavailable: false },
-  { id: G3, name: L('Datenschutz-Ecke', 'Privacy Corner'), icon: null, unread: false, mentions: 0, muted: true, unavailable: false },
-  { id: G4, name: L('Spieleabend', 'Game Night'), icon: null, unread: true, mentions: 1, muted: false, unavailable: false },
-  { id: G5, name: L('Musikecke', 'Music Corner'), icon: null, unread: true, mentions: 0, muted: false, unavailable: false },
+// Rechte wie GuildCan aus dem Rust-Kern
+const CAN_MEMBER = { manage_guild: false, manage_channels: false, kick: false, ban: false, moderate: false, manage_roles: false, manage_nicknames: false, change_nickname: true, invite: true };
+const CAN_MOD = { ...CAN_MEMBER, manage_channels: true, kick: true, ban: true, moderate: true, manage_roles: true, manage_nicknames: true };
+const CAN_OWNER = { ...CAN_MOD, manage_guild: true };
+let guilds = [
+  { id: G1, name: L('Rostschmiede', 'Rust Workshop'), icon: null, unread: true, mentions: 2, muted: false, unavailable: false, owner: false, nick: null, can: CAN_MOD },
+  { id: G2, name: L('Linux-Café', 'Linux Café'), icon: null, unread: true, mentions: 0, muted: false, unavailable: false, owner: false, nick: null, can: CAN_MEMBER },
+  { id: G3, name: L('Datenschutz-Ecke', 'Privacy Corner'), icon: null, unread: false, mentions: 0, muted: true, unavailable: false, owner: true, nick: null, can: CAN_OWNER },
+  { id: G4, name: L('Spieleabend', 'Game Night'), icon: null, unread: true, mentions: 1, muted: false, unavailable: false, owner: false, nick: null, can: CAN_MEMBER },
+  { id: G5, name: L('Musikecke', 'Music Corner'), icon: null, unread: true, mentions: 0, muted: false, unavailable: false, owner: false, nick: null, can: CAN_MEMBER },
 ];
-const folders = [{ id: '7301', name: L('Freizeit', 'Free time'), color: 0x2f9e44, guild_ids: [G4, G5] }];
+let folders = [{ id: '7301', name: L('Freizeit', 'Free time'), color: 0x2f9e44, guild_ids: [G4, G5] }];
 
 const chan = (id, name, kind, parent_id, extra = {}) => ({
   id, name, kind, parent_id, topic: null, nsfw: false, can_send: true, can_attach: true, can_react: true,
   can_manage_messages: false, can_pin: false, unread: false, mentions: 0, muted: false, slowmode: 0,
-  can_create_threads: kind === 0 || kind === 15, can_use_commands: [0, 5, 10, 11, 12].includes(kind), ...extra,
+  can_create_threads: kind === 0 || kind === 15, can_use_commands: [0, 5, 10, 11, 12].includes(kind),
+  can_invite: kind !== 4, can_manage: false, ...extra,
 });
 
 // Threads und ein Forum in der Rostschmiede
@@ -114,7 +119,12 @@ const channels = {
     }),
     THREADS[4],
     chan('400000000000000030', L('Sprachkanäle', 'Voice channels'), 4, null),
-    chan('400000000000000031', 'Lounge', 2, '400000000000000030'),
+    chan('400000000000000031', 'Lounge', 2, '400000000000000030', {
+      voice: [
+        { user_id: MARA.id, name: 'Mara', avatar: null, guild_avatar: null, muted: true, deafened: false, video: false, stream: false },
+        { user_id: JONAS.id, name: 'Jonas', avatar: null, guild_avatar: null, muted: false, deafened: false, video: false, stream: true },
+      ],
+    }),
   ],
   [G2]: [
     chan('400000000000000101', L('willkommen', 'welcome'), 0, null),
@@ -133,10 +143,13 @@ const channels = {
   ],
 };
 
-const dms = [
-  { id: '500000000000000001', kind: 1, name: 'Mara', icon: null, recipients: [MARA], last_message_id: sf(5 * MIN), unread: true, mentions: 1, muted: false },
-  { id: '500000000000000003', kind: 3, name: L('Wochenende 🏕️', 'Weekend 🏕️'), icon: null, recipients: [MARA, JONAS, LEA], last_message_id: sf(3 * HOUR), unread: false, mentions: 0, muted: false },
-  { id: '500000000000000002', kind: 1, name: 'Jonas', icon: null, recipients: [JONAS], last_message_id: sf(2 * DAY), unread: false, mentions: 0, muted: false },
+// Moderation und Kanalverwaltung: in der Rostschmiede (Moderator) und der Datenschutz-Ecke (Besitz)
+for (const gid of [G1, G3]) for (const c of channels[gid]) if (!c.thread) c.can_manage = true;
+
+let dms = [
+  { id: '500000000000000001', kind: 1, name: 'Mara', icon: null, recipients: [MARA], last_message_id: sf(5 * MIN), unread: true, mentions: 1, muted: false, owner: false },
+  { id: '500000000000000003', kind: 3, name: L('Wochenende 🏕️', 'Weekend 🏕️'), icon: null, recipients: [MARA, JONAS, LEA], last_message_id: sf(3 * HOUR), unread: false, mentions: 0, muted: false, owner: true },
+  { id: '500000000000000002', kind: 1, name: 'Jonas', icon: null, recipients: [JONAS], last_message_id: sf(2 * DAY), unread: false, mentions: 0, muted: false, owner: false },
 ];
 
 const IMG = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(
@@ -208,6 +221,9 @@ function buildMessages(channelId) {
     // #off-topic: Systemnachricht „Thread gestartet“
     if (channelId === '400000000000000013') {
       list.push(msg(channelId, LEA, L('Treffen am Samstag', 'Saturday meetup'), 8 * MIN, { type: 18, message_reference: { channel_id: '450000000000000001', guild_id: G1 } }));
+      // Einladungen: ein neuer Server, ein bekannter und eine ungültige
+      list.push(msg(channelId, JONAS, L('Kommt mit zum Tauri-Treff: https://discord.gg/tauri-treff', 'Join us at the Tauri meetup: https://discord.gg/tauri-treff'), 6 * MIN));
+      list.push(msg(channelId, MARA, L('Und hier das Linux-Café: discord.gg/linuxcafe – der alte Link discord.gg/abgelaufen geht nicht mehr.', 'And here is the Linux Café: discord.gg/linuxcafe – the old link discord.gg/expired no longer works.'), 5 * MIN));
     }
     // #werkzeuge: Nachrichten eines Bots mit Knöpfen, Menü und neuen Komponenten
     if (channelId === C_TOOLS) list.push(...botMessages(channelId));
@@ -431,9 +447,16 @@ const EMOJI_IMAGES = {
   '500000000000000003': svg('<ellipse cx="16" cy="17" rx="10" ry="13" fill="#212529"/><ellipse cx="16" cy="20" rx="6.5" ry="9" fill="#f8f9fa"/><circle cx="13" cy="10" r="1.6" fill="#fff"/><circle cx="19" cy="10" r="1.6" fill="#fff"/><path d="M13.5 13h5l-2.5 3z" fill="#fab005"/>'),
   '500000000000000004': svg('<circle cx="16" cy="16" r="14" fill="#be4bdb"/><text x="16" y="21" font-size="13" text-anchor="middle" fill="#fff" font-family="sans-serif">GIF</text>'),
 };
+const STICKER_IMAGES = {
+  '810000000000000001': svg('<circle cx="16" cy="16" r="14" fill="#e8590c"/><path d="M9 18q7 8 14 0" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round"/><circle cx="12" cy="12" r="2" fill="#fff"/><circle cx="20" cy="12" r="2" fill="#fff"/>'),
+  '810000000000000002': svg('<rect x="3" y="6" width="26" height="20" rx="6" fill="#4dabf7"/><text x="16" y="21" font-size="11" text-anchor="middle" fill="#fff" font-family="sans-serif">OK!</text>'),
+  '820000000000000001': svg('<circle cx="16" cy="16" r="14" fill="#7048e8"/><path d="M8 20q8-12 16 0" fill="none" stroke="#fff" stroke-width="2.5"/>'),
+};
 setMediaProxy((url) => {
   const m = /^https:\/\/cdn\.discordapp\.com\/emojis\/(\d+)\./.exec(url);
-  return m && EMOJI_IMAGES[m[1]] ? EMOJI_IMAGES[m[1]] : url;
+  if (m && EMOJI_IMAGES[m[1]]) return EMOJI_IMAGES[m[1]];
+  const st = /\/stickers\/(\d+)\./.exec(url);
+  return st && STICKER_IMAGES[st[1]] ? STICKER_IMAGES[st[1]] : url;
 });
 const emojiSets = () => [
   { guild_id: G1, guild_name: L('Rostschmiede', 'Rust Workshop'), guild_icon: null, emojis: [
@@ -536,7 +559,7 @@ let settings = {
   background: 'none', backgroundDim: 0.35, backgroundBlur: 0, panelOpacity: 0.6,
   fontFamily: 'system', fontName: '', fontScale: 1, compact: false, avatarShape: 'round', customCss: '', appIcon: 'rost',
   sendTyping: false, status: 'auto', proxyMode: 'off', proxyUrl: '',
-  notifications: true, notificationContent: true, loadMedia: true, showEmbeds: true, confirmLinks: true,
+  notifications: true, notificationContent: true, backgroundConnection: false, loadMedia: true, showEmbeds: true, confirmLinks: true,
   language: LANG || 'auto', locale: 'en-US', buildNumber: null,
   // Vorschau: Einstellungen überleben ein Neuladen des Tabs
   ...JSON.parse(sessionStorage.getItem(SETTINGS_KEY) || '{}'),
@@ -545,6 +568,79 @@ let activeChannel = null;
 const searchWarm = new Set();
 
 const snapshot = () => ({ me: ME, guilds, folders, dms });
+
+// ------------------------------------------------- Verwaltung (Vorschau)
+const SNAP = () => emit('rf:snapshot', snapshot(), 120);
+const INVITES = {
+  'tauri-treff': { code: 'tauri-treff', guild_id: '300000000000000006', guild_name: L('Tauri-Treff', 'Tauri Meetup'), guild_icon: null, guild_description: null, channel_id: '400000000000000501', channel_name: L('willkommen', 'welcome'), kind: 0, inviter: 'Jonas', members: 1280, online: 312, expires_at: null, joined: false },
+  linuxcafe: { code: 'linuxcafe', guild_id: G2, guild_name: L('Linux-Café', 'Linux Café'), guild_icon: null, guild_description: null, channel_id: '400000000000000101', channel_name: L('willkommen', 'welcome'), kind: 0, inviter: 'Mara', members: 87, online: 21, expires_at: null, joined: true },
+};
+const notify = {
+  [G1]: { muted: false, mute_end: null, level: 1, suppress_everyone: false, suppress_roles: false, channels: { '400000000000000022': { muted: true, mute_end: null, level: 3 } } },
+  [G3]: { muted: true, mute_end: null, level: 1, suppress_everyone: false, suppress_roles: false, channels: {} },
+};
+const notifyOf = (gid) => notify[gid] || (notify[gid] = { muted: false, mute_end: null, level: 1, suppress_everyone: false, suppress_roles: false, channels: {} });
+const GUILD_STICKERS = { [G1]: [
+  { id: '810000000000000001', name: L('grinsen', 'grin'), format_type: 1, available: true },
+  { id: '810000000000000002', name: 'okay', format_type: 1, available: true },
+] };
+const STICKER_PACKS = [{ id: '830000000000000001', name: 'Wumpus', stickers: [
+  { id: '820000000000000001', name: L('winken', 'wave'), format_type: 1, available: true },
+  { id: '820000000000000002', name: L('schlafen', 'sleep'), format_type: 3, available: true },
+] }];
+const MOD_ROLES = [
+  { id: '200000000000000003', name: 'Admin', color: 0xff6b6b, position: 9 },
+  { id: '200000000000000001', name: 'Moderation', color: 0x4dabf7, position: 5 },
+  { id: '200000000000000002', name: L('Mitglied', 'Member'), color: null, position: 2 },
+  { id: '200000000000000004', name: 'Rostbot', color: 0xffa94d, position: 1, managed: true },
+];
+const memberRoles = { [MARA.id]: ['200000000000000001', '200000000000000002'], [JONAS.id]: ['200000000000000002'] };
+const timeouts = {};
+let mentionList = null;
+
+function refreshGuild(gid) {
+  const g = guilds.find((x) => x.id === gid);
+  const list = channels[gid] || [];
+  if (g) {
+    g.unread = list.some((c) => c.unread && !c.muted);
+    g.mentions = list.reduce((n, c) => n + (c.mentions || 0), 0);
+    g.muted = notifyOf(gid).muted;
+  }
+  for (const c of list) {
+    const o = notifyOf(gid).channels[c.id];
+    c.muted = !!(g && g.muted) || !!(o && o.muted) || !!(c.parent_id && notifyOf(gid).channels[c.parent_id]?.muted);
+  }
+  emit('rf:channels', { guild_id: gid, channels: list }, 100);
+  SNAP();
+}
+
+function mockMentions() {
+  if (!mentionList) {
+    mentionList = [
+      msg('400000000000000011', MARA, L('<@100000000000000001> schaust du dir meinen PR an?', '<@100000000000000001> could you look at my PR?'), 20 * MIN, { guild_id: G1, mentions: [ME], rf_mention_names: { [ME.id]: ME.global_name }, rf_mentions_me: true }),
+      msg('500000000000000001', MARA, L('Bist du heute Abend dabei?', 'Are you in tonight?'), 2 * HOUR, { rf_mentions_me: true }),
+      msg('400000000000000301', KAI, L('@everyone Spieleabend ist verschoben!', '@everyone game night has moved!'), 5 * HOUR, { guild_id: G4, mention_everyone: true, rf_mentions_me: true }),
+    ];
+  }
+  return mentionList;
+}
+
+/** Ordner speichern wie der Rust-Kern (Reihenfolge und Ordner aus der Liste). */
+function applyFolders(list) {
+  const order = [];
+  const next = [];
+  const seen = new Set();
+  for (const e of list) {
+    const ids = e.guild_ids.filter((g) => guilds.some((x) => x.id === g) && !seen.has(g));
+    ids.forEach((g) => seen.add(g));
+    if (!ids.length) continue;
+    order.push(...ids);
+    if (e.id != null) next.push({ id: /^\d+$/.test(String(e.id)) ? String(e.id) : String(1000 + Math.floor(Math.random() * 1e9)), name: e.name ? String(e.name).trim().slice(0, 100) : null, color: e.color ?? null, guild_ids: ids });
+  }
+  const missing = guilds.filter((g) => !seen.has(g.id)).map((g) => g.id);
+  guilds = [...missing, ...order].map((id) => guilds.find((g) => g.id === id));
+  folders = next;
+}
 
 function setStatus(state, detail = null) {
   status = { state, detail };
@@ -565,7 +661,7 @@ function fail(message) {
 }
 
 const handlers = {
-  bootstrap: () => ({ platform: 'linux', version: L('0.6.0-vorschau', '0.6.0-preview'), loggedIn, status, settings, snapshot: loggedIn ? snapshot() : null }),
+  bootstrap: () => ({ platform: params.get('platform') || 'linux', version: L('0.6.0-vorschau', '0.6.0-preview'), loggedIn, status, settings, snapshot: loggedIn ? snapshot() : null }),
   login_token: ({ token }) => {
     const value = String(token || '').trim();
     if (value.length < 50 || value.length > 200) return fail(t('core.auth.badLength'));
@@ -587,6 +683,7 @@ const handlers = {
   get_snapshot: () => (loggedIn ? snapshot() : null),
   get_channels: ({ guildId }) => channels[guildId] || [],
   set_active_channel: ({ channelId }) => { activeChannel = channelId; return null; },
+  set_app_visible: () => null,
   fetch_messages: ({ channelId, before, after, around }) => {
     const all = channelMessages(channelId);
     let page;
@@ -601,7 +698,7 @@ const handlers = {
     // Kopien (wie nach echter Serialisierung über die IPC-Brücke), neueste zuerst wie bei Discord
     return JSON.parse(JSON.stringify(page.reverse()));
   },
-  send_message: ({ channelId, content, nonce, replyTo, files }) => {
+  send_message: ({ channelId, content, nonce, replyTo, files, stickerIds }) => {
     if (/!fehler/.test(content)) return fail(L('Simulierter Fehler: Nachricht konnte nicht gesendet werden.', 'Simulated error: the message could not be sent.'));
     const all = channelMessages(channelId);
     const ref = replyTo ? all.find((m) => m.id === replyTo) : null;
@@ -615,6 +712,8 @@ const handlers = {
       message_reference: ref ? { message_id: ref.id, channel_id: channelId } : undefined,
       referenced_message: ref || undefined,
       attachments: (files || []).map((f, i) => ({ id: String(i), filename: f.name, size: Math.round(f.data.length * 0.75), content_type: f.mime, url: 'https://cdn.discordapp.com/attachments/0/0/' + encodeURIComponent(f.name) })),
+      sticker_items: (stickerIds || []).map((id) => [...Object.values(GUILD_STICKERS).flat(), ...STICKER_PACKS.flatMap((p) => p.stickers)].find((x) => x.id === id)).filter(Boolean)
+        .map((x) => ({ id: x.id, name: x.name, format_type: x.format_type })),
     });
     all.push(m);
     emit('rf:message_create', { ...m }, 150 + Math.random() * 300);
@@ -938,6 +1037,235 @@ ${values[L('morgen', 'tomorrow')] ? L('Morgen', 'Tomorrow') : L('Heute', 'Today'
     }
     interactionOk(nonce, 300);
     ephemeral(channelId, L(`Danke für deine Rückmeldung „${subject}“!`, `Thanks for your feedback “${subject}”!`));
+    return null;
+  },
+  // ------------------------------------------------- Verwaltung (Vorschau)
+  get_invite: ({ code }) => new Promise((resolve, reject) => setTimeout(() => {
+    const c = String(code).replace(/^.*\//, '');
+    const inv = INVITES[c];
+    if (!inv) reject(L('Unbekannte Einladung', 'Unknown Invite'));
+    else resolve({ ...inv, joined: guilds.some((g) => g.id === inv.guild_id) });
+  }, 150)),
+  join_invite: ({ code }) => {
+    const inv = INVITES[String(code).replace(/^.*\//, '')];
+    if (!inv) return fail(L('Unbekannte Einladung', 'Unknown Invite'));
+    if (!guilds.some((g) => g.id === inv.guild_id)) {
+      guilds.unshift({ id: inv.guild_id, name: inv.guild_name, icon: null, unread: false, mentions: 0, muted: false, unavailable: false, owner: false, nick: null, can: CAN_MEMBER });
+      channels[inv.guild_id] = [chan(inv.channel_id, inv.channel_name, 0, null), chan('400000000000000502', 'tauri', 0, null)];
+      SNAP();
+    }
+    return new Promise((resolve) => setTimeout(() => resolve({ guildId: inv.guild_id, channelId: inv.channel_id, verification: false }), 200));
+  },
+  create_invite: ({ guildId }) => (guilds.find((g) => g.id === guildId)?.can.invite ? 'https://discord.gg/rostdemo' : fail(t('core.error.noInvitePermission'))),
+  leave_guild: ({ guildId }) => {
+    const g = guilds.find((x) => x.id === guildId);
+    if (!g) return null;
+    if (g.owner) return fail(t('core.error.ownerCannotLeave'));
+    guilds = guilds.filter((x) => x.id !== guildId);
+    folders = folders.map((f) => ({ ...f, guild_ids: f.guild_ids.filter((id) => id !== guildId) })).filter((f) => f.guild_ids.length);
+    SNAP();
+    return null;
+  },
+  get_notify: ({ guildId }) => JSON.parse(JSON.stringify(guildId === '@me'
+    ? { muted: false, mute_end: null, level: 0, suppress_everyone: false, suppress_roles: false, channels: Object.fromEntries(dms.filter((d) => d.muted).map((d) => [d.id, { muted: true, mute_end: null, level: 3 }])) }
+    : notifyOf(guildId))),
+  set_notify: ({ guildId, change }) => {
+    const end = change.muted && change.duration > 0 ? new Date(Date.now() + change.duration * 1000).toISOString() : null;
+    if (guildId === '@me') {
+      const dm = dms.find((d) => d.id === change.channelId);
+      if (dm && change.muted != null) dm.muted = change.muted;
+      SNAP();
+      return handlers.get_notify({ guildId });
+    }
+    const n = notifyOf(guildId);
+    if (change.channelId) {
+      const o = n.channels[change.channelId] || (n.channels[change.channelId] = { muted: false, mute_end: null, level: 3 });
+      if (change.muted != null) Object.assign(o, { muted: change.muted, mute_end: change.muted ? end : null });
+      if (change.level != null) o.level = change.level;
+    } else {
+      if (change.muted != null) Object.assign(n, { muted: change.muted, mute_end: change.muted ? end : null });
+      if (change.level != null) n.level = change.level;
+      if (change.suppressEveryone != null) n.suppress_everyone = change.suppressEveryone;
+      if (change.suppressRoles != null) n.suppress_roles = change.suppressRoles;
+    }
+    refreshGuild(guildId);
+    return JSON.parse(JSON.stringify(n));
+  },
+  mark_read: ({ guildId, channelId }) => {
+    if (guildId) {
+      for (const c of channels[guildId] || []) Object.assign(c, { unread: false, mentions: 0 });
+      refreshGuild(guildId);
+    } else if (channelId) {
+      const gid = guildOf(channelId);
+      if (gid) {
+        for (const c of channels[gid]) if (c.id === channelId || c.parent_id === channelId) Object.assign(c, { unread: false, mentions: 0 });
+        refreshGuild(gid);
+      } else {
+        const dm = dms.find((d) => d.id === channelId);
+        if (dm) Object.assign(dm, { unread: false, mentions: 0 });
+        SNAP();
+      }
+    }
+    return null;
+  },
+  get_mentions: ({ before, guildId, everyone }) => new Promise((resolve) => setTimeout(() => {
+    let list = mockMentions();
+    if (guildId) list = list.filter((m) => m.guild_id === guildId);
+    if (!everyone) list = list.filter((m) => !m.mention_everyone);
+    if (before) list = list.filter((m) => cmp(m.id, before) < 0);
+    resolve(JSON.parse(JSON.stringify(list.slice(0, 25))));
+  }, 120)),
+  delete_mention: ({ messageId }) => {
+    mentionList = mockMentions().filter((m) => m.id !== messageId);
+    return null;
+  },
+  block_user: ({ userId }) => {
+    const u = PEOPLE.find((x) => x.id === userId) || user(userId, 'unbekannt', null);
+    friends = friends.filter((f) => f.user.id !== userId);
+    friends.push(friend(u, 2));
+    friendsChanged();
+    return null;
+  },
+  set_friend_nickname: ({ userId, nickname }) => {
+    const f = friends.find((x) => x.user.id === userId && x.kind === 1);
+    if (f) f.nickname = String(nickname || '').trim() || null;
+    friendsChanged();
+    return null;
+  },
+  create_group: ({ userIds }) => {
+    if (userIds.length < 2 || userIds.length > 9) return fail(t('core.error.groupSize'));
+    const members = userIds.map((id) => PEOPLE.find((u) => u.id === id)).filter(Boolean);
+    const id = sf();
+    dms.unshift({ id, kind: 3, name: members.map((u) => u.global_name || u.username).join(', '), icon: null, recipients: members, last_message_id: id, unread: false, mentions: 0, muted: false, owner: true });
+    SNAP();
+    return id;
+  },
+  rename_group: ({ channelId, name }) => {
+    const dm = dms.find((d) => d.id === channelId);
+    if (dm) dm.name = String(name).trim() || dm.recipients.map((u) => u.global_name || u.username).join(', ');
+    SNAP();
+    return null;
+  },
+  add_group_member: ({ channelId, userId }) => {
+    const dm = dms.find((d) => d.id === channelId);
+    const u = PEOPLE.find((x) => x.id === userId);
+    if (dm && u && !dm.recipients.some((r) => r.id === userId)) dm.recipients.push(u);
+    SNAP();
+    return null;
+  },
+  remove_group_member: ({ channelId, userId }) => {
+    const dm = dms.find((d) => d.id === channelId);
+    if (dm) dm.recipients = dm.recipients.filter((r) => r.id !== userId);
+    SNAP();
+    return null;
+  },
+  close_dm: ({ channelId }) => {
+    dms = dms.filter((d) => d.id !== channelId);
+    SNAP();
+    return null;
+  },
+  update_profile: ({ change }) => {
+    if (change.globalName != null) ME.global_name = String(change.globalName).trim() || null;
+    if (change.removeAvatar) ME.avatar = null;
+    const p = PROFILES[ME.id] || (PROFILES[ME.id] = { roles: [] });
+    if (change.bio != null) p.bio = String(change.bio).trim();
+    if (change.pronouns != null) p.pronouns = String(change.pronouns).trim();
+    SNAP();
+    return null;
+  },
+  set_guild_nick: ({ guildId, nick }) => {
+    const g = guilds.find((x) => x.id === guildId);
+    if (g) g.nick = String(nick).trim() || null;
+    SNAP();
+    return null;
+  },
+  save_folders: ({ folders: list }) => {
+    applyFolders(list);
+    SNAP();
+    return null;
+  },
+  forward_message: ({ channelId, messageId, targets, comment }) => {
+    const src = channelMessages(channelId).find((m) => m.id === messageId);
+    if (!src) return fail(L('Unbekannte Nachricht', 'Unknown message'));
+    for (const target of targets) {
+      const fw = msg(target, ME, '', 0, { message_reference: { type: 1, channel_id: channelId, message_id: messageId }, message_snapshots: [{ message: { content: src.content, attachments: src.attachments, embeds: src.embeds, timestamp: src.timestamp } }] });
+      channelMessages(target).push(fw);
+      emit('rf:message_create', { ...fw }, 150);
+      if (comment) {
+        const c = msg(target, ME, comment, 0);
+        channelMessages(target).push(c);
+        emit('rf:message_create', { ...c }, 200);
+      }
+    }
+    return targets.length;
+  },
+  get_stickers: ({ channelId }) => ({
+    premium: false,
+    guilds: Object.entries(GUILD_STICKERS).map(([gid, stickers]) => ({ guild_id: gid, guild_name: guilds.find((g) => g.id === gid)?.name || '', guild_icon: null, stickers, usable: guildOf(channelId) === gid })),
+  }),
+  sticker_packs: () => new Promise((resolve) => setTimeout(() => resolve(JSON.parse(JSON.stringify(STICKER_PACKS))), 150)),
+  get_moderation: ({ guildId, userId }) => {
+    const g = guilds.find((x) => x.id === guildId);
+    const can = (g && g.can) || {};
+    const isMe = userId === ME.id;
+    const above = !isMe && userId !== BOT.id;
+    const mine = memberRoles[userId] || [];
+    return {
+      kick: can.kick && above, ban: can.ban && above, timeout: can.moderate && above, roles: can.manage_roles,
+      nick: isMe ? can.change_nickname : can.manage_nicknames && above,
+      timeout_until: timeouts[userId] || null, current_nick: null,
+      role_list: MOD_ROLES.map((r) => ({ id: r.id, name: r.name, color: r.color, assigned: mine.includes(r.id), editable: !!can.manage_roles && !r.managed && r.position < 5 })),
+    };
+  },
+  kick_member: () => new Promise((resolve) => setTimeout(() => resolve(null), 150)),
+  ban_member: () => new Promise((resolve) => setTimeout(() => resolve(null), 150)),
+  timeout_member: ({ userId, seconds }) => {
+    timeouts[userId] = seconds ? new Date(Date.now() + seconds * 1000).toISOString() : null;
+    return null;
+  },
+  set_member_nick: () => null,
+  set_member_role: ({ userId, roleId, add }) => {
+    const list = memberRoles[userId] || (memberRoles[userId] = []);
+    memberRoles[userId] = add ? [...new Set([...list, roleId])] : list.filter((r) => r !== roleId);
+    return null;
+  },
+  edit_channel: ({ channelId, change }) => {
+    const gid = guildOf(channelId);
+    const c = gid && channels[gid].find((x) => x.id === channelId);
+    if (!c) return fail(t('core.error.unknownChannel'));
+    if (change.name != null) c.name = [0, 5, 15].includes(c.kind) ? change.name.trim().toLowerCase().replace(/\s+/g, '-') : change.name.trim();
+    if (change.topic != null) c.topic = change.topic.trim() || null;
+    if (change.slowmode != null) c.slowmode = change.slowmode;
+    if (change.nsfw != null) c.nsfw = change.nsfw;
+    emit('rf:channels', { guild_id: gid, channels: channels[gid] }, 100);
+    return null;
+  },
+  create_channel: ({ guildId, name, kind, parentId }) => {
+    const list = channels[guildId] || (channels[guildId] = []);
+    const id = sf();
+    const clean = kind === 0 ? name.trim().toLowerCase().replace(/\s+/g, '-') : name.trim();
+    const c = chan(id, clean, kind, kind === 4 ? null : parentId, { can_manage: true });
+    if (kind === 4 || !parentId) list.push(c);
+    else {
+      let at = list.findIndex((x) => x.id === parentId) + 1;
+      while (at > 0 && at < list.length && list[at].parent_id === parentId) at += 1;
+      list.splice(at || list.length, 0, c);
+    }
+    emit('rf:channels', { guild_id: guildId, channels: list }, 100);
+    return id;
+  },
+  delete_channel: ({ channelId }) => {
+    const gid = guildOf(channelId);
+    if (gid) {
+      channels[gid] = channels[gid].filter((c) => c.id !== channelId).map((c) => (c.parent_id === channelId ? { ...c, parent_id: null } : c));
+      emit('rf:channels', { guild_id: gid, channels: channels[gid] }, 100);
+    }
+    return null;
+  },
+  edit_guild: ({ guildId, change }) => {
+    const g = guilds.find((x) => x.id === guildId);
+    if (g && change.name) g.name = change.name.trim();
+    SNAP();
     return null;
   },
   open_external: ({ url }) => {

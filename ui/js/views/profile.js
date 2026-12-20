@@ -8,6 +8,7 @@ import { renderMarkdown } from '../markdown.js';
 import { store } from '../store.js';
 import { api, errorText } from '../api.js';
 import { t } from '../i18n.js';
+import { moderationMenu, canModerate, blockUser } from './manage.js';
 
 const MAX_GUILDS = 6;
 
@@ -60,6 +61,20 @@ export function openProfile({ user, guildId = null, anchor = null, onOpenDm, onM
       type: 'button', title: t('profile.copyId'), 'aria-label': t('profile.copyId'),
       onClick: async () => { if (await copyText(p.id)) toast(t('profile.idCopied')); },
     }, icon('copy')));
+    if (guildId && canModerate(guildId)) {
+      const modBtn = h('button.btn.ghost.icon-only', {
+        type: 'button', title: t('mod.title'), 'aria-label': t('mod.title'),
+        onClick: () => moderationMenu(guildId, { id: p.id, username: p.username, global_name: name }, modBtn, close),
+      }, icon('shield'));
+      actions.push(modBtn);
+    }
+    const blocked = (store.friends || []).some((f) => f.user.id === p.id && f.kind === 2);
+    if (!isMe && !blocked) {
+      actions.push(h('button.btn.ghost.icon-only', {
+        type: 'button', title: t('friends.block'), 'aria-label': t('friends.block'),
+        onClick: () => { close(); blockUser({ id: p.id, username: p.username, global_name: name }); },
+      }, icon('slash')));
+    }
 
     el.replaceChildren(
       h('div.pf-banner', { style: p.accent_color != null ? { background: colorHex(p.accent_color) } : null },

@@ -16,6 +16,8 @@ import { openSettings } from './views/settings.js';
 import { openDirectMessage } from './views/profile.js';
 import { applyAppearance, applyCachedLook } from './appearance.js';
 import { toast, confirmDialog, clearOverlays, handlePopState } from './views/overlay.js';
+import { initManage } from './views/manage.js';
+import { setInviteHandlers, inviteCode, joinDialog } from './views/invites.js';
 
 const root = document.getElementById('root');
 const TEXT_KINDS = new Set([0, 5]);
@@ -216,6 +218,14 @@ function showApp() {
   });
   const app = h('div.app', null, sidebar.rail, sidebar.sidebar, chat.el, friends.el, forum.el, memberList.el, memberList.backdrop);
   shell = { app, sidebar, chat, friends, forum, memberList };
+  initManage({
+    selectGuild: (gid) => selectGuild(gid),
+    selectChannel: (cid) => selectChannel(cid),
+    openChannel: (id) => openWhenKnown(id),
+    jumpTo: (id, cid) => shell && shell.chat.jumpTo(id, cid),
+    openDm: (userId) => openDm(userId),
+  });
+  setInviteHandlers({ openGuild: (gid, cid) => openGuildAfterJoin(gid, cid) });
   drawerOpen = false;
   root.replaceChildren(app);
   sidebar.render();
@@ -245,6 +255,21 @@ function applySnapshot(snapshot) {
     closeIfGone();
     shell.memberList.refresh();
   }
+}
+
+/** Nach dem Beitreten: warten, bis Discord den Server schickt, dann öffnen. */
+async function openGuildAfterJoin(gid, cid) {
+  for (let i = 0; i < 40 && !store.guild(gid); i++) {
+    if (i % 10 === 9) applySnapshot(await api.getSnapshot().catch(() => null));
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  if (!store.guild(gid) || !shell) {
+    toast(t('invite.notYet'));
+    return;
+  }
+  clearOverlays();
+  await selectGuild(gid);
+  if (cid && store.channel(cid) && store.view.guildId === gid) await selectChannel(cid);
 }
 
 /** Der offene Kanal ist weg (Server verlassen, Kanal gelöscht, Sichtrecht entzogen): Chat schließen. */
@@ -554,6 +579,17 @@ async function openDm(userId) {
   await selectChannel(cid);
 }
 
+/** Gerade angelegten Kanal oder Gruppe öffnen – die Meldung des Kerns kann kurz nach der Antwort kommen. */
+async function openWhenKnown(id) {
+  for (let i = 0; i < 15 && !store.channel(id); i++) {
+    if (i === 4) applySnapshot(await api.getSnapshot().catch(() => null));
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  if (!store.channel(id) || !shell) return;
+  clearOverlays();
+  await selectChannel(id);
+}
+
 async function openChannelById(id) {
   if (store.channel(id)) {
     clearOverlays(); // z. B. Kanal-Link im Fenster mit dem Kanalthema
@@ -615,6 +651,12 @@ window.addEventListener('popstate', () => {
 const DISCORD_LINK = /^https:\/\/(?:(?:ptb|canary)\.)?discord(?:app)?\.com\/channels\/(@me|\d{1,20})\/(\d{1,20})(?:\/(\d{1,20}))?\/?$/i;
 
 async function openLink(url, masked) {
+  // Einladungen in Rostfrei öffnen statt im Browser
+  const invite = /^(?:https?:\/\/)?(?:www\.|canary\.|ptb\.)?(?:discord\.gg|discord(?:app)?\.com\/invite)\//i.test(url) ? inviteCode(url) : null;
+  if (invite && shell) {
+    joinDialog(invite);
+    return undefined;
+  }
   const internal = DISCORD_LINK.exec(url);
   if (internal && shell) {
     const [, guildId, channelId, messageId] = internal;
@@ -664,7 +706,14 @@ document.addEventListener('click', onLinkClick);
 document.addEventListener('auxclick', (e) => { if (e.button === 1) onLinkClick(e); });
 
 window.addEventListener('focus', () => { if (shell) shell.chat.maybeAck(); });
-document.addEventListener('visibilitychange', () => { if (!document.hidden && shell) shell.chat.maybeAck(); });
+// Beim Entladen (z. B. Neuladen nach Sprachwechsel) keine Aufrufe mehr an den Kern schicken
+let unloading = false;
+window.addEventListener('pagehide', () => { unloading = true; });
+document.addEventListener('visibilitychange', () => {
+  // Nur auf dem Handy nötig: Dort meldet das Fenster keinen Fokuswechsel (siehe set_app_visible)
+  if (store.platform === 'android' && !unloading) api.setAppVisible(!document.hidden).catch(() => {});
+  if (!document.hidden && shell) shell.chat.maybeAck();
+});
 
 // ----------------------------------------------------------------- Ereignisse
 

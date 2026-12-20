@@ -13,6 +13,7 @@ import android.os.Bundle
 import android.view.View
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
+import androidx.core.content.ContextCompat
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
@@ -119,6 +120,29 @@ class MainActivity : TauriActivity() {
 
   /** Per JNI: der zuletzt wirksam gewordene Proxy, siehe setWebViewProxy(). */
   fun webViewProxy(): String? = proxyApplied
+
+  /**
+   * Per JNI aus Rust (src-tauri/src/background.rs): Hintergrundverbindung an/aus.
+   * Die Texte kommen übersetzt aus dem Rust-Kern.
+   */
+  fun setBackgroundConnection(enabled: Boolean, channel: String, title: String, text: String): Boolean {
+    val intent = Intent(this, BackgroundService::class.java)
+    return try {
+      if (enabled) {
+        intent.putExtra(BackgroundService.EXTRA_CHANNEL, channel)
+          .putExtra(BackgroundService.EXTRA_TITLE, title)
+          .putExtra(BackgroundService.EXTRA_TEXT, text)
+        ContextCompat.startForegroundService(this, intent)
+      } else {
+        stopService(intent)
+      }
+      true
+    } catch (e: Exception) {
+      // Android 12+: Start aus dem Hintergrund ist nicht erlaubt
+      android.util.Log.w("Rostfrei", "Hintergrundverbindung nicht umgeschaltet", e)
+      false
+    }
+  }
 
   private fun applyPendingIcon() {
     val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)

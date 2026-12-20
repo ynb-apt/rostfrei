@@ -1,0 +1,607 @@
+//! Verwaltung: Einladungen, Benachrichtigungen, Server-Ordner, Profil,
+//! Moderation und Kanal-/Server-Einstellungen – Prüfungen und Aufbau der
+//! Anfragen, ohne Netzwerk (das macht [`crate::Http`]).
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use crate::error::{Error, Result};
+use crate::i18n::tr;
+use crate::snowflake;
+use crate::util::{id_field, str_field};
+
+/// Text auf höchstens `max` Zeichen prüfen (ohne Ränder); leer → `None`.
+/// `message` liefert die Fehlermeldung, wenn er zu lang ist.
+pub fn clean_text(text: &str, max: usize, message: fn() -> String) -> Result<Option<String>> {
+    let t = text.trim();
+    if t.chars().count() > max {
+        return Err(Error::Invalid(message()));
+    }
+    Ok((!t.is_empty()).then(|| t.to_string()))
+}
+
+// ------------------------------------------------------------ Einladungen
+
+/// Einladungscode aus einem Link oder dem Code selbst:
+/// `discord.gg/abc`, `https://discord.com/invite/abc`, `discordapp.com/invite/abc`, `abc`.
+pub fn parse_invite(input: &str) -> Option<String> {
+    let s = input.trim().trim_end_matches('/');
+    let lower = s.to_ascii_lowercase();
+    let rest = lower
+        .trim_start_matches("https://")
+        .trim_start_matches("http://")
+        .trim_start_matches("www.")
+        .trim_start_matches("canary.")
+        .trim_start_matches("ptb.");
+    let code_start = if rest.starts_with("discord.gg/") {
+        Some(s.len() - rest.len() + "discord.gg/".len())
+    } else {
+        ["discord.com/invite/", "discordapp.com/invite/"]
+            .iter()
+            .find(|p| rest.starts_with(*p))
+            .map(|p| s.len() - rest.len() + p.len())
+    };
+    let code = match code_start {
+        Some(i) => &s[i..],
+        None if !s.contains('/') && !s.contains('.') => s,
+        None => return None,
+    };
+    // ?event=… oder #… abschneiden
+    let code = code.split(['?', '#']).next().unwrap_or_default();
+    valid_invite_code(code).then(|| code.to_string())
+}
+
+pub fn valid_invite_code(code: &str) -> bool {
+    (2..=32).contains(&code.len()) && code.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+}
+
+/// Einladungslinks in einer Nachricht (höchstens drei, ohne Doppelte).
+pub fn find_invites(content: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for word in content.split(|c: char| c.is_whitespace() || c == '<' || c == '>' || c == '(' || c == ')') {
+        let lower = word.to_ascii_lowercase();
+        if !(lower.contains("discord.gg/") || lower.contains("discord.com/invite/") || lower.contains("discordapp.com/invite/")) {
+            continue;
+        }
+        let start = lower.find("discord").unwrap_or(0);
+        if let Some(code) = parse_invite(&word[start..]) {
+            if !out.contains(&code) {
+                out.push(code);
+            }
+        }
+        if out.len() == 3 {
+            break;
+        }
+    }
+    out
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct InviteView {
+    pub code: String,
+    pub guild_id: Option<String>,
+    pub guild_name: Option<String>,
+    pub guild_icon: Option<String>,
+    pub guild_description: Option<String>,
+    pub channel_id: Option<String>,
+    pub channel_name: Option<String>,
+    /// 1 = Direktnachricht/Gruppe (Freundeseinladung), 0 = Server
+    pub kind: u8,
+    pub inviter: Option<String>,
+    pub members: Option<u64>,
+    pub online: Option<u64>,
+    pub expires_at: Option<String>,
+    /// Schon Mitglied (aus der Sitzung)
+    pub joined: bool,
+}
+
+impl InviteView {
+    pub fn from_value(v: &Value) -> Option<Self> {
+        let code = str_field(v, "code").filter(|c| valid_invite_code(c))?;
+        let g = &v["guild"];
+        let c = &v["channel"];
+        let inviter = &v["inviter"];
+        Some(Self {
+            code,
+            guild_id: id_field(g, "id").or_else(|| id_field(v, "guild_id")),
+            guild_name: str_field(g, "name"),
+            guild_icon: str_field(g, "icon"),
+            guild_description: str_field(g, "description"),
+            channel_id: id_field(c, "id"),
+            channel_name: str_field(c, "name"),
+            kind: v["type"].as_u64().unwrap_or(0).min(2) as u8,
+            inviter: str_field(inviter, "global_name").or_else(|| str_field(inviter, "username")),
+            members: v["approximate_member_count"].as_u64(),
+            online: v["approximate_presence_count"].as_u64(),
+            expires_at: str_field(v, "expires_at"),
+            joined: false,
+        })
+    }
+}
+
+/// Gültigkeit einer neuen Einladung: 30 min, 1 h, 6 h, 12 h, 1 Tag, 7 Tage oder nie (0).
+pub const INVITE_AGES: [u32; 7] = [1800, 3600, 21_600, 43_200, 86_400, 604_800, 0];
+/// Höchstzahl der Benutzungen: unbegrenzt (0), 1, 5, 10, 25, 50, 100.
+pub const INVITE_USES: [u32; 7] = [0, 1, 5, 10, 25, 50, 100];
+
+pub fn invite_body(max_age: u32, max_uses: u32) -> Result<Value> {
+    if !INVITE_AGES.contains(&max_age) || !INVITE_USES.contains(&max_uses) {
+        return Err(Error::Invalid(tr("core.error.badInput")));
+    }
+    Ok(json!({ "max_age": max_age, "max_uses": max_uses, "temporary": false, "flags": 0 }))
+}
+
+// ------------------------------------------------------- Benachrichtigungen
+
+/// Stummschalt-Dauern in Sekunden; `-1` = bis ich es wieder einschalte.
+pub const MUTE_DURATIONS: [i64; 6] = [900, 3600, 10_800, 28_800, 86_400, -1];
+
+/// `mute_config` für eine Dauer (Sekunden, `-1` = unbegrenzt).
+pub fn mute_config(seconds: i64) -> Result<Value> {
+    if !MUTE_DURATIONS.contains(&seconds) {
+        return Err(Error::Invalid(tr("core.error.badInput")));
+    }
+    let end = (seconds > 0).then(|| snowflake::format_iso8601_ms(snowflake::now_ms() + seconds as u64 * 1000));
+    Ok(json!({ "selected_time_window": seconds, "end_time": end }))
+}
+
+/// Was in `PATCH /users/@me/guilds/{id}/settings` geändert werden soll.
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct NotifyChange {
+    /// Bestimmter Kanal (sonst der ganze Server)
+    pub channel_id: Option<String>,
+    /// Stummschalten (mit Dauer in Sekunden) oder Stummschaltung aufheben
+    pub muted: Option<bool>,
+    pub duration: Option<i64>,
+    /// 0 = alle Nachrichten, 1 = nur Erwähnungen, 2 = nichts, 3 = wie Server (nur Kanäle)
+    pub level: Option<u8>,
+    pub suppress_everyone: Option<bool>,
+    pub suppress_roles: Option<bool>,
+}
+
+impl NotifyChange {
+    pub fn body(&self) -> Result<Value> {
+        let mut target = json!({});
+        if let Some(m) = self.muted {
+            target["muted"] = json!(m);
+            target["mute_config"] = if m { mute_config(self.duration.unwrap_or(-1))? } else { Value::Null };
+        }
+        if let Some(level) = self.level {
+            let max = if self.channel_id.is_some() { 3 } else { 2 };
+            if level > max {
+                return Err(Error::Invalid(tr("core.error.badInput")));
+            }
+            target["message_notifications"] = json!(level);
+        }
+        match &self.channel_id {
+            Some(cid) => {
+                if !snowflake::is_valid(cid) || self.suppress_everyone.is_some() || self.suppress_roles.is_some() {
+                    return Err(Error::Invalid(tr("core.error.badInput")));
+                }
+                if target.as_object().is_some_and(|o| o.is_empty()) {
+                    return Err(Error::Invalid(tr("core.error.badInput")));
+                }
+                Ok(json!({ "channel_overrides": { cid.as_str(): target } }))
+            }
+            None => {
+                if let Some(v) = self.suppress_everyone {
+                    target["suppress_everyone"] = json!(v);
+                }
+                if let Some(v) = self.suppress_roles {
+                    target["suppress_roles"] = json!(v);
+                }
+                if target.as_object().is_some_and(|o| o.is_empty()) {
+                    return Err(Error::Invalid(tr("core.error.badInput")));
+                }
+                Ok(target)
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------ Server-Ordner
+
+/// Ein Eintrag der Leiste, wie ihn die Oberfläche schickt: Ordner (mit `id`)
+/// oder ein einzelner Server (`id` leer, genau ein Server).
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+pub struct FolderEdit {
+    pub id: Option<String>,
+    pub name: Option<String>,
+    pub color: Option<u32>,
+    pub guild_ids: Vec<String>,
+}
+
+/// Baut `guild_folders` für `PATCH /users/@me/settings`. Jeder bekannte Server
+/// muss genau einmal vorkommen (fehlende werden oben ergänzt).
+pub fn folders_body(edits: &[FolderEdit], known: &[String]) -> Result<Value> {
+    let mut seen: Vec<&str> = Vec::new();
+    let mut out = Vec::new();
+    // Neue Ordner (und alte ohne ID) bekommen eine freie Zufallszahl wie bei Discord
+    let mut used: Vec<u64> = edits.iter().filter_map(|e| e.id.as_deref()?.parse().ok()).collect();
+    for e in edits {
+        let ids: Vec<&String> = e.guild_ids.iter().filter(|g| known.contains(g)).collect();
+        for g in &ids {
+            if seen.contains(&g.as_str()) {
+                return Err(Error::Invalid(tr("core.error.badInput")));
+            }
+            seen.push(g.as_str());
+        }
+        if ids.is_empty() {
+            continue;
+        }
+        match &e.id {
+            None => {
+                if ids.len() != 1 {
+                    return Err(Error::Invalid(tr("core.error.badInput")));
+                }
+                out.push(json!({ "id": null, "name": null, "color": null, "guild_ids": ids }));
+            }
+            Some(id) => {
+                // Ordner-IDs sind Zahlen (Discord: zufällig, < 2^32)
+                let num: u64 = match id.parse() {
+                    Ok(n) if n <= u64::from(u32::MAX) => n,
+                    _ => loop {
+                        let n = u64::from(fastrand::u32(1..i32::MAX as u32));
+                        if !used.contains(&n) {
+                            used.push(n);
+                            break n;
+                        }
+                    },
+                };
+                let name = match &e.name {
+                    Some(n) => clean_text(n, 100, || tr("core.error.folderName"))?,
+                    None => None,
+                };
+                if e.color.is_some_and(|c| c > 0xFF_FF_FF) {
+                    return Err(Error::Invalid(tr("core.error.badInput")));
+                }
+                out.push(json!({ "id": num, "name": name, "color": e.color, "guild_ids": ids }));
+            }
+        }
+    }
+    let missing: Vec<Value> = known
+        .iter()
+        .filter(|g| !seen.contains(&g.as_str()))
+        .map(|g| json!({ "id": null, "name": null, "color": null, "guild_ids": [g] }))
+        .collect();
+    let all: Vec<Value> = missing.into_iter().chain(out).collect();
+    Ok(json!({ "guild_folders": all }))
+}
+
+// ------------------------------------------------------------------ Profil
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileChange {
+    /// Anzeigename (leer = Benutzername anzeigen)
+    pub global_name: Option<String>,
+    /// Neues Bild als data:-URL; `remove_avatar` entfernt es
+    pub avatar: Option<String>,
+    #[serde(default)]
+    pub remove_avatar: bool,
+    pub bio: Option<String>,
+    pub pronouns: Option<String>,
+}
+
+/// Größte Bilddatei (data:-URL) für Avatare und Server-Symbole.
+pub const MAX_IMAGE_DATA_URL: usize = 11 * 1024 * 1024;
+
+pub fn check_image_data_url(url: &str) -> Result<()> {
+    let ok = ["data:image/png;base64,", "data:image/jpeg;base64,", "data:image/gif;base64,", "data:image/webp;base64,"]
+        .iter()
+        .any(|p| url.starts_with(p));
+    if !ok || url.len() > MAX_IMAGE_DATA_URL {
+        return Err(Error::Invalid(tr("core.error.badImage")));
+    }
+    Ok(())
+}
+
+impl ProfileChange {
+    /// (Body für `/users/@me`, Body für `/users/@me/profile`) – leere Teile entfallen.
+    pub fn bodies(&self) -> Result<(Option<Value>, Option<Value>)> {
+        let mut user = json!({});
+        if let Some(n) = &self.global_name {
+            user["global_name"] = json!(clean_text(n, 32, || tr("core.error.displayName"))?);
+        }
+        if self.remove_avatar {
+            user["avatar"] = Value::Null;
+        } else if let Some(a) = &self.avatar {
+            check_image_data_url(a)?;
+            user["avatar"] = json!(a);
+        }
+        let mut profile = json!({});
+        if let Some(b) = &self.bio {
+            profile["bio"] = json!(clean_text(b, 190, || tr("core.error.bioTooLong"))?.unwrap_or_default());
+        }
+        if let Some(p) = &self.pronouns {
+            profile["pronouns"] = json!(clean_text(p, 40, || tr("core.error.pronounsTooLong"))?.unwrap_or_default());
+        }
+        let some = |v: Value| v.as_object().is_some_and(|o| !o.is_empty()).then_some(v);
+        Ok((some(user), some(profile)))
+    }
+}
+
+/// Server-Spitzname: höchstens 32 Zeichen; leer entfernt ihn.
+pub fn nick_body(nick: &str) -> Result<Value> {
+    Ok(json!({ "nick": clean_text(nick, 32, || tr("core.error.nickTooLong"))? }))
+}
+
+// --------------------------------------------------------------- Moderation
+
+/// Timeout-Dauern in Sekunden (60 s bis 1 Woche); höchstens 28 Tage erlaubt Discord.
+pub const TIMEOUT_DURATIONS: [u64; 6] = [60, 300, 600, 3600, 86_400, 604_800];
+/// Nachrichten beim Bannen löschen: keine, 1 h, 6 h, 12 h, 24 h, 3 Tage, 7 Tage.
+pub const BAN_DELETE: [u64; 7] = [0, 3600, 21_600, 43_200, 86_400, 259_200, 604_800];
+
+pub fn timeout_body(seconds: Option<u64>) -> Result<Value> {
+    let until = match seconds {
+        None => Value::Null,
+        Some(s) if TIMEOUT_DURATIONS.contains(&s) => json!(snowflake::format_iso8601_ms(snowflake::now_ms() + s * 1000)),
+        Some(_) => return Err(Error::Invalid(tr("core.error.badInput"))),
+    };
+    Ok(json!({ "communication_disabled_until": until }))
+}
+
+pub fn ban_body(delete_seconds: u64) -> Result<Value> {
+    if !BAN_DELETE.contains(&delete_seconds) {
+        return Err(Error::Invalid(tr("core.error.badInput")));
+    }
+    Ok(json!({ "delete_message_seconds": delete_seconds }))
+}
+
+/// Grund fürs Audit-Log (Header, URL-kodiert, höchstens 512 Zeichen).
+pub fn audit_reason(reason: Option<&str>) -> Result<Option<String>> {
+    let Some(r) = reason else { return Ok(None) };
+    let Some(r) = clean_text(r, 512, || tr("core.error.reasonTooLong"))? else { return Ok(None) };
+    Ok(Some(url_encode(&r)))
+}
+
+fn url_encode(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+// ------------------------------------------------------ Kanäle und Server
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelChange {
+    pub name: Option<String>,
+    pub topic: Option<String>,
+    pub slowmode: Option<u32>,
+    pub nsfw: Option<bool>,
+}
+
+/// Langsamer Modus: aus, 5 s, 10 s, 15 s, 30 s, 1 min, 2 min, 5 min, 10 min, 15 min, 30 min, 1 h, 2 h, 6 h.
+pub const SLOWMODES: [u32; 14] = [0, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 21_600];
+
+/// Kanalname wie Discord: Text- und Forenkanäle klein, Leerzeichen → `-`.
+pub fn channel_name(name: &str, kind: u8) -> Result<String> {
+    let n = name.trim();
+    let n = if matches!(kind, 0 | 5 | 15 | 16) {
+        n.to_lowercase().split_whitespace().collect::<Vec<_>>().join("-")
+    } else {
+        n.to_string()
+    };
+    let len = n.chars().count();
+    if !(1..=100).contains(&len) {
+        return Err(Error::Invalid(tr("core.error.channelName")));
+    }
+    Ok(n)
+}
+
+impl ChannelChange {
+    pub fn body(&self, kind: u8) -> Result<Value> {
+        let mut b = json!({});
+        if let Some(n) = &self.name {
+            b["name"] = json!(channel_name(n, kind)?);
+        }
+        if let Some(t) = &self.topic {
+            b["topic"] = json!(clean_text(t, if kind == 15 { 4096 } else { 1024 }, || tr("core.error.topicTooLong"))?);
+        }
+        if let Some(s) = self.slowmode {
+            if !SLOWMODES.contains(&s) {
+                return Err(Error::Invalid(tr("core.error.badInput")));
+            }
+            b["rate_limit_per_user"] = json!(s);
+        }
+        if let Some(v) = self.nsfw {
+            b["nsfw"] = json!(v);
+        }
+        if b.as_object().is_some_and(|o| o.is_empty()) {
+            return Err(Error::Invalid(tr("core.error.badInput")));
+        }
+        Ok(b)
+    }
+}
+
+/// Neuer Kanal: Text (0), Sprache (2), Kategorie (4), Ankündigung (5) oder Forum (15).
+pub fn create_channel_body(name: &str, kind: u8, parent_id: Option<&str>) -> Result<Value> {
+    if !matches!(kind, 0 | 2 | 4 | 5 | 15) {
+        return Err(Error::Invalid(tr("core.error.badInput")));
+    }
+    let mut b = json!({ "name": channel_name(name, kind)?, "type": kind });
+    if let Some(p) = parent_id {
+        if kind == 4 || !snowflake::is_valid(p) {
+            return Err(Error::Invalid(tr("core.error.badInput")));
+        }
+        b["parent_id"] = json!(p);
+    }
+    Ok(b)
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct GuildChange {
+    pub name: Option<String>,
+    pub icon: Option<String>,
+    #[serde(default)]
+    pub remove_icon: bool,
+}
+
+impl GuildChange {
+    pub fn body(&self) -> Result<Value> {
+        let mut b = json!({});
+        if let Some(n) = &self.name {
+            let n = n.trim();
+            if !(2..=100).contains(&n.chars().count()) {
+                return Err(Error::Invalid(tr("core.error.guildName")));
+            }
+            b["name"] = json!(n);
+        }
+        if self.remove_icon {
+            b["icon"] = Value::Null;
+        } else if let Some(i) = &self.icon {
+            check_image_data_url(i)?;
+            b["icon"] = json!(i);
+        }
+        if b.as_object().is_some_and(|o| o.is_empty()) {
+            return Err(Error::Invalid(tr("core.error.badInput")));
+        }
+        Ok(b)
+    }
+}
+
+// --------------------------------------------------------- Gruppen-DMs
+
+/// Neue Gruppe: 2–9 andere Personen (Discord: höchstens 10 mit dir).
+pub fn group_body(user_ids: &[String]) -> Result<Value> {
+    let mut ids: Vec<&String> = Vec::new();
+    for id in user_ids {
+        if !snowflake::is_valid(id) {
+            return Err(Error::Invalid(tr("core.error.badInput")));
+        }
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    if !(2..=9).contains(&ids.len()) {
+        return Err(Error::Invalid(tr("core.error.groupSize")));
+    }
+    Ok(json!({ "recipients": ids }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invite_codes_from_links() {
+        assert_eq!(parse_invite("https://discord.gg/rust-lang").as_deref(), Some("rust-lang"));
+        assert_eq!(parse_invite("discord.com/invite/AbC123?event=1").as_deref(), Some("AbC123"));
+        assert_eq!(parse_invite("https://discordapp.com/invite/xyz/").as_deref(), Some("xyz"));
+        assert_eq!(parse_invite("https://canary.discord.com/invite/Q1").as_deref(), Some("Q1"));
+        assert_eq!(parse_invite("  AbCdEf  ").as_deref(), Some("AbCdEf"));
+        assert_eq!(parse_invite("https://example.org/invite/abc"), None);
+        assert_eq!(parse_invite("discord.gg/../../x"), None);
+        assert_eq!(parse_invite("a"), None);
+        assert_eq!(
+            find_invites("komm rein: https://discord.gg/abc und <https://discord.com/invite/abc> oder discord.gg/zweiter!"),
+            ["abc"]
+        );
+        assert_eq!(find_invites("(discord.gg/eins) discord.gg/zwei"), ["eins", "zwei"]);
+    }
+
+    #[test]
+    fn invite_view_and_body() {
+        let v = json!({"code": "abc", "type": 0, "guild": {"id": "1", "name": "Rust", "icon": null},
+            "channel": {"id": "2", "name": "allgemein"}, "inviter": {"username": "mara"},
+            "approximate_member_count": 120, "approximate_presence_count": 30});
+        let i = InviteView::from_value(&v).expect("Einladung");
+        assert_eq!((i.guild_name.as_deref(), i.members, i.inviter.as_deref()), (Some("Rust"), Some(120), Some("mara")));
+        assert!(InviteView::from_value(&json!({"code": "../x"})).is_none());
+        assert_eq!(invite_body(86_400, 0).expect("ok")["max_age"], 86_400);
+        assert!(invite_body(5, 0).is_err());
+    }
+
+    #[test]
+    fn notify_bodies() {
+        let mute = NotifyChange { muted: Some(true), duration: Some(3600), ..Default::default() };
+        let b = mute.body().expect("ok");
+        assert_eq!(b["muted"], true);
+        assert_eq!(b["mute_config"]["selected_time_window"], 3600);
+        assert!(b["mute_config"]["end_time"].as_str().is_some_and(|t| t.ends_with('Z')));
+        let forever = NotifyChange { muted: Some(true), duration: Some(-1), ..Default::default() }.body().expect("ok");
+        assert!(forever["mute_config"]["end_time"].is_null());
+        let unmute = NotifyChange { muted: Some(false), ..Default::default() }.body().expect("ok");
+        assert!(unmute["mute_config"].is_null());
+        let ch = NotifyChange { channel_id: Some("123".into()), level: Some(3), ..Default::default() }.body().expect("ok");
+        assert_eq!(ch["channel_overrides"]["123"]["message_notifications"], 3);
+        assert!(NotifyChange { level: Some(3), ..Default::default() }.body().is_err());
+        assert!(NotifyChange { muted: Some(true), duration: Some(7), ..Default::default() }.body().is_err());
+        assert!(NotifyChange::default().body().is_err());
+        let s = NotifyChange { suppress_everyone: Some(true), ..Default::default() }.body().expect("ok");
+        assert_eq!(s, json!({"suppress_everyone": true}));
+    }
+
+    #[test]
+    fn folder_bodies() {
+        let known: Vec<String> = ["1", "2", "3", "4"].iter().map(|s| s.to_string()).collect();
+        let edits = vec![
+            FolderEdit { id: None, name: None, color: None, guild_ids: vec!["3".into()] },
+            FolderEdit { id: Some("77".into()), name: Some(" Spiele ".into()), color: Some(0xff0000), guild_ids: vec!["1".into(), "2".into(), "9".into()] },
+        ];
+        let b = folders_body(&edits, &known).expect("ok");
+        let f = b["guild_folders"].as_array().expect("Liste");
+        // Fehlender Server 4 oben, dann wie geschickt
+        assert_eq!(f[0]["guild_ids"], json!(["4"]));
+        assert_eq!(f[1]["guild_ids"], json!(["3"]));
+        assert_eq!(f[2], json!({"id": 77, "name": "Spiele", "color": 0xff0000, "guild_ids": ["1", "2"]}));
+        let dup = vec![FolderEdit { id: None, name: None, color: None, guild_ids: vec!["1".into()] }; 2];
+        assert!(folders_body(&dup, &known).is_err());
+        let two = vec![FolderEdit { id: None, name: None, color: None, guild_ids: vec!["1".into(), "2".into()] }];
+        assert!(folders_body(&two, &known).is_err());
+        // Neuer Ordner: Zufalls-ID
+        let fresh = vec![FolderEdit { id: Some("neu".into()), name: None, color: None, guild_ids: vec!["1".into(), "2".into()] }];
+        let b = folders_body(&fresh, &known).expect("ok");
+        assert!(b["guild_folders"][2]["id"].as_u64().is_some_and(|n| n > 0 && n < 1 << 31));
+        let color = vec![FolderEdit { id: Some("5".into()), name: None, color: Some(0x1000000), guild_ids: vec!["1".into()] }];
+        assert!(folders_body(&color, &known).is_err());
+    }
+
+    #[test]
+    fn profile_and_moderation_bodies() {
+        let p = ProfileChange { global_name: Some("  Rosti ".into()), bio: Some("Hallo".into()), ..Default::default() };
+        let (user, profile) = p.bodies().expect("ok");
+        assert_eq!(user, Some(json!({"global_name": "Rosti"})));
+        assert_eq!(profile, Some(json!({"bio": "Hallo"})));
+        let clear = ProfileChange { global_name: Some(" ".into()), remove_avatar: true, ..Default::default() };
+        assert_eq!(clear.bodies().expect("ok").0, Some(json!({"global_name": null, "avatar": null})));
+        assert!(ProfileChange { avatar: Some("data:text/html;base64,AA".into()), ..Default::default() }.bodies().is_err());
+        assert!(ProfileChange { bio: Some("x".repeat(191)), ..Default::default() }.bodies().is_err());
+        assert_eq!(ProfileChange::default().bodies().expect("ok"), (None, None));
+        assert_eq!(nick_body("").expect("ok"), json!({"nick": null}));
+        assert!(nick_body(&"n".repeat(33)).is_err());
+        assert!(timeout_body(Some(3600)).expect("ok")["communication_disabled_until"].is_string());
+        assert!(timeout_body(None).expect("ok")["communication_disabled_until"].is_null());
+        assert!(timeout_body(Some(42)).is_err());
+        assert!(ban_body(7).is_err());
+        assert_eq!(audit_reason(Some("Spam & Werbung")).expect("ok").as_deref(), Some("Spam%20%26%20Werbung"));
+        assert_eq!(audit_reason(Some("  ")).expect("ok"), None);
+    }
+
+    #[test]
+    fn channel_guild_group_bodies() {
+        assert_eq!(channel_name(" Neue Ideen ", 0).expect("ok"), "neue-ideen");
+        assert_eq!(channel_name("Lounge 1", 2).expect("ok"), "Lounge 1");
+        assert!(channel_name("  ", 0).is_err());
+        let c = ChannelChange { topic: Some("".into()), slowmode: Some(30), ..Default::default() }.body(0).expect("ok");
+        assert_eq!(c, json!({"topic": null, "rate_limit_per_user": 30}));
+        assert!(ChannelChange { slowmode: Some(31), ..Default::default() }.body(0).is_err());
+        assert_eq!(create_channel_body("Info", 4, None).expect("ok"), json!({"name": "Info", "type": 4}));
+        assert!(create_channel_body("x", 4, Some("1")).is_err());
+        assert!(create_channel_body("x", 3, None).is_err());
+        assert!(GuildChange { name: Some("x".into()), ..Default::default() }.body().is_err());
+        assert_eq!(GuildChange { remove_icon: true, ..Default::default() }.body().expect("ok"), json!({"icon": null}));
+        assert!(group_body(&["1".into()]).is_err());
+        assert_eq!(group_body(&["1".into(), "2".into(), "1".into()]).expect("ok"), json!({"recipients": ["1", "2"]}));
+    }
+}

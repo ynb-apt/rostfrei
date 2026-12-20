@@ -116,6 +116,7 @@ pub fn logout_local(app: &AppHandle, reason: Option<String>) {
     let settings = lock(&state.settings).clone();
     use_identity(&state, ClientInfo::new(&settings.locale, settings.build_number));
     storage::clear_session(app);
+    crate::background::sync(app);
     set_status(app, "logged_out", reason);
 }
 

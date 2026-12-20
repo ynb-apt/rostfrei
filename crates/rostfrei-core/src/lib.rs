@@ -12,6 +12,7 @@ pub mod gateway;
 pub mod http;
 pub mod i18n;
 pub mod interactions;
+pub mod manage;
 pub mod member_list;
 pub mod permissions;
 pub mod proxy;

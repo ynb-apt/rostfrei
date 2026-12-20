@@ -151,7 +151,7 @@ export function popover({ anchor = null, label = '', className = '', placement =
  * Kontextmenü: auf Touch-Geräten als Bottom-Sheet, sonst als Popover.
  * items: [{label, icon, danger, action}], quick: [emoji] + onQuick
  */
-export function menu({ items, quick = null, onQuick = null, anchor = null, onClose }) {
+export function menu({ items, quick = null, onQuick = null, anchor = null, align = 'end', onClose }) {
   const list = h('div', null,
     quick && quick.length ? h('div.quick', null, quick.map((em) =>
       h('button', { type: 'button', text: em, title: t('chat.reactWith', { emoji: em }), onClick: () => { close(); onQuick(em); } }))) : null,
@@ -176,7 +176,8 @@ export function menu({ items, quick = null, onQuick = null, anchor = null, onClo
     const r = anchor.getBoundingClientRect();
     const pw = pop.offsetWidth;
     const ph = pop.offsetHeight;
-    let left = Math.min(r.right - pw, window.innerWidth - pw - 8);
+    // end: rechte Kante am Anker; start: linke Kante am Anker (Kontextmenüs, Titel der Seitenleiste)
+    let left = Math.min(align === 'start' ? r.left : r.right - pw, window.innerWidth - pw - 8);
     let top = r.bottom + 4;
     if (top + ph > window.innerHeight - 8) top = Math.max(8, r.top - ph - 4);
     pop.style.left = `${Math.max(8, left)}px`;
