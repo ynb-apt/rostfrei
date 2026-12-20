@@ -57,7 +57,8 @@ Android: how to check that an APK is genuine is explained in
   spoilers, headings, lists, timestamps, mentions, server emojis
 - **Reactions** with an emoji picker (search, recently used, server emojis, skin tones), replies,
   link previews; **forward messages** to up to five places and **send stickers**
-- **Polls**: vote, take your vote back, see the results
+- **Polls**: create them (2 to 10 answers, duration, multiple choice), vote, take your vote back,
+  see the results
 - **Search** in a channel, a direct message or a whole server – and jump straight to a result
 - **Pinned messages**: view, pin and unpin
 - **Profiles** with bio, roles and mutual servers – start a direct message from there
@@ -73,12 +74,15 @@ Android: how to check that an APK is genuine is explained in
   menus and forms in bot messages, the newer bot message layouts, message commands in the context
   menu, and replies only you can see
 - **Suggestions while typing** for `@` members, `#` channels, `:` emojis and `/` commands
-- **Your status**: online, idle, do not disturb or invisible
+- **Your status**: online, idle, do not disturb or invisible – plus a **status text** with an emoji
+  that clears itself after a while if you like
+- **Quick switcher** (Ctrl+K or the search button): jump to any server, channel or direct message
+  by typing a few letters
 - **Unread markers** and mention counters; **mark as read**; a **mentions inbox** across all servers
 - **Notification settings** for servers, channels and direct messages: mute for a while or until
   you turn it back on; all messages, only @mentions or nothing; ignore @everyone and role mentions
-- **Moderation** with the right permissions: kick, ban, timeout, nicknames and roles; create,
-  edit and delete channels; rename a server and change its icon; create invite links
+- **Moderation** with the right permissions: kick, ban, timeout, nicknames and roles; see and
+  search the ban list and unban people; create, edit and delete channels; rename a server and change its icon; create invite links
 - **Voice channels**: see who is in them (muted, deafened, streaming) – joining a call is not
   supported yet
 - See who is typing – your own typing is **not** sent by default

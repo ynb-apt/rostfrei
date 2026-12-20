@@ -10,6 +10,8 @@ import { plainPreview } from '../markdown.js';
 import { menu } from './overlay.js';
 import { avatarWithStatus, incomingCount } from './friends.js';
 import { guildMenu, folderMenu, channelMenu, dmMenu, joinDialog, moveInRail, showMentions, friendPicker } from './manage.js';
+import { customStatusDialog, clearCustomStatus, statusLineEl } from './status.js';
+import { toggleSwitcher } from './switcher.js';
 import { t, tn } from '../i18n.js';
 
 // Text, Ankündigungen und Foren lassen sich öffnen (Threads eigens)
@@ -336,11 +338,14 @@ export function createSidebar({ onSelectGuild, onSelectChannel, onOpenSettings, 
 
   function fillList(gid) {
     const inbox = h('button.icon-btn', { type: 'button', title: t('mentions.title'), 'aria-label': t('mentions.title'), onClick: (e) => showMentions(e.currentTarget) }, icon('inbox'));
+    const switchLabel = store.platform === 'android' ? t('switcher.title') : t('switcher.withKey', { key: t('switcher.key') });
+    const finder = h('button.icon-btn.switch-btn', { type: 'button', title: switchLabel, 'aria-label': switchLabel, 'aria-keyshortcuts': 'Control+K', onClick: () => toggleSwitcher() }, icon('search'));
     if (gid === '@me') {
       titleText.textContent = t('sidebar.dms');
       title.disabled = true;
       title.classList.remove('menu');
       headActions.replaceChildren(
+        finder,
         h('button.icon-btn', { type: 'button', title: t('group.newTitle'), 'aria-label': t('group.newTitle'), onClick: () => friendPicker() }, icon('plus')),
         inbox);
       if (store.me) list.append(friendsItem());
@@ -355,7 +360,7 @@ export function createSidebar({ onSelectGuild, onSelectChannel, onOpenSettings, 
     title.disabled = !guild || guild.unavailable;
     title.classList.toggle('menu', !title.disabled);
     title.setAttribute('aria-label', guild ? t('manage.serverMenu', { name: guild.name }) : '');
-    headActions.replaceChildren(inbox);
+    headActions.replaceChildren(finder, inbox);
     const channels = store.channels.get(gid);
     if (!channels) {
       list.append(h('div.list-empty', null, h('span.spinner')));
@@ -486,20 +491,32 @@ export function createSidebar({ onSelectGuild, onSelectChannel, onOpenSettings, 
     const state = store.status.state;
     const name = me ? (me.global_name || me.username) : '…';
     const presence = PRESENCES.includes(store.settings.status) ? store.settings.status : 'auto';
-    // Verbunden: gewählter Status; sonst der Verbindungszustand
-    const line = state === 'connected' && presence !== 'auto'
-      ? [h(`span.presence.${presence}`), t(`presence.${presence}`)]
-      : [h(`span.dot.${state}`), t(`status.${state}`)];
+    const cs = state === 'connected' ? store.customStatus : null;
+    // Verbunden: Status-Text bzw. gewählter Status; sonst der Verbindungszustand
+    const dot = state === 'connected' && presence !== 'auto' ? h(`span.presence.${presence}`) : h(`span.dot.${state}`);
+    const line = cs
+      ? [dot, statusLineEl(cs)]
+      : state === 'connected' && presence !== 'auto'
+        ? [dot, t(`presence.${presence}`)]
+        : [dot, t(`status.${state}`)];
+    const statusItems = state === 'connected' ? [
+      { separator: true },
+      { icon: 'smile', label: store.customStatus ? t('customstatus.edit') : t('customstatus.set'), action: () => customStatusDialog(() => renderUserbar()) },
+      store.customStatus ? { icon: 'x', label: t('customstatus.clear'), action: () => clearCustomStatus(() => renderUserbar()) } : null,
+    ] : [];
     const who = h('button.who', {
       type: 'button',
       title: t('presence.change'),
       'aria-label': `${name} – ${t('presence.change')}`,
       onClick: () => menu({
         anchor: who,
-        items: PRESENCES.map((p) => ({
-          label: [h(`span.presence.${p}`), t(`presence.${p}`), p === presence ? icon('check') : null],
-          action: () => onSetStatus && onSetStatus(p),
-        })),
+        items: [
+          ...PRESENCES.map((p) => ({
+            label: [h(`span.presence.${p}`), t(`presence.${p}`), p === presence ? icon('check') : null],
+            action: () => onSetStatus && onSetStatus(p),
+          })),
+          ...statusItems,
+        ],
       }),
     },
     avatarEl(me ? userAvatarUrl(me, 64) : null, name, me ? me.id : 'x', 'sm'),

@@ -5,8 +5,9 @@ use std::sync::atomic::Ordering;
 
 use base64::Engine as _;
 use rostfrei_core::i18n::{tr, trf};
-use rostfrei_core::session::{ChannelView, Snapshot};
+use rostfrei_core::session::{ChannelView, Snapshot, SwitchChannel};
 use rostfrei_core::http::Page;
+use rostfrei_core::manage::{self, PollDraft};
 use rostfrei_core::{OutgoingMessage, UploadFile};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -124,6 +125,12 @@ pub fn get_channels(app: AppHandle, state: State<'_, AppState>, guild_id: String
     channels
 }
 
+/// Kanäle aller Server für den Schnellwechsler – ohne Abos (anders als `get_channels`).
+#[tauri::command]
+pub fn get_switch_index(state: State<'_, AppState>) -> Vec<SwitchChannel> {
+    lock(&state.session).as_ref().map(|s| s.switch_index()).unwrap_or_default()
+}
+
 fn subscribe_guild(state: &AppState, guild_id: &str) {
     if !state.subscriptions_ok.load(Ordering::SeqCst) {
         return;
@@ -195,6 +202,7 @@ pub fn decode_files(files: Vec<FileArg>) -> CmdResult<Vec<UploadFile>> {
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn send_message(
     state: State<'_, AppState>,
     channel_id: String,
@@ -203,8 +211,10 @@ pub async fn send_message(
     reply_to: Option<String>,
     files: Option<Vec<FileArg>>,
     sticker_ids: Option<Vec<String>>,
+    poll: Option<PollDraft>,
 ) -> CmdResult<Value> {
     let uploads = decode_files(files.unwrap_or_default())?;
+    let poll = poll.as_ref().map(manage::poll_body).transpose().map_err(err)?;
     let guild_id = lock(&state.session)
         .as_ref()
         .and_then(|s| s.guild_of_channel(&channel_id));
@@ -219,6 +229,7 @@ pub async fn send_message(
                 guild_id,
                 files: uploads,
                 sticker_ids: sticker_ids.unwrap_or_default(),
+                poll,
             },
         )
         .await
@@ -317,18 +328,17 @@ pub fn save_settings(app: AppHandle, state: State<'_, AppState>, settings: Setti
     let proxy = settings.proxy(&state.tor_isolation)?;
     let previous = lock(&state.settings).clone();
     storage::save_settings(&app, &settings).map_err(err)?;
-    if settings.status != previous.status {
-        if let Some(gw) = lock(&state.gateway).as_ref() {
-            gw.set_status(settings.presence_status());
-        }
-    }
     if settings.locale != previous.locale || settings.build_number != previous.build_number {
         let mut client = lock(&state.client);
         auth::apply_settings(&mut client, &settings);
         state.http.set_client_info(&client);
     }
     let background_changed = settings.background_connection != previous.background_connection;
+    let status_changed = settings.status != previous.status;
     *lock(&state.settings) = settings;
+    if status_changed {
+        crate::presence::push(&app);
+    }
     if background_changed {
         crate::background::sync(&app);
     }

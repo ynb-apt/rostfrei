@@ -58,7 +58,7 @@ let formSeq = 0;
  * Dialog mit Formular; onSubmit() darf werfen (Meldung erscheint im Dialog)
  * und false liefern, damit der Dialog offen bleibt.
  */
-function formDialog({ title, intro = null, fields, submitLabel = t('common.save'), danger = false, wide = false, onSubmit }) {
+export function formDialog({ title, intro = null, fields, submitLabel = t('common.save'), danger = false, wide = false, onSubmit }) {
   const id = `rf-form-${++formSeq}`;
   const error = h('p.form-error', { role: 'alert', hidden: true });
   const form = h('form.form-dialog', { id, onSubmit: (e) => { e.preventDefault(); run(); } },
@@ -91,7 +91,7 @@ function formDialog({ title, intro = null, fields, submitLabel = t('common.save'
   return dlg;
 }
 
-function field(label, control, hint = null) {
+export function field(label, control, hint = null) {
   return h('label.form-label', null, h('span', { text: label }), control, hint ? h('small.hint', { text: hint }) : null);
 }
 
@@ -103,7 +103,7 @@ function selectInput(options, value) {
   return h('select.field', null, options.map(([v, text]) => h('option', { value: String(v), text, selected: String(v) === String(value) })));
 }
 
-function checkRow(label, checked, hint = null) {
+export function checkRow(label, checked, hint = null) {
   const input = h('input', { type: 'checkbox', checked: !!checked });
   const row = h('label.check-row', null, input, h('span', null, h('b', { text: label }), hint ? h('small', { text: hint }) : null));
   return { row, input };
@@ -545,6 +545,7 @@ export function guildMenu(guild, anchor) {
       can.change_nickname ? { icon: 'user', label: t('manage.nickname'), action: () => guildNickDialog(guild) } : null,
       can.manage_guild ? { icon: 'sliders', label: t('server.title'), action: () => guildSettingsDialog(guild) } : null,
       can.manage_channels ? { icon: 'plus', label: t('channel.create'), action: () => createChannelDialog(guild) } : null,
+      can.ban ? { icon: 'gavel', label: t('bans.title'), action: () => bansDialog(guild) } : null,
       { icon: 'folder', label: t('folder.moveTo'), action: () => moveToFolderMenu(guild.id, anchor) },
       inFolder ? { icon: 'x', label: t('folder.removeFrom'), action: () => removeFromFolder(guild.id) } : null,
       canStep('guild', guild.id, -1) ? { icon: 'up', label: t('folder.moveUp'), action: () => moveStep('guild', guild.id, -1) } : null,
@@ -1286,6 +1287,69 @@ function banDialog(guildId, user) {
       toast(t('mod.banned', { name }));
     },
   });
+}
+
+// ------------------------------------------------------------- Bannliste
+
+const banCollator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
+
+/** Gebannte Mitglieder eines Servers: suchen und entbannen. */
+export function bansDialog(guild) {
+  const filter = h('input.field', { type: 'search', placeholder: t('bans.search'), 'aria-label': t('bans.search'), autocomplete: 'off' });
+  const list = h('div.pick-list.ban-list', { 'aria-live': 'polite' }, h('div.panel-empty', null, h('span.spinner')));
+  const countEl = h('small.hint.ban-count');
+  let bans = null;
+  const nameOf = (u) => u.global_name || u.username;
+
+  function render() {
+    if (!bans) return;
+    const q = filter.value.trim().toLowerCase();
+    const rows = bans.filter((b) => !q || nameOf(b.user).toLowerCase().includes(q) || b.user.username.toLowerCase().includes(q)
+      || b.user.id === q || (b.reason || '').toLowerCase().includes(q));
+    countEl.textContent = tn('bans.count', bans.length);
+    list.replaceChildren(...(rows.length ? rows.slice(0, 300).map((b) => {
+      const u = b.user;
+      const display = nameOf(u);
+      return h('div.pick-row.ban-row', null,
+        avatarEl(userAvatarUrl(u, 32), display, u.id, 'xs'),
+        h('span.pick-name', null, display,
+          h('small', { text: `@${u.username}` }),
+          h('small.ban-reason', { text: b.reason ? t('bans.reason', { reason: b.reason }) : t('bans.noReason') })),
+        h('button.btn.small', { type: 'button', text: t('bans.unban'), onClick: () => unbanDialog(b) }));
+    }) : [h('div.list-empty', { text: bans.length ? t('bans.noMatch') : t('bans.none') })]));
+  }
+
+  function unbanDialog(b) {
+    const name = nameOf(b.user);
+    const reason = reasonField();
+    formDialog({
+      title: t('bans.unbanTitle', { name }),
+      intro: t('bans.unbanIntro', { name, server: guild.name }),
+      fields: [reason.el],
+      submitLabel: t('bans.unban'),
+      onSubmit: async () => {
+        await api.unbanMember(guild.id, b.user.id, reason.value());
+        bans = bans.filter((x) => x !== b);
+        render();
+        toast(t('bans.unbanned', { name }));
+      },
+    });
+  }
+
+  filter.addEventListener('input', render);
+  const dlg = modal({
+    title: t('bans.titleIn', { server: guild.name }),
+    body: h('div.picker-form', null, filter, list, countEl),
+    footer: ({ close }) => [h('button.btn.ghost', { type: 'button', text: t('common.close'), onClick: () => close() })],
+  });
+  setTimeout(() => filter.focus(), 30);
+  api.getBans(guild.id).then((list_) => {
+    bans = (list_ || []).slice().sort((a, b) => banCollator.compare(nameOf(a.user), nameOf(b.user)));
+    if (dlg.card.isConnected) render();
+  }).catch((err) => {
+    if (dlg.card.isConnected) list.replaceChildren(h('div.list-empty.error', { text: errorText(err) }));
+  });
+  return dlg;
 }
 
 export { joinDialog };

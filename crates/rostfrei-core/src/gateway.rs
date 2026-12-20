@@ -137,10 +137,11 @@ impl GatewayHandle {
         }));
     }
 
-    pub fn set_status(&self, status: &str) {
+    /// Präsenz ändern: Status und Aktivitäten (z. B. der Status-Text als Typ 4).
+    pub fn set_presence(&self, status: &str, activities: Value) {
         self.send(json!({
             "op": 3,
-            "d": { "status": status, "since": 0, "activities": [], "afk": false }
+            "d": { "status": status, "since": 0, "activities": activities, "afk": false }
         }));
     }
 }

@@ -60,7 +60,8 @@ Android: Wie du prüfst, ob eine APK echt ist, steht in der
 - **Reaktionen** mit Emoji-Auswahl (Suche, zuletzt benutzt, Server-Emojis, Hautfarben),
   Antworten, Link-Vorschauen; Nachrichten an bis zu fünf Stellen **weiterleiten** und
   **Sticker senden**
-- **Umfragen**: abstimmen, Stimme zurückziehen, Ergebnisse ansehen
+- **Umfragen**: erstellen (2 bis 10 Antworten, Dauer, Mehrfachauswahl), abstimmen, Stimme
+  zurückziehen, Ergebnisse ansehen
 - **Suche** in einem Kanal, einer Direktnachricht oder dem ganzen Server – und direkt zum
   Treffer springen
 - **Angeheftete Nachrichten**: ansehen, anheften und lösen
@@ -80,14 +81,17 @@ Android: Wie du prüfst, ob eine APK echt ist, steht in der
   und Formulare in Bot-Nachrichten, die neueren Bot-Nachrichten, Nachrichtenbefehle im
   Kontextmenü und Antworten, die nur du sehen kannst
 - **Vorschläge beim Tippen** für `@` Mitglieder, `#` Kanäle, `:` Emojis und `/` Befehle
-- **Dein Status**: online, abwesend, bitte nicht stören oder unsichtbar
+- **Dein Status**: online, abwesend, bitte nicht stören oder unsichtbar – dazu ein
+  **Status-Text** mit Emoji, der sich auf Wunsch nach einer Weile von selbst löscht
+- **Schnellwechsler** (Strg+K oder der Such-Knopf): mit ein paar Buchstaben zu jedem Server,
+  Kanal oder jeder Direktnachricht springen
 - **Ungelesen-Markierungen** und Erwähnungszähler; **als gelesen markieren**; alle
   **Erwähnungen** serverübergreifend an einem Ort
 - **Benachrichtigungen einstellen** für Server, Kanäle und Direktnachrichten: für eine Weile
   oder bis auf Weiteres stummschalten; alle Nachrichten, nur @Erwähnungen oder nichts;
   @everyone und Rollen-Erwähnungen ignorieren
 - **Moderation** mit den passenden Rechten: rauswerfen, bannen, Timeout, Spitznamen und
-  Rollen; Kanäle erstellen, bearbeiten und löschen; Server umbenennen und das Icon ändern;
+  Rollen; Bannliste ansehen, durchsuchen und Leute entbannen; Kanäle erstellen, bearbeiten und löschen; Server umbenennen und das Icon ändern;
   Einladungslinks erstellen
 - **Sprachkanäle**: sehen, wer drin ist (stumm, taub, überträgt) – einem Anruf beitreten geht
   noch nicht

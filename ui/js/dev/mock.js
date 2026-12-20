@@ -62,12 +62,17 @@ let guilds = [
 ];
 let folders = [{ id: '7301', name: L('Freizeit', 'Free time'), color: 0x2f9e44, guild_ids: [G4, G5] }];
 
-const chan = (id, name, kind, parent_id, extra = {}) => ({
-  id, name, kind, parent_id, topic: null, nsfw: false, can_send: true, can_attach: true, can_react: true,
-  can_manage_messages: false, can_pin: false, unread: false, mentions: 0, muted: false, slowmode: 0,
-  can_create_threads: kind === 0 || kind === 15, can_use_commands: [0, 5, 10, 11, 12].includes(kind),
-  can_invite: kind !== 4, can_manage: false, ...extra,
-});
+const chan = (id, name, kind, parent_id, extra = {}) => {
+  const c = {
+    id, name, kind, parent_id, topic: null, nsfw: false, can_send: true, can_attach: true, can_react: true,
+    can_manage_messages: false, can_pin: false, unread: false, mentions: 0, muted: false, slowmode: 0,
+    can_create_threads: kind === 0 || kind === 15, can_use_commands: [0, 5, 10, 11, 12].includes(kind),
+    can_invite: kind !== 4, can_manage: false, ...extra,
+  };
+  // Umfragen: wo man schreiben darf (wie SEND_POLLS bei Discord meist erlaubt)
+  if (!('can_poll' in extra)) c.can_poll = c.can_send && [0, 5, 10, 11, 12].includes(kind);
+  return c;
+};
 
 // Threads und ein Forum in der Rostschmiede
 const C_ALLG = '400000000000000011';
@@ -129,7 +134,7 @@ const channels = {
   [G2]: [
     chan('400000000000000101', L('willkommen', 'welcome'), 0, null),
     chan('400000000000000102', 'distros', 0, null, { unread: true }),
-    chan('400000000000000103', 'dotfiles', 0, null),
+    chan('400000000000000103', 'dotfiles', 0, null, { can_poll: false }),
   ],
   [G4]: [
     chan('400000000000000301', L('treffpunkt', 'lobby'), 0, null, { unread: true, mentions: 1 }),
@@ -567,7 +572,16 @@ let settings = {
 let activeChannel = null;
 const searchWarm = new Set();
 
-const snapshot = () => ({ me: ME, guilds, folders, dms });
+let customStatus = null;
+const snapshot = () => ({ me: ME, custom_status: customStatus && (!customStatus.expires_at || customStatus.expires_at > Date.now()) ? customStatus : null, guilds, folders, dms });
+// Gebannte Nutzer (Vorschau): nur in der Rostschmiede
+const bans = {
+  [G1]: [
+    { user: user('100000000000000091', 'spam.bot.3000', 'Gratis Nitro'), reason: L('Spam mit Phishing-Links', 'Spam with phishing links') },
+    { user: user('100000000000000092', 'troll42', null), reason: null },
+    { user: user('100000000000000093', 'werbung_xy', 'Werbung XY'), reason: L('Werbung in allen Kanälen', 'Advertising in every channel') },
+  ],
+};
 
 // ------------------------------------------------- Verwaltung (Vorschau)
 const SNAP = () => emit('rf:snapshot', snapshot(), 120);
@@ -682,6 +696,25 @@ const handlers = {
   },
   get_snapshot: () => (loggedIn ? snapshot() : null),
   get_channels: ({ guildId }) => channels[guildId] || [],
+  get_switch_index: () => guilds.flatMap((g) => {
+    const list = channels[g.id] || [];
+    const names = new Map(list.map((c) => [c.id, c.name]));
+    return list
+      .filter((c) => [0, 5, 15, 16].includes(c.kind) || (c.thread && c.thread.joined))
+      .map((c) => ({ id: c.id, name: c.name, kind: c.kind, guild_id: g.id, parent: names.get(c.parent_id) || null, unread: c.unread, mentions: c.mentions, muted: c.muted }));
+  }),
+  set_custom_status: ({ text, emoji, emojiId, expiresIn }) => {
+    const clean = (text || '').replace(/[\u0000-\u001f]/g, ' ').trim();
+    if ([...clean].length > 128) return fail(L('Der Status-Text ist zu lang (höchstens 128 Zeichen).', 'The status text is too long (128 characters at most).'));
+    const name = (emoji || '').trim() || null;
+    if (!clean && !name) {
+      customStatus = null;
+      return new Promise((resolve) => setTimeout(() => resolve(null), 120));
+    }
+    if (expiresIn != null && (expiresIn < 60 || expiresIn > 604800)) return fail(L('Ungültige Eingabe.', 'Invalid input.'));
+    customStatus = { text: clean || null, emoji_name: name, emoji_id: emojiId || null, expires_at: expiresIn ? Date.now() + expiresIn * 1000 : null };
+    return new Promise((resolve) => setTimeout(() => resolve({ ...customStatus }), 120));
+  },
   set_active_channel: ({ channelId }) => { activeChannel = channelId; return null; },
   set_app_visible: () => null,
   fetch_messages: ({ channelId, before, after, around }) => {
@@ -698,7 +731,11 @@ const handlers = {
     // Kopien (wie nach echter Serialisierung über die IPC-Brücke), neueste zuerst wie bei Discord
     return JSON.parse(JSON.stringify(page.reverse()));
   },
-  send_message: ({ channelId, content, nonce, replyTo, files, stickerIds }) => {
+  send_message: ({ channelId, content, nonce, replyTo, files, stickerIds, poll }) => {
+    if (poll) {
+      if (!poll.question.trim()) return fail(L('Bitte gib eine Frage mit höchstens 300 Zeichen ein.', 'Please enter a question with up to 300 characters.'));
+      if (poll.answers.filter((a) => a.text.trim()).length < 2) return fail(L('Eine Umfrage braucht 2 bis 10 Antworten.', 'A poll needs 2 to 10 answers.'));
+    }
     if (/!fehler/.test(content)) return fail(L('Simulierter Fehler: Nachricht konnte nicht gesendet werden.', 'Simulated error: the message could not be sent.'));
     const all = channelMessages(channelId);
     const ref = replyTo ? all.find((m) => m.id === replyTo) : null;
@@ -714,6 +751,13 @@ const handlers = {
       attachments: (files || []).map((f, i) => ({ id: String(i), filename: f.name, size: Math.round(f.data.length * 0.75), content_type: f.mime, url: 'https://cdn.discordapp.com/attachments/0/0/' + encodeURIComponent(f.name) })),
       sticker_items: (stickerIds || []).map((id) => [...Object.values(GUILD_STICKERS).flat(), ...STICKER_PACKS.flatMap((p) => p.stickers)].find((x) => x.id === id)).filter(Boolean)
         .map((x) => ({ id: x.id, name: x.name, format_type: x.format_type })),
+      poll: poll ? {
+        question: { text: poll.question.trim() },
+        answers: poll.answers.filter((a) => a.text.trim()).map((a, i) => ({ answer_id: i + 1, poll_media: { text: a.text.trim() } })),
+        allow_multiselect: !!poll.multiselect,
+        expiry: new Date(Date.now() + poll.duration * 3600_000).toISOString(),
+        results: { is_finalized: false, answer_counts: [] },
+      } : undefined,
     });
     all.push(m);
     emit('rf:message_create', { ...m }, 150 + Math.random() * 300);
@@ -1219,6 +1263,15 @@ ${values[L('morgen', 'tomorrow')] ? L('Morgen', 'Tomorrow') : L('Heute', 'Today'
   },
   kick_member: () => new Promise((resolve) => setTimeout(() => resolve(null), 150)),
   ban_member: () => new Promise((resolve) => setTimeout(() => resolve(null), 150)),
+  get_bans: ({ guildId }) => {
+    const g = guilds.find((x) => x.id === guildId);
+    if (!g || !g.can.ban) return fail(L('Dafür fehlt dir die Berechtigung.', "You don't have permission for this."));
+    return new Promise((resolve) => setTimeout(() => resolve(JSON.parse(JSON.stringify(bans[guildId] || []))), 200));
+  },
+  unban_member: ({ guildId, userId }) => {
+    bans[guildId] = (bans[guildId] || []).filter((b) => b.user.id !== userId);
+    return new Promise((resolve) => setTimeout(() => resolve(null), 150));
+  },
   timeout_member: ({ userId, seconds }) => {
     timeouts[userId] = seconds ? new Date(Date.now() + seconds * 1000).toISOString() : null;
     return null;

@@ -1410,3 +1410,46 @@ img.comp-emoji { width: 20px; height: 20px; object-fit: contain; }
   .inv-row > .btn { width: 100%; }
   .pick-list { max-height: 40vh; }
 }
+
+/* Trenner im Menü */
+.menu-sep { border: 0; border-top: 1px solid var(--line); margin: 4px 6px; }
+
+/* Eigener Status-Text (Nutzerleiste und Dialog) */
+.status-line { display: inline-flex; align-items: center; gap: 4px; min-width: 0; overflow: hidden; }
+.status-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.status-emoji { flex: none; font-family: var(--emoji); line-height: 1; }
+img.status-emoji { width: 14px; height: 14px; object-fit: contain; }
+.status-input { display: flex; align-items: center; gap: 6px; }
+.status-input .field { flex: 1; min-width: 0; }
+.status-emoji-btn { flex: none; width: 2.4rem; height: 2.4rem; border: 1px solid var(--line); border-radius: 8px; background: var(--bg-1); font-size: 1.2rem; font-family: var(--emoji); }
+.status-emoji-btn img { width: 22px; height: 22px; object-fit: contain; }
+.status-count { align-self: flex-end; }
+
+/* Neue Umfrage */
+.poll-edit-list { display: flex; flex-direction: column; gap: 6px; }
+.poll-edit-row { display: flex; align-items: center; gap: 6px; }
+.poll-edit-row .field { flex: 1; min-width: 0; }
+.poll-add { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; }
+.poll-add svg { width: 16px; height: 16px; }
+
+/* Bannliste */
+.ban-row { cursor: default; }
+.ban-row .btn { flex: none; }
+.ban-reason { white-space: normal; overflow-wrap: anywhere; }
+.ban-count { color: var(--text-3); }
+
+/* Schnellwechsler (Strg+K) */
+.overlay:has(.switcher-modal) { align-items: start; padding-top: calc(var(--safe-top) + min(12vh, 96px)); }
+.modal.switcher-modal { width: min(560px, 100%); }
+.switcher { display: flex; flex-direction: column; gap: 10px; }
+.switch-input { font-size: 1.05rem; padding: .7em .9em; }
+.switch-list { display: flex; flex-direction: column; gap: 2px; max-height: min(52vh, 420px); overflow-y: auto; }
+.switch-row { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 8px; cursor: pointer; min-width: 0; }
+.switch-row.on { background: var(--bg-3); }
+.switch-row .avatar { width: 28px; height: 28px; font-size: .65rem; flex: none; }
+.switch-row .badge { flex: none; }
+.switch-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text); flex: none; }
+.switch-hint { margin: 0; color: var(--text-3); font-size: .78rem; }
+@media (max-width: 760px) {
+  .overlay:has(.switcher-modal) { padding-top: calc(16px + var(--safe-top)); }
+}

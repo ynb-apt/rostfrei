@@ -82,14 +82,6 @@ impl Settings {
         self
     }
 
-    /// Status für eine Änderung während der Verbindung (Opcode 3).
-    pub fn presence_status(&self) -> &str {
-        match self.status.as_str() {
-            "auto" => "online",
-            other => other,
-        }
-    }
-
     /// Status für IDENTIFY: `unknown` übernimmt den in Discord eingestellten.
     pub fn identify_status(&self) -> &str {
         match self.status.as_str() {

@@ -25,6 +25,7 @@ pub const USE_EXTERNAL_STICKERS: u64 = 1 << 37;
 pub const SEND_MESSAGES_IN_THREADS: u64 = 1 << 38;
 pub const MODERATE_MEMBERS: u64 = 1 << 40;
 /// Seit 2025 eigenes Recht zum Anheften (vorher Teil von MANAGE_MESSAGES).
+pub const SEND_POLLS: u64 = 1 << 49;
 pub const PIN_MESSAGES: u64 = 1 << 51;
 pub const ALL: u64 = u64::MAX;
 

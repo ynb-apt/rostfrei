@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 
 use crate::error::{Error, Result};
 use crate::i18n::tr;
+use crate::session::{CustomStatus, User};
 use crate::snowflake;
 use crate::util::{id_field, str_field};
 
@@ -489,9 +490,248 @@ pub fn group_body(user_ids: &[String]) -> Result<Value> {
     Ok(json!({ "recipients": ids }))
 }
 
+
+// ------------------------------------------------------------- Status-Text
+
+/// Status-Text: höchstens 128 Zeichen (Discord).
+pub const STATUS_TEXT_MAX: usize = 128;
+/// Längste Ablaufzeit eines Status-Texts in Sekunden (eine Woche).
+pub const STATUS_EXPIRY_MAX: u64 = 604_800;
+
+/// Unicode-Emoji für Status oder Umfrage: kurz, keine Buchstaben, Ziffern,
+/// Leer- oder Steuerzeichen und nichts, was nach Markdown oder Erwähnung aussieht.
+pub fn clean_emoji(emoji: &str) -> Result<Option<String>> {
+    let e = emoji.trim();
+    if e.is_empty() {
+        return Ok(None);
+    }
+    let bad = |c: char| c.is_ascii() && c != '#' && c != '*' && !c.is_ascii_digit() || c.is_whitespace() || c.is_control();
+    if e.len() > 64 || e.chars().count() > 16 || e.chars().any(bad) || e.is_ascii() {
+        return Err(Error::Invalid(tr("core.error.invalidEmoji")));
+    }
+    Ok(Some(e.to_string()))
+}
+
+/// Neuer Status-Text; ohne Text und Emoji wird er gelöscht (`None`).
+/// `emoji` ist ein Unicode-Emoji oder mit `emoji_id` der Name eines Server-Emojis (Nitro).
+/// `expires_in` in Sekunden (60 s bis 1 Woche), ohne läuft er nicht ab.
+pub fn custom_status(
+    text: Option<&str>,
+    emoji: Option<&str>,
+    emoji_id: Option<&str>,
+    expires_in: Option<u64>,
+    now_ms: u64,
+) -> Result<Option<CustomStatus>> {
+    // Zeilenumbrüche gibt es im Status nicht
+    let text: Option<String> = text.map(|t| t.chars().map(|c| if c.is_control() { ' ' } else { c }).collect());
+    let text = match text {
+        Some(t) => clean_text(&t, STATUS_TEXT_MAX, || tr("core.error.statusTooLong"))?,
+        None => None,
+    };
+    let (emoji_name, emoji_id) = match (emoji, emoji_id.filter(|id| !id.is_empty())) {
+        (Some(name), Some(id)) => {
+            let name_ok = (2..=32).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+            if !name_ok || !snowflake::is_valid(id) {
+                return Err(Error::Invalid(tr("core.error.invalidEmoji")));
+            }
+            (Some(name.to_string()), Some(id.to_string()))
+        }
+        (Some(e), None) => (clean_emoji(e)?, None),
+        (None, Some(_)) => return Err(Error::Invalid(tr("core.error.invalidEmoji"))),
+        (None, None) => (None, None),
+    };
+    if text.is_none() && emoji_name.is_none() {
+        return Ok(None);
+    }
+    let expires_at = match expires_in {
+        None => None,
+        Some(s) if (60..=STATUS_EXPIRY_MAX).contains(&s) => Some(now_ms + s * 1000),
+        Some(_) => return Err(Error::Invalid(tr("core.error.badInput"))),
+    };
+    Ok(Some(CustomStatus { text, emoji_name, emoji_id, expires_at }))
+}
+
+// ---------------------------------------------------------------- Umfragen
+
+/// Laufzeiten, die Discord anbietet (Stunden): 1 h, 4 h, 8 h, 1 Tag, 3 Tage, 1 Woche, 2 Wochen.
+pub const POLL_DURATIONS: [u32; 7] = [1, 4, 8, 24, 72, 168, 336];
+pub const POLL_QUESTION_MAX: usize = 300;
+pub const POLL_ANSWER_MAX: usize = 55;
+pub const POLL_ANSWERS_MAX: usize = 10;
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct PollAnswer {
+    pub text: String,
+    #[serde(default)]
+    pub emoji: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PollDraft {
+    pub question: String,
+    pub answers: Vec<PollAnswer>,
+    pub duration: u32,
+    #[serde(default)]
+    pub multiselect: bool,
+}
+
+/// Prüft eine neue Umfrage und baut das `poll`-Objekt der Nachricht.
+pub fn poll_body(draft: &PollDraft) -> Result<Value> {
+    let question = clean_text(&draft.question, POLL_QUESTION_MAX, || tr("core.error.pollQuestion"))?
+        .ok_or_else(|| Error::Invalid(tr("core.error.pollQuestion")))?;
+    let mut answers = Vec::new();
+    for a in &draft.answers {
+        let Some(text) = clean_text(&a.text, POLL_ANSWER_MAX, || tr("core.error.pollAnswer"))? else { continue };
+        let mut media = json!({ "text": text });
+        if let Some(e) = a.emoji.as_deref().map(clean_emoji).transpose()?.flatten() {
+            media["emoji"] = json!({ "name": e });
+        }
+        answers.push(json!({ "poll_media": media }));
+    }
+    if !(2..=POLL_ANSWERS_MAX).contains(&answers.len()) {
+        return Err(Error::Invalid(tr("core.error.pollAnswers")));
+    }
+    if !POLL_DURATIONS.contains(&draft.duration) {
+        return Err(Error::Invalid(tr("core.error.badInput")));
+    }
+    Ok(json!({
+        "question": { "text": question },
+        "answers": answers,
+        "duration": draft.duration,
+        "allow_multiselect": draft.multiselect,
+        "layout_type": 1,
+    }))
+}
+
+// ------------------------------------------------------------- Bannliste
+
+#[derive(Debug, Clone, Serialize)]
+pub struct BanView {
+    pub user: User,
+    pub reason: Option<String>,
+}
+
+/// Antwort von `GET /guilds/{id}/bans`.
+pub fn ban_views(v: &Value) -> Vec<BanView> {
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|b| {
+            Some(BanView {
+                user: User::from_value(&b["user"])?,
+                reason: str_field(b, "reason").map(|r| r.trim().to_string()).filter(|r| !r.is_empty()),
+            })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn custom_status_checks() {
+        let now = 1_000_000;
+        let cs = custom_status(Some("  Kaffee\npause "), Some("☕"), None, Some(1800), now).expect("ok").expect("set");
+        assert_eq!(cs.text.as_deref(), Some("Kaffee pause"));
+        assert_eq!(cs.emoji_name.as_deref(), Some("☕"));
+        assert_eq!(cs.expires_at, Some(now + 1_800_000));
+        assert!(cs.active(now) && !cs.active(now + 1_800_000));
+        assert_eq!(cs.activity()["type"], 4);
+        assert_eq!(cs.activity()["name"], "Custom Status");
+        assert_eq!(cs.activity()["emoji"]["name"], "☕");
+        assert!(cs.settings_value()["expires_at"].as_str().is_some_and(|t| t.ends_with('Z')));
+        // Nur Emoji, ohne Ablauf
+        let e = custom_status(Some("  "), Some("🎮"), None, None, now).expect("ok").expect("set");
+        assert!(e.text.is_none() && e.expires_at.is_none() && e.activity()["state"].is_null());
+        // Leer: löschen
+        assert!(custom_status(Some(""), Some(""), None, Some(60), now).expect("ok").is_none());
+        assert!(custom_status(None, None, None, None, now).expect("ok").is_none());
+        // Zu lang, falsches Emoji, falsche Dauer
+        assert!(custom_status(Some(&"x".repeat(129)), None, None, None, now).is_err());
+        assert!(custom_status(Some(&"ä".repeat(128)), None, None, None, now).is_ok());
+        assert!(custom_status(None, Some("abc"), None, None, now).is_err());
+        assert!(custom_status(None, Some("<:x:1>"), None, None, now).is_err());
+        assert!(custom_status(Some("a"), None, None, Some(30), now).is_err());
+        assert!(custom_status(Some("a"), None, None, Some(STATUS_EXPIRY_MAX + 1), now).is_err());
+        // Server-Emoji (Nitro): Name und ID
+        let c = custom_status(None, Some("party_blob"), Some("123456"), None, now).expect("ok").expect("set");
+        assert_eq!((c.emoji_name.as_deref(), c.emoji_id.as_deref()), (Some("party_blob"), Some("123456")));
+        assert!(custom_status(None, Some("party blob"), Some("123456"), None, now).is_err());
+        assert!(custom_status(None, Some("blob"), Some("12a"), None, now).is_err());
+        assert!(custom_status(None, None, Some("123456"), None, now).is_err());
+    }
+
+    #[test]
+    fn emoji_checks() {
+        for ok in ["😀", "👍🏽", "👨‍👩‍👧", "🇩🇪", "1️⃣", "#️⃣", "❤️"] {
+            assert!(clean_emoji(ok).expect(ok).is_some(), "{ok}");
+        }
+        for bad in ["a", "1", "#", ":)", "😀 😀", "@everyone", "😀\u{7}"] {
+            assert!(clean_emoji(bad).is_err(), "{bad}");
+        }
+        assert!(clean_emoji(" ").expect("leer").is_none());
+    }
+
+    #[test]
+    fn custom_status_from_settings() {
+        let v = json!({"text": "Hi", "emoji_name": null, "emoji_id": "123", "expires_at": "2030-01-01T00:00:00+00:00"});
+        let cs = CustomStatus::from_settings(&v).expect("set");
+        assert_eq!(cs.emoji_id.as_deref(), Some("123"));
+        assert!(cs.expires_at.is_some());
+        assert!(CustomStatus::from_settings(&Value::Null).is_none());
+        assert!(CustomStatus::from_settings(&json!({"text": " "})).is_none());
+        // Server-Emoji: nur die ID geht an die Einstellungen
+        let with_name = CustomStatus { emoji_name: Some("blob".into()), ..cs };
+        assert!(with_name.settings_value()["emoji_name"].is_null());
+        assert_eq!(with_name.activity()["emoji"]["id"], "123");
+    }
+
+    #[test]
+    fn poll_checks() {
+        let answer = |t: &str| PollAnswer { text: t.into(), emoji: None };
+        let mut draft = PollDraft {
+            question: " Pizza? ".into(),
+            answers: vec![answer("Ja"), answer("  "), PollAnswer { text: "Nein".into(), emoji: Some("🍕".into()) }],
+            duration: 24,
+            multiselect: true,
+        };
+        let p = poll_body(&draft).expect("ok");
+        assert_eq!(p["question"]["text"], "Pizza?");
+        assert_eq!(p["answers"].as_array().map(Vec::len), Some(2));
+        assert_eq!(p["answers"][1]["poll_media"]["emoji"]["name"], "🍕");
+        assert_eq!(p["duration"], 24);
+        assert_eq!(p["allow_multiselect"], true);
+        assert_eq!(p["layout_type"], 1);
+        draft.duration = 5;
+        assert!(poll_body(&draft).is_err());
+        draft.duration = 1;
+        draft.answers.truncate(1);
+        assert!(poll_body(&draft).is_err());
+        draft.answers = (0..11).map(|i| answer(&format!("A{i}"))).collect();
+        assert!(poll_body(&draft).is_err());
+        draft.answers = vec![answer("a"), answer(&"b".repeat(56))];
+        assert!(poll_body(&draft).is_err());
+        draft.answers = vec![answer("a"), answer("b")];
+        draft.question = "x".repeat(301);
+        assert!(poll_body(&draft).is_err());
+        draft.question = "  ".into();
+        assert!(poll_body(&draft).is_err());
+    }
+
+    #[test]
+    fn bans_from_api() {
+        let v = json!([
+            {"user": {"id": "5", "username": "troll"}, "reason": "Spam"},
+            {"user": {"id": "6", "username": "x"}, "reason": "  "},
+            {"user": {}, "reason": "kaputt"}
+        ]);
+        let bans = ban_views(&v);
+        assert_eq!(bans.len(), 2);
+        assert_eq!(bans[0].reason.as_deref(), Some("Spam"));
+        assert!(bans[1].reason.is_none());
+    }
 
     #[test]
     fn invite_codes_from_links() {

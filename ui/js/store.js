@@ -44,6 +44,8 @@ export const store = {
   status: { state: 'logged_out', detail: null },
 
   me: null,
+  /** Eigener Status-Text { text, emoji_name, emoji_id, expires_at } oder null */
+  customStatus: null,
   guilds: [],
   /** Server-Ordner der Leiste: { id, name, color, guild_ids } */
   folders: [],
@@ -122,6 +124,7 @@ export const store = {
 
   reset() {
     this.me = null;
+    this.customStatus = null;
     this.guilds = [];
     this.folders = [];
     this.dms = [];

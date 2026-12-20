@@ -3,7 +3,7 @@
 //! Kanal-/Server-Einstellungen.
 
 use rostfrei_core::i18n::tr;
-use rostfrei_core::manage::{self, ChannelChange, FolderEdit, GuildChange, InviteView, NotifyChange, ProfileChange};
+use rostfrei_core::manage::{self, BanView, ChannelChange, FolderEdit, GuildChange, InviteView, NotifyChange, ProfileChange};
 use rostfrei_core::session::{ModerationView, NotifyView, Sticker, StickerSet};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -286,6 +286,7 @@ pub async fn forward_message(
                 guild_id: None,
                 files: Vec::new(),
                 sticker_ids: Vec::new(),
+                poll: None,
             };
             state.http.send_message(target, msg).await.map_err(err)?;
         }
@@ -380,6 +381,27 @@ pub async fn ban_member(
     let body = manage::ban_body(delete_seconds).map_err(err)?;
     let reason = manage::audit_reason(reason.as_deref()).map_err(err)?;
     state.http.ban(&guild_id, &user_id, &body, reason.as_deref()).await.map_err(err)
+}
+
+/// Gebannte Nutzer eines Servers.
+#[tauri::command]
+pub async fn get_bans(state: State<'_, AppState>, guild_id: String) -> CmdResult<Vec<BanView>> {
+    let allowed = lock(&state.session).as_ref().is_some_and(|s| s.can_in_guild(&guild_id).ban);
+    if !allowed {
+        return Err(tr("core.error.missingPermission"));
+    }
+    let v = state.http.bans(&guild_id).await.map_err(err)?;
+    Ok(manage::ban_views(&v))
+}
+
+#[tauri::command]
+pub async fn unban_member(state: State<'_, AppState>, guild_id: String, user_id: String, reason: Option<String>) -> CmdResult<()> {
+    let allowed = lock(&state.session).as_ref().is_some_and(|s| s.can_in_guild(&guild_id).ban);
+    if !allowed {
+        return Err(tr("core.error.missingPermission"));
+    }
+    let reason = manage::audit_reason(reason.as_deref()).map_err(err)?;
+    state.http.unban(&guild_id, &user_id, reason.as_deref()).await.map_err(err)
 }
 
 /// Timeout setzen (`seconds`) oder aufheben (`None`).

@@ -29,14 +29,16 @@ export const api = {
   logout: () => invoke('logout'),
   getSnapshot: () => invoke('get_snapshot'),
   getChannels: (guildId) => invoke('get_channels', { guildId }),
+  /** Kanäle aller Server für den Schnellwechsler (ohne Abos) */
+  getSwitchIndex: () => invoke('get_switch_index'),
   setActiveChannel: (channelId) => invoke('set_active_channel', { channelId }),
   setAppVisible: (visible) => invoke('set_app_visible', { visible }),
   /** page: { before } | { after } | { around } – ohne: die neuesten */
   fetchMessages: (channelId, page = {}) => invoke('fetch_messages', {
     channelId, before: page.before || null, after: page.after || null, around: page.around || null,
   }),
-  sendMessage: (channelId, content, nonce, replyTo = null, files = null, stickerIds = null) =>
-    invoke('send_message', { channelId, content, nonce, replyTo, files, stickerIds }),
+  sendMessage: (channelId, content, nonce, replyTo = null, files = null, stickerIds = null, poll = null) =>
+    invoke('send_message', { channelId, content, nonce, replyTo, files, stickerIds, poll }),
   editMessage: (channelId, messageId, content) => invoke('edit_message', { channelId, messageId, content }),
   deleteMessage: (channelId, messageId) => invoke('delete_message', { channelId, messageId }),
   ack: (channelId, messageId) => invoke('ack_message', { channelId, messageId }),
@@ -122,6 +124,10 @@ export const api = {
   getModeration: (guildId, userId) => invoke('get_moderation', { guildId, userId }),
   kickMember: (guildId, userId, reason = null) => invoke('kick_member', { guildId, userId, reason }),
   banMember: (guildId, userId, deleteSeconds, reason = null) => invoke('ban_member', { guildId, userId, deleteSeconds, reason }),
+  getBans: (guildId) => invoke('get_bans', { guildId }),
+  unbanMember: (guildId, userId, reason = null) => invoke('unban_member', { guildId, userId, reason }),
+  /** Ohne Text und Emoji: löschen; emoji: Unicode oder Name eines Server-Emojis (mit emojiId); expiresIn in Sekunden oder null */
+  setCustomStatus: (text, emoji, emojiId, expiresIn) => invoke('set_custom_status', { text, emoji, emojiId, expiresIn }),
   /** seconds null hebt den Timeout auf */
   timeoutMember: (guildId, userId, seconds, reason = null) => invoke('timeout_member', { guildId, userId, seconds, reason }),
   setMemberNick: (guildId, userId, nick) => invoke('set_member_nick', { guildId, userId, nick }),

@@ -17,10 +17,28 @@ document.addEventListener('keydown', (e) => {
 // Auf schmalen Bildschirmen (Android) bekommt jedes Overlay einen eigenen
 // History-Eintrag: Die Zurück-Geste schließt dann das Overlay statt der App.
 let skipPops = 0;
+// Einträge geschlossener Overlays, die noch zurückgenommen werden. Öffnet direkt
+// danach ein neues Overlay (Menü → Dialog), übernimmt es den Eintrag – sonst
+// liefe das asynchrone history.back() erst nach dessen pushState und nähme ihm
+// den Eintrag weg (ein späteres Zurück verließe dann die Seite).
+let spare = 0;
+let flushQueued = false;
+
+function flushSpare() {
+  flushQueued = false;
+  if (spare <= 0) return;
+  const n = spare;
+  spare = 0;
+  skipPops++; // history.go(-n) löst genau ein popstate aus
+  history.go(-n);
+}
 
 function mount(el, onClose) {
   const tracked = isNarrow();
-  if (tracked) history.pushState({ rf: 'overlay' }, '');
+  if (tracked) {
+    if (spare > 0) spare--;
+    else history.pushState({ rf: 'overlay' }, '');
+  }
   let closed = false;
   const close = (fromPop = false) => {
     if (closed) return;
@@ -28,8 +46,11 @@ function mount(el, onClose) {
     el.remove();
     escHandlers = escHandlers.filter((f) => f !== close);
     if (tracked && fromPop !== true) {
-      skipPops++;
-      history.back();
+      spare++;
+      if (!flushQueued) {
+        flushQueued = true;
+        setTimeout(flushSpare, 0);
+      }
     }
     if (onClose) onClose();
   };
@@ -149,15 +170,16 @@ export function popover({ anchor = null, label = '', className = '', placement =
 
 /**
  * Kontextmenü: auf Touch-Geräten als Bottom-Sheet, sonst als Popover.
- * items: [{label, icon, danger, action}], quick: [emoji] + onQuick
+ * items: [{label, icon, danger, action} | {separator: true}], quick: [emoji] + onQuick
  */
 export function menu({ items, quick = null, onQuick = null, anchor = null, align = 'end', onClose }) {
   const list = h('div', null,
     quick && quick.length ? h('div.quick', null, quick.map((em) =>
       h('button', { type: 'button', text: em, title: t('chat.reactWith', { emoji: em }), onClick: () => { close(); onQuick(em); } }))) : null,
-    items.filter(Boolean).map((it) =>
-      h(`button.menu-item${it.danger ? '.danger' : ''}`, { type: 'button', onClick: () => { close(); it.action(); } },
-        it.icon ? icon(it.icon) : null, it.label)),
+    items.filter(Boolean).map((it) => (it.separator
+      ? h('hr.menu-sep')
+      : h(`button.menu-item${it.danger ? '.danger' : ''}`, { type: 'button', onClick: () => { close(); it.action(); } },
+        it.icon ? icon(it.icon) : null, it.label))),
   );
   let close;
   if (isTouch() || !anchor) {

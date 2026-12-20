@@ -478,10 +478,78 @@ pub struct GuildCan {
 #[derive(Debug, Clone, Serialize)]
 pub struct Snapshot {
     pub me: User,
+    /// Eigener Status-Text, solange er gilt
+    pub custom_status: Option<CustomStatus>,
     pub guilds: Vec<GuildSummary>,
     /// Server-Ordner der Leiste (nur echte Ordner, Server in Leisten-Reihenfolge)
     pub folders: Vec<FolderView>,
     pub dms: Vec<DmView>,
+}
+
+/// Kanal im Schnellwechsler (Strg+K): alle Server, ohne die Kanallisten zu abonnieren.
+#[derive(Debug, Clone, Serialize)]
+pub struct SwitchChannel {
+    pub id: String,
+    pub name: String,
+    pub kind: u8,
+    pub guild_id: String,
+    /// Kategorie bzw. bei Threads der Kanal, zu dem sie gehören
+    pub parent: Option<String>,
+    pub unread: bool,
+    pub mentions: u32,
+    pub muted: bool,
+}
+
+/// Eigener Status-Text (Discord-Einstellung `custom_status`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CustomStatus {
+    pub text: Option<String>,
+    /// Unicode-Emoji
+    pub emoji_name: Option<String>,
+    /// Server-Emoji (dann ist `emoji_name` nur sein Name)
+    pub emoji_id: Option<String>,
+    /// Ablauf in Unix-ms; ohne läuft er nicht ab
+    pub expires_at: Option<u64>,
+}
+
+impl CustomStatus {
+    /// Aus `custom_status` der Einstellungen; leer oder `null` → keiner.
+    pub fn from_settings(v: &Value) -> Option<Self> {
+        let cs = Self {
+            text: str_field(v, "text").map(|t| t.trim().to_string()).filter(|t| !t.is_empty()),
+            emoji_name: str_field(v, "emoji_name"),
+            emoji_id: id_field(v, "emoji_id"),
+            expires_at: v.get("expires_at").and_then(Value::as_str).and_then(snowflake::parse_iso8601_ms),
+        };
+        (cs.text.is_some() || cs.emoji_name.is_some() || cs.emoji_id.is_some()).then_some(cs)
+    }
+
+    pub fn active(&self, now_ms: u64) -> bool {
+        self.expires_at.is_none_or(|t| t > now_ms)
+    }
+
+    /// Für `PATCH /users/@me/settings`.
+    pub fn settings_value(&self) -> Value {
+        json!({
+            "text": self.text,
+            "emoji_name": if self.emoji_id.is_some() { Value::Null } else { json!(self.emoji_name) },
+            "emoji_id": self.emoji_id,
+            "expires_at": self.expires_at.map(snowflake::format_iso8601_ms),
+        })
+    }
+
+    /// Aktivität für die Präsenz (Opcode 3): Typ 4, Name immer „Custom Status“.
+    pub fn activity(&self) -> Value {
+        let mut a = json!({ "type": 4, "name": "Custom Status", "state": self.text });
+        if let Some(name) = &self.emoji_name {
+            let mut emoji = json!({ "name": name });
+            if let Some(id) = &self.emoji_id {
+                emoji["id"] = json!(id);
+            }
+            a["emoji"] = emoji;
+        }
+        a
+    }
 }
 
 /// Ordner in der Server-Leiste (aus den Discord-Einstellungen, `guild_folders`).
@@ -523,6 +591,8 @@ pub struct ChannelView {
     pub can_react: bool,
     pub can_manage_messages: bool,
     pub can_pin: bool,
+    /// Umfragen erstellen
+    pub can_poll: bool,
     pub unread: bool,
     pub mentions: u32,
     pub muted: bool,
@@ -635,6 +705,8 @@ pub enum Change {
     Friends,
     /// Die offene Mitgliederliste
     MemberList,
+    /// Eigener Status oder Status-Text (in einem anderen Client geändert)
+    Presence,
 }
 
 /// Infos für eine mögliche Benachrichtigung zu einer neuen Nachricht.
@@ -666,6 +738,9 @@ pub struct Session {
     member_list: Option<MemberList>,
     /// Gateway-Sitzung: Antworten auf Interaktionen gehen an sie
     gateway_session: Option<String>,
+    /// In Discord gespeicherter Status (`online`, `idle`, `dnd`, `invisible`)
+    settings_status: Option<String>,
+    custom_status: Option<CustomStatus>,
 }
 
 /// Eintrag der Mitgliederliste fürs Anzeigen.
@@ -742,6 +817,8 @@ impl Session {
             presences: HashMap::new(),
             member_list: None,
             gateway_session: d["session_id"].as_str().map(str::to_string),
+            settings_status: None,
+            custom_status: None,
         };
 
         for u in d["users"].as_array().into_iter().flatten() {
@@ -770,6 +847,7 @@ impl Session {
         }
 
         s.apply_guild_order(&d["user_settings"]);
+        s.apply_status_settings(&d["user_settings"]);
 
         for c in d["private_channels"].as_array().into_iter().flatten() {
             s.upsert_private_channel(c);
@@ -810,6 +888,50 @@ impl Session {
             }
         }
         self.guilds.insert(guild.id.clone(), guild);
+    }
+
+    /// `status` und `custom_status` aus (Teil-)Einstellungen; true, wenn sich etwas geändert hat.
+    fn apply_status_settings(&mut self, settings: &Value) -> bool {
+        let mut changed = false;
+        if let Some(v) = settings.get("status") {
+            let status = v.as_str().filter(|s| matches!(*s, "online" | "idle" | "dnd" | "invisible")).map(str::to_string);
+            changed |= status != self.settings_status;
+            self.settings_status = status;
+        }
+        if let Some(v) = settings.get("custom_status") {
+            let cs = CustomStatus::from_settings(v);
+            changed |= cs != self.custom_status;
+            self.custom_status = cs;
+        }
+        changed
+    }
+
+    /// In Discord gespeicherter Status – für „automatisch“ beim Ändern der Präsenz.
+    pub fn settings_status(&self) -> Option<&str> {
+        self.settings_status.as_deref()
+    }
+
+    /// Eigener Status-Text, wenn er noch gilt.
+    pub fn custom_status(&self, now_ms: u64) -> Option<&CustomStatus> {
+        self.custom_status.as_ref().filter(|c| c.active(now_ms))
+    }
+
+    pub fn set_custom_status(&mut self, cs: Option<CustomStatus>) {
+        self.custom_status = cs;
+    }
+
+    /// Abgelaufenen Status-Text entfernen; true, wenn einer entfernt wurde.
+    pub fn expire_custom_status(&mut self, now_ms: u64) -> bool {
+        if self.custom_status.as_ref().is_some_and(|c| !c.active(now_ms)) {
+            self.custom_status = None;
+            return true;
+        }
+        false
+    }
+
+    /// Aktivitäten für die Präsenz (Opcode 3): der Status-Text, falls gesetzt.
+    pub fn presence_activities(&self, now_ms: u64) -> Value {
+        Value::Array(self.custom_status(now_ms).map(CustomStatus::activity).into_iter().collect())
     }
 
     fn apply_guild_order(&mut self, settings: &Value) {
@@ -1227,6 +1349,7 @@ impl Session {
 
         Snapshot {
             me: self.me.clone(),
+            custom_status: self.custom_status(snowflake::now_ms()).cloned(),
             guilds,
             folders,
             dms,
@@ -1276,6 +1399,32 @@ impl Session {
 
     /// Sichtbare Kanäle eines Servers in Anzeigereihenfolge
     /// (ohne Kategorie zuerst, dann Kategorien mit ihren Kanälen).
+    /// Alle Kanäle, die sich öffnen lassen (Text, Ankündigungen, Foren, beigetretene Threads).
+    pub fn switch_index(&self) -> Vec<SwitchChannel> {
+        let mut out = Vec::new();
+        for gid in &self.guild_order {
+            let channels = self.guild_channels(gid);
+            let names: HashMap<&str, &str> = channels.iter().map(|c| (c.id.as_str(), c.name.as_str())).collect();
+            for c in &channels {
+                let openable = is_text_kind(c.kind) || is_forum_kind(c.kind) || c.thread.as_ref().is_some_and(|t| t.joined);
+                if !openable {
+                    continue;
+                }
+                out.push(SwitchChannel {
+                    id: c.id.clone(),
+                    name: c.name.clone(),
+                    kind: c.kind,
+                    guild_id: gid.clone(),
+                    parent: c.parent_id.as_deref().and_then(|p| names.get(p)).map(|n| n.to_string()),
+                    unread: c.unread,
+                    mentions: c.mentions,
+                    muted: c.muted,
+                });
+            }
+        }
+        out
+    }
+
     pub fn guild_channels(&self, guild_id: &str) -> Vec<ChannelView> {
         let Some(guild) = self.guilds.get(guild_id) else { return Vec::new() };
 
@@ -1367,6 +1516,7 @@ impl Session {
             can_react: perms & permissions::ADD_REACTIONS != 0,
             can_manage_messages: perms & permissions::MANAGE_MESSAGES != 0,
             can_pin: is_messageable(ch.kind) && perms & (permissions::MANAGE_MESSAGES | permissions::PIN_MESSAGES) != 0,
+            can_poll: can_send && perms & permissions::SEND_POLLS != 0,
             unread,
             mentions,
             muted: self.guild_muted(&guild.id) || self.channel_muted(&guild.id, ch),
@@ -2336,6 +2486,9 @@ impl Session {
                     self.apply_guild_order(d);
                     changes.push(Change::Structure);
                 }
+                if self.apply_status_settings(d) {
+                    changes.push(Change::Presence);
+                }
             }
             "READY_SUPPLEMENTAL" => {
                 if self.store_merged_presences(&d["merged_presences"]) {
@@ -2409,6 +2562,11 @@ impl Session {
         self.member(&guild.id, user_id)
             .map(|m| m.roles.iter().filter_map(|r| guild.roles.get(r)).map(|r| r.position).max().unwrap_or(0))
             .unwrap_or(0)
+    }
+
+    /// Was du in einem Server darfst (leer, wenn unbekannt).
+    pub fn can_in_guild(&self, guild_id: &str) -> GuildCan {
+        self.guilds.get(guild_id).map(|g| self.guild_can(g)).unwrap_or_default()
     }
 
     fn guild_can(&self, guild: &Guild) -> GuildCan {
@@ -3189,8 +3347,12 @@ mod tests {
         assert_eq!(snap.guilds.iter().map(|g| g.id.as_str()).collect::<Vec<_>>(), ["4", "3", "1", "2"]);
         assert_eq!(snap.folders.len(), 1);
         assert_eq!((snap.folders[0].name.clone(), snap.folders[0].color), (None, None));
-        // Andere Einstellungen ändern die Leiste nicht
+        // Andere Einstellungen ändern die Leiste nicht – der Status ist nur eine Präsenz-Änderung
+        let changes = s.apply("USER_SETTINGS_UPDATE", &json!({"status": "idle"}));
+        assert!(matches!(changes.as_slice(), [Change::Presence]));
+        assert_eq!(s.settings_status(), Some("idle"));
         assert!(s.apply("USER_SETTINGS_UPDATE", &json!({"status": "idle"})).is_empty());
+        assert!(s.apply("USER_SETTINGS_UPDATE", &json!({"theme": "dark"})).is_empty());
         // Server verlassen: verschwindet auch aus dem Ordner
         s.apply("GUILD_DELETE", &json!({"id": "3"}));
         assert_eq!(s.snapshot().folders[0].guild_ids, ["4"]);
@@ -3258,5 +3420,46 @@ mod tests {
         assert!(change.unwrap().unread);
         assert_eq!(notify.unwrap().title, "neuling");
         assert_eq!(s.snapshot().dms[0].name, "neuling");
+    }
+
+    #[test]
+    fn custom_status_from_ready_and_updates() {
+        let mut s = Session::from_ready(&json!({
+            "user": {"id": "1", "username": "ich"},
+            "guilds": [],
+            "user_settings": {"status": "dnd", "custom_status": {"text": "Lerne Rust", "emoji_name": "🦀", "expires_at": null}}
+        }))
+        .expect("ready");
+        let now = snowflake::now_ms();
+        assert_eq!(s.settings_status(), Some("dnd"));
+        assert_eq!(s.snapshot().custom_status.and_then(|c| c.text).as_deref(), Some("Lerne Rust"));
+        let acts = s.presence_activities(now);
+        assert_eq!(acts[0]["type"], 4);
+        assert_eq!(acts[0]["state"], "Lerne Rust");
+        assert_eq!(acts[0]["emoji"]["name"], "🦀");
+        // Abgelaufen: nicht mehr im Snapshot und nicht mehr in der Präsenz
+        let changes = s.apply("USER_SETTINGS_UPDATE", &json!({"custom_status": {"text": "Weg", "expires_at": "2001-01-01T00:00:00+00:00"}}));
+        assert!(matches!(changes.as_slice(), [Change::Presence]));
+        assert!(s.snapshot().custom_status.is_none());
+        assert_eq!(s.presence_activities(now), json!([]));
+        assert!(s.expire_custom_status(now) && !s.expire_custom_status(now));
+        // Gelöscht im anderen Client
+        s.set_custom_status(CustomStatus::from_settings(&json!({"text": "Hallo"})));
+        assert!(matches!(s.apply("USER_SETTINGS_UPDATE", &json!({"custom_status": null})).as_slice(), [Change::Presence]));
+        assert!(s.custom_status(now).is_none());
+    }
+
+    #[test]
+    fn switch_index_lists_openable_channels() {
+        let s = Session::from_ready(&ready_new()).expect("ready");
+        let index = s.switch_index();
+        let ids: Vec<&str> = index.iter().map(|c| c.id.as_str()).collect();
+        // Text ja, Kategorie und Sprache nein, versteckter Kanal nein
+        assert_eq!(ids, ["14", "11"]);
+        let chat = index.iter().find(|c| c.id == "11").expect("chat");
+        assert_eq!(chat.parent.as_deref(), Some("Allgemein"));
+        assert_eq!(chat.guild_id, "1");
+        assert!(chat.unread && chat.mentions == 2);
+        assert!(index.iter().find(|c| c.id == "14").is_some_and(|c| c.parent.is_none()));
     }
 }

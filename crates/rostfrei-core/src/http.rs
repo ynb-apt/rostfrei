@@ -45,6 +45,8 @@ pub struct OutgoingMessage {
     pub files: Vec<UploadFile>,
     /// Bis zu drei Sticker (Nachricht darf dann leer sein)
     pub sticker_ids: Vec<String>,
+    /// Umfrage (geprüft mit `manage::poll_body`; Nachricht darf dann leer sein)
+    pub poll: Option<Value>,
 }
 
 /// Welche Nachrichten eines Kanals geladen werden.
@@ -602,7 +604,7 @@ impl Http {
 
     pub async fn send_message(&self, channel_id: &str, msg: OutgoingMessage) -> Result<Value> {
         check_id(channel_id)?;
-        if msg.content.trim().is_empty() && msg.files.is_empty() && msg.sticker_ids.is_empty() {
+        if msg.content.trim().is_empty() && msg.files.is_empty() && msg.sticker_ids.is_empty() && msg.poll.is_none() {
             return Err(Error::Invalid(tr("core.error.messageEmpty")));
         }
         if msg.sticker_ids.len() > 3 || !msg.sticker_ids.iter().all(|id| snowflake::is_valid(id)) {
@@ -632,6 +634,9 @@ impl Http {
         }
         if !msg.sticker_ids.is_empty() {
             payload["sticker_ids"] = json!(msg.sticker_ids);
+        }
+        if let Some(poll) = &msg.poll {
+            payload["poll"] = poll.clone();
         }
 
         let path = format!("/channels/{channel_id}/messages");
@@ -821,6 +826,12 @@ impl Http {
         self.request(Method::PATCH, "/users/@me/settings", Body::Json(body)).await
     }
 
+    /// Status-Text speichern (`null` löscht ihn).
+    pub async fn set_custom_status(&self, custom_status: Value) -> Result<Value> {
+        let body = json!({ "custom_status": custom_status });
+        self.request(Method::PATCH, "/users/@me/settings", Body::Json(&body)).await
+    }
+
     /// Leitet eine Nachricht in einen anderen Kanal weiter.
     pub async fn forward_message(&self, target: &str, channel_id: &str, message_id: &str, guild_id: Option<&str>) -> Result<Value> {
         check_id(target)?;
@@ -858,6 +869,20 @@ impl Http {
         check_id(guild_id)?;
         check_id(user_id)?;
         self.request_reason(Method::PUT, &format!("/guilds/{guild_id}/bans/{user_id}"), Body::Json(body), reason)
+            .await
+            .map(|_| ())
+    }
+
+    /// Gebannte Nutzer eines Servers (Nutzerkonten müssen `limit` angeben; höchstens 1000).
+    pub async fn bans(&self, guild_id: &str) -> Result<Value> {
+        check_id(guild_id)?;
+        self.request(Method::GET, &format!("/guilds/{guild_id}/bans?limit=1000"), Body::None).await
+    }
+
+    pub async fn unban(&self, guild_id: &str, user_id: &str, reason: Option<&str>) -> Result<()> {
+        check_id(guild_id)?;
+        check_id(user_id)?;
+        self.request_reason(Method::DELETE, &format!("/guilds/{guild_id}/bans/{user_id}"), Body::None, reason)
             .await
             .map(|_| ())
     }

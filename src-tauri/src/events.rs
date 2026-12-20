@@ -100,6 +100,7 @@ fn on_ready(app: &AppHandle, data: Value) {
     emit(app, "rf:snapshot", snapshot);
     // Neue Sitzung: Abos (z. B. die Mitgliederliste) sind weg
     emit(app, "rf:ready", ());
+    crate::presence::after_ready(app);
 }
 
 fn on_dispatch(app: &AppHandle, name: &str, data: Value) {
@@ -247,6 +248,7 @@ pub fn handle_changes(app: &AppHandle, changes: Vec<Change>) {
     }
     let state = app.state::<AppState>();
     let mut schedule = false;
+    let mut presence = false;
     {
         let mut dirty = lock(&state.dirty);
         for change in changes {
@@ -261,12 +263,16 @@ pub fn handle_changes(app: &AppHandle, changes: Vec<Change>) {
                 }
                 Change::Friends => dirty.friends = true,
                 Change::MemberList => dirty.member_list = true,
+                Change::Presence => presence = true,
             }
         }
         if (dirty.structure || dirty.friends || dirty.member_list || !dirty.guilds.is_empty()) && !dirty.scheduled {
             dirty.scheduled = true;
             schedule = true;
         }
+    }
+    if presence {
+        crate::presence::changed_elsewhere(app);
     }
     if schedule {
         let app = app.clone();

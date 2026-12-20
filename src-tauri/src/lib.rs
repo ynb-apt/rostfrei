@@ -12,6 +12,7 @@ mod interactions;
 mod manage;
 mod media;
 mod network;
+mod presence;
 mod social;
 mod state;
 mod storage;
@@ -78,6 +79,7 @@ pub fn run() {
             commands::get_channels,
             commands::set_active_channel,
             commands::set_app_visible,
+            commands::get_switch_index,
             commands::fetch_messages,
             commands::send_message,
             commands::edit_message,
@@ -142,6 +144,9 @@ pub fn run() {
             manage::get_moderation,
             manage::kick_member,
             manage::ban_member,
+            manage::get_bans,
+            manage::unban_member,
+            presence::set_custom_status,
             manage::timeout_member,
             manage::set_member_nick,
             manage::set_member_role,

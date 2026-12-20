@@ -19,6 +19,7 @@ import { openAppModal } from './components.js';
 import { flattenCommands, searchCommands, contextCommands, createCommandForm } from './commands.js';
 import * as interactions from '../interactions.js';
 import { forwardDialog, openStickerPicker } from './manage.js';
+import { pollDialog } from './poll.js';
 import { loadEmoji, searchEmoji, searchCustom, serverEmoji, exactEmoji, emojiKey, rememberEmoji, toned } from '../emoji.js';
 import { t, tn, tNodes } from '../i18n.js';
 
@@ -120,7 +121,8 @@ export function createChat(app) {
   // Eingabe
   const textarea = h('textarea', { rows: 1, 'aria-label': t('chat.messageLabel'), spellcheck: 'true', autocapitalize: 'sentences' });
   const fileInput = h('input', { type: 'file', multiple: true, hidden: true });
-  const attachBtn = h('button.icon-btn', { type: 'button', title: t('chat.attach'), 'aria-label': t('chat.attach'), onClick: () => fileInput.click() }, icon('clip'));
+  // Datei anhängen – wo Umfragen gehen, ein Menü mit beidem
+  const attachBtn = h('button.icon-btn.attach-btn', { type: 'button', onClick: () => attachClick() });
   const emojiBtn = h('button.icon-btn', { type: 'button', title: t('chat.emoji'), 'aria-label': t('chat.emoji'), onClick: () => composerEmoji() }, icon('smile'));
   const stickerBtn = h('button.icon-btn.sticker-btn', {
     type: 'button', title: t('sticker.title'), 'aria-label': t('sticker.title'),
@@ -139,6 +141,7 @@ export function createChat(app) {
   const guildId = () => (channel && !channel.isDm ? channel.guildId : null);
   const canSend = () => !!channel && (channel.isDm || channel.can_send);
   const canAttach = () => !!channel && (channel.isDm || channel.can_attach);
+  const canPoll = () => canSend() && (channel.isDm || !!channel.can_poll);
   const canReact = () => !!channel && (channel.isDm || channel.can_react);
   const canManage = () => !!channel && !channel.isDm && channel.can_manage_messages;
   const canPin = () => !!channel && (channel.isDm || !!channel.can_pin);
@@ -407,7 +410,7 @@ export function createChat(app) {
     const c = store.channel(channelId);
     if (!c) return;
     const changed = !channel || c.can_send !== channel.can_send || c.can_attach !== channel.can_attach
-      || c.can_react !== channel.can_react || c.can_manage_messages !== channel.can_manage_messages
+      || c.can_react !== channel.can_react || c.can_manage_messages !== channel.can_manage_messages || c.can_poll !== channel.can_poll
       || (!!c.thread && !!channel.thread && c.thread.archived !== channel.thread.archived);
     channel = c;
     renderHeader();
@@ -1063,7 +1066,7 @@ export function createChat(app) {
     textarea.placeholder = channel.thread && channel.thread.archived
       ? t('threads.placeholderArchived', { name: channel.name })
       : t(channel.isDm ? 'chat.placeholderDm' : 'chat.placeholder', { name: channel.name });
-    attachBtn.hidden = !canAttach();
+    renderAttach();
     composerEl.append(box, counterEl);
     renderBar();
     renderFiles();
@@ -1581,6 +1584,46 @@ export function createChat(app) {
   }
 
   /** Sticker sofort senden (als Antwort, wenn gerade geantwortet wird). */
+  function renderAttach() {
+    const more = canPoll();
+    const label = more ? t('chat.addContent') : t('chat.attach');
+    attachBtn.hidden = !canAttach() && !more;
+    attachBtn.title = label;
+    attachBtn.setAttribute('aria-label', label);
+    attachBtn.setAttribute('aria-haspopup', more ? 'menu' : 'false');
+    attachBtn.replaceChildren(icon(more ? 'plus' : 'clip'));
+  }
+
+  function attachClick() {
+    if (!canPoll()) {
+      if (canAttach()) fileInput.click();
+      return;
+    }
+    menu({
+      anchor: attachBtn,
+      align: 'start',
+      items: [
+        canAttach() ? { icon: 'clip', label: t('chat.uploadFile'), action: () => fileInput.click() } : null,
+        { icon: 'poll', label: t('poll.create'), action: () => createPoll() },
+      ],
+    });
+  }
+
+  function createPoll() {
+    if (!channelId || !canPoll()) return;
+    const cid = channelId;
+    pollDialog(async (poll) => {
+      if (store.channelState(cid).hasNewer && cid === channelId) await jumpToPresent();
+      const msg = await api.sendMessage(cid, '', makeNonce(), null, null, null, poll);
+      const st = store.channelState(cid);
+      if (!st.list.some((x) => x.id === msg.id)) onMessageCreate(msg);
+      if (cid === channelId) {
+        stick = true;
+        scrollToBottom();
+      }
+    });
+  }
+
   async function sendSticker(sticker) {
     if (!channelId || !canSend() || (mode && mode.type === 'edit')) return;
     if (store.channelState(channelId).hasNewer) await jumpToPresent();

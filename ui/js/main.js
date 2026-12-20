@@ -17,6 +17,7 @@ import { openDirectMessage } from './views/profile.js';
 import { applyAppearance, applyCachedLook } from './appearance.js';
 import { toast, confirmDialog, clearOverlays, handlePopState } from './views/overlay.js';
 import { initManage } from './views/manage.js';
+import { initSwitcher, toggleSwitcher } from './views/switcher.js';
 import { setInviteHandlers, inviteCode, joinDialog } from './views/invites.js';
 
 const root = document.getElementById('root');
@@ -226,6 +227,13 @@ function showApp() {
     openDm: (userId) => openDm(userId),
   });
   setInviteHandlers({ openGuild: (gid, cid) => openGuildAfterJoin(gid, cid) });
+  initSwitcher({
+    selectGuild: (gid) => {
+      clearOverlays();
+      return selectGuild(gid);
+    },
+    openChannel: (cid, gid) => switchTo(cid, gid),
+  });
   drawerOpen = false;
   root.replaceChildren(app);
   sidebar.render();
@@ -236,6 +244,7 @@ function showApp() {
 function applySnapshot(snapshot) {
   if (!snapshot) return;
   store.me = snapshot.me;
+  store.customStatus = snapshot.custom_status || null;
   store.guilds = snapshot.guilds;
   store.folders = Array.isArray(snapshot.folders) ? snapshot.folders : [];
   store.dms = snapshot.dms;
@@ -590,6 +599,24 @@ async function openWhenKnown(id) {
   await selectChannel(id);
 }
 
+/** Schnellwechsler: Kanal öffnen; die Kanalliste eines noch nicht besuchten Servers erst laden. */
+async function switchTo(cid, gid) {
+  if (!shell) return;
+  if (!store.channel(cid) && gid !== '@me' && store.guild(gid)) {
+    try {
+      store.channels.set(gid, await api.getChannels(gid));
+    } catch (err) {
+      toast(errorText(err), 'error');
+      return;
+    }
+  }
+  if (!shell) return;
+  clearOverlays(); // z. B. die Einstellungen unter dem Schnellwechsler
+  if (gid !== '@me') store.rememberGuild(gid);
+  if (store.channel(cid)) await selectChannel(cid);
+  else await openChannelById(cid);
+}
+
 async function openChannelById(id) {
   if (store.channel(id)) {
     clearOverlays(); // z. B. Kanal-Link im Fenster mit dem Kanalthema
@@ -715,6 +742,14 @@ document.addEventListener('visibilitychange', () => {
   if (!document.hidden && shell) shell.chat.maybeAck();
 });
 
+// Strg+K (macOS: ⌘K): Schnellwechsler – auch aus dem Eingabefeld heraus
+document.addEventListener('keydown', (e) => {
+  if ((e.key || '').toLowerCase() !== 'k' || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.isComposing) return;
+  if (screen !== 'app' || !shell || !store.me) return;
+  e.preventDefault();
+  toggleSwitcher();
+});
+
 // ----------------------------------------------------------------- Ereignisse
 
 function onStatus(status) {
@@ -792,6 +827,10 @@ async function registerEvents() {
     listen('rf:friends', applyFriends),
     listen('rf:member_list', (view) => shell && shell.memberList.update(view)),
     listen('rf:ready', () => shell && shell.memberList.resubscribe()),
+    listen('rf:presence', ({ custom_status: cs }) => {
+      store.customStatus = cs || null;
+      if (shell) shell.sidebar.renderUserbar();
+    }),
     listen('rf:message_create', onMessageCreate),
     listen('rf:message_update', (m) => shell && shell.chat.onMessageUpdate(m)),
     listen('rf:message_delete', ({ id, channel_id: cid }) => shell && shell.chat.onMessageDelete(cid, [id])),
