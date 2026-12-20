@@ -661,7 +661,7 @@ function fail(message) {
 }
 
 const handlers = {
-  bootstrap: () => ({ platform: params.get('platform') || 'linux', version: L('0.6.0-vorschau', '0.6.0-preview'), loggedIn, status, settings, snapshot: loggedIn ? snapshot() : null }),
+  bootstrap: () => ({ platform: params.get('platform') || 'linux', version: L('0.7.0-vorschau', '0.7.0-preview'), loggedIn, status, settings, snapshot: loggedIn ? snapshot() : null }),
   login_token: ({ token }) => {
     const value = String(token || '').trim();
     if (value.length < 50 || value.length > 200) return fail(t('core.auth.badLength'));

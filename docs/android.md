@@ -23,7 +23,7 @@ dev.rostfrei.client
 Or on a computer with the Android SDK (`apksigner` is in `build-tools`):
 
 ```bash
-apksigner verify --print-certs Rostfrei_0.6.0_arm64.apk
+apksigner verify --print-certs Rostfrei_0.7.0_arm64.apk
 ```
 
 The line `Signer #1 certificate SHA-256 digest` must show
