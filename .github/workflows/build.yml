@@ -35,8 +35,30 @@ jobs:
   linux:
     name: Linux
     needs: test
-    # Ältere Basis = Pakete laufen auf mehr Distributionen
+    # Ältere Basis = Paket läuft auf mehr Distributionen
     runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Systempakete
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Tauri-CLI
+        run: cargo install tauri-cli --version "^2" --locked
+      - run: cargo tauri build --bundles deb
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rostfrei-linux
+          path: target/release/bundle/deb/*.deb
+
+  appimage:
+    name: AppImage
+    needs: test
+    # Anders als das Debian-Paket bringt das AppImage WebKit und alles Weitere mit. Es
+    # braucht deshalb eine Basis, für die Ubuntu noch neue Fassungen davon veröffentlicht.
+    runs-on: ubuntu-24.04
     env:
       SYSLIB: /usr/lib/x86_64-linux-gnu
       # Muss zum Dienst des Systems passen, also nicht mitbringen
@@ -46,11 +68,9 @@ jobs:
       - name: Systempakete
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev
-          # Für das AppImage. LLVMs libunwind auf GitHubs Rechnern verträgt sich nicht
-          # mit den Entwicklerdateien von GStreamer.
-          sudo apt-get remove -y 'libunwind-*-dev' 'libc++*-dev'
-          sudo apt-get install -y patchelf nasm libgstreamer-plugins-base1.0-dev gstreamer1.0-plugins-{base,good,bad} gstreamer1.0-{gl,alsa,pipewire}
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev \
+            patchelf nasm libgstreamer-plugins-base1.0-dev gstreamer1.0-plugins-{base,good,bad} \
+            gstreamer1.0-{gl,alsa,pipewire}
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -59,11 +79,11 @@ jobs:
             tools/h264
       - name: Tauri-CLI
         run: cargo install tauri-cli --version "^2" --locked
-      # Das AppImage bringt mit, was WebKit für Ton, Video, Kamera und Bildschirm nachlädt.
-      # Videos kommen von beliebigen Leuten, deshalb nur, was Ubuntu mit Korrekturen
-      # versorgt. Für „plugins-bad“ gilt das nicht: Daraus stammt nur faad (AAC), H.264
-      # übernimmt ein eigener Baustein, AV1 und HEVC fehlen.
-      - name: Medien für das AppImage
+      # Was WebKit für Ton, Video, Kamera und Bildschirm nachlädt. Videos kommen von
+      # beliebigen Leuten, deshalb nur, was Ubuntu mit Korrekturen versorgt. Für
+      # „plugins-bad“ gilt das nicht: Daraus stammt nur faad (AAC), H.264 übernimmt ein
+      # eigener Baustein, AV1 und HEVC fehlen.
+      - name: Ton und Video
         run: |
           cargo test --release --locked --manifest-path tools/h264/Cargo.toml
           cargo build --release --locked --manifest-path tools/h264/Cargo.toml
@@ -71,29 +91,27 @@ jobs:
           cp tools/h264/target/release/libgstrostfreih264.so "$RUNNER_TEMP/gst"
           for name in coreelements app playback typefindfunctions pbtypes autodetect \
             audioconvert audioresample audiorate audiomixer audiofx volume level interleave \
-            videoconvert videoscale videorate videofilter deinterlace opengl \
+            videoconvertscale videorate videofilter deinterlace opengl \
             pulseaudio alsa pipewire video4linux2 audiotestsrc videotestsrc \
             ogg isomp4 matroska wavparse id3demux apetag icydemux subparse audioparsers \
             opus vorbis flac mpg123 faad vpx jpeg; do
             cp "$SYSLIB/gstreamer-1.0/libgst$name.so" "$RUNNER_TEMP/gst"
           done
           echo "GSTREAMER_PLUGINS_DIR=$RUNNER_TEMP/gst" >> "$GITHUB_ENV"
-      # … und die Rechtschreibprüfung. Ihren Ordner sucht sie sonst im System, wo eine
-      # andere Version liegt; „/usr“ wird wie bei WebKit zu „././“, also dem AppImage.
-      - name: Rechtschreibprüfung für das AppImage
+      # Ihren Ordner sucht die Rechtschreibprüfung sonst im System, wo eine andere
+      # Version liegt; „/usr“ wird wie bei WebKit zu „././“, also dem AppImage.
+      - name: Rechtschreibprüfung
         run: |
           sudo LC_ALL=C sed -i "s#$SYSLIB/enchant-2#././${SYSLIB#/usr}/enchant-2#" "$SYSLIB"/libenchant-2.so.2.*
           grep -qF "././${SYSLIB#/usr}/enchant-2" "$SYSLIB/libenchant-2.so.2"
           module="$SYSLIB/enchant-2/enchant_hunspell.so"
           jq -n --arg m "$module" --arg l "$PWD/tools/h264/LICENSE-OpenH264" \
             '{bundle: {linux: {appimage: {files: {($m): $m, "/usr/share/doc/openh264/copyright": $l}}}}}' > "$RUNNER_TEMP/appimage.json"
-      - run: cargo tauri build --bundles deb,appimage --config "$RUNNER_TEMP/appimage.json"
+      - run: cargo tauri build --bundles appimage --config "$RUNNER_TEMP/appimage.json"
       - uses: actions/upload-artifact@v4
         with:
-          name: rostfrei-linux
-          path: |
-            target/release/bundle/deb/*.deb
-            target/release/bundle/appimage/*.AppImage
+          name: rostfrei-appimage
+          path: target/release/bundle/appimage/*.AppImage
 
   windows:
     name: Windows
@@ -168,7 +186,7 @@ jobs:
   release:
     name: Release-Entwurf
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux, windows, android]
+    needs: [linux, appimage, windows, android]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

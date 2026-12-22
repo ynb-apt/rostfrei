@@ -40,6 +40,9 @@ GitHub Actions builds every push for Linux, Windows and Android
 ([Actions](https://github.com/ynb-apt/rostfrei/actions) → run → “Artifacts”; downloading
 there requires a GitHub account). Or build Rostfrei yourself, see below.
 
+Linux: the `.deb` package is for Debian 12, Ubuntu 22.04 and newer versions, the AppImage for
+other distributions from 2024 or later (glibc 2.39).
+
 Android: how to check that an APK is genuine is explained in
 [the Android guide](docs/android.md#ready-made-apk).
 
@@ -262,7 +265,7 @@ sudo apt install ./target/release/bundle/deb/Rostfrei_1.0.0_amd64.deb
 ```
 
 For development with reloading: `cargo tauri dev`. Other formats: `--bundles appimage,rpm`. An
-AppImage also takes along what it needs for sound and video; see the Linux steps in
+AppImage also takes along what it needs for sound and video; see the AppImage steps in
 [build.yml](.github/workflows/build.yml).
 
 ### Windows
