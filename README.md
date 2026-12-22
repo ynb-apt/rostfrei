@@ -27,7 +27,7 @@ small and makes it start fast.
   <img src="site/img/phone-en.webp" alt="Rostfrei on a phone" width="180">
 </p>
 
-<p align="center"><em>Shown with sample data from the browser preview.</em></p>
+<p align="center"><em>Shown with sample data from the [browser demo](https://ynb-apt.github.io/rostfrei/demo/).</em></p>
 
 > [!IMPORTANT]
 > Rostfrei is an unofficial client and is not affiliated with Discord Inc. Discord's Terms of
@@ -45,66 +45,115 @@ Android: how to check that an APK is genuine is explained in
 
 ## Features
 
-- **Sign in** through the real Discord login page in an isolated window (captcha,
-  two-factor authentication and passkeys work as usual) or with a token
-- **Servers** with categories and permissions, **direct messages** and groups
-- **Join servers** with an invite link – invites in the chat show a preview card – and **leave** them;
-  accept **server rules** (member verification) right in Rostfrei; join **group chats** and accept
-  **friend invites** by link
-- **Message requests** from people you are not friends with: read them, accept or decline (likely
-  spam is marked)
-- **Server folders**: create, rename and recolor them, rearrange servers by drag and drop or from
-  the menu
-- **Read, send, reply to, edit and delete** messages
-- **Attach files** (up to 10 MB in total) – with the button, by pasting (Ctrl+V) or by drag and drop;
-  mark them as **spoiler** and give images a **description** (alt text)
-- **Discord Markdown**: bold, italic, underline, strikethrough, code, code blocks, quotes,
-  spoilers, headings, lists, timestamps, mentions, server emojis
-- **Reactions** with an emoji picker (search, recently used, server emojis, skin tones) – right-click
-  a reaction to see **who reacted** – replies,
-  link previews; **forward messages** to up to five places and **send stickers**
-- **Polls**: create them (2 to 10 answers, duration, multiple choice), vote, take your vote back,
-  see the results
-- **Search** in a channel, a direct message or a whole server – and jump straight to a result
-- **Pinned messages**: view, pin and unpin
-- **Profiles** with bio, roles and mutual servers – start a direct message from there and keep a
-  private **note** about someone
-- **Friends**: see who is online and what they are playing or listening to; accept, decline,
-  cancel and send friend requests; give friends a nickname; remove, block and unblock people
-- **Group chats**: create them, rename them, add and remove people, leave them
-- **Your profile**: display name, avatar, pronouns and bio; your nickname on each server
-- **Member list** next to the chat, sorted by role and online status – on phones it opens as
-  a page of its own
-- **Threads and forums**: open, follow and leave threads, start a thread from a message,
-  browse active and archived threads, read forum posts with their tags and write new ones
-- **Apps and bots**: slash commands with options and suggestions from the app, buttons, select
-  menus and forms in bot messages, the newer bot message layouts, message commands in the context
-  menu, and replies only you can see
+### Writing and reading
+
+- **Read, send, reply to, edit and delete** messages; choose whether a reply notifies the other
+  person, send silently with `@silent`, remove link previews; text that is too long can go out
+  as a file
+- **Voice messages**: record, listen first, then send – and play them faster if you like
+- **Attach files** with the button, by pasting (Ctrl+V) or by drag and drop: up to 10 MB each, or as
+  much as your account or the server allows (up to 500 MB). Mark them as **spoiler** and give images
+  a **description** (alt text)
+- **Images, videos and music** right in Rostfrei: a viewer with zoom, a player with speed control,
+  **save** files to Downloads
+- **Discord Markdown** with code highlighting, quotes, spoilers, headings, lists, timestamps,
+  mentions and server emojis; Ctrl+B, Ctrl+I and Ctrl+U while writing; **spell check**
+- **Reactions** with an emoji picker (search, recently used, server emojis, skin tones) and a list of
+  **who reacted**; **stickers**; **forward** messages to up to five places
+- **Polls**: create them, vote, take your vote back, see the results
+- **Search** a channel, a conversation or a whole server – with filters for people, channel, date and
+  what a message contains – and jump straight to a result
+- **Inbox**: all your mentions, all unread channels and the messages you **saved** for later
+- **Threads and forums**: open, follow, start, edit and close them; forum posts with tags, search and
+  sorting; **follow announcement channels** and publish your own announcements
+- **Apps and bots**: slash commands with suggestions from the app, buttons, select menus, forms,
+  message commands and replies only you can see
 - **Suggestions while typing** for `@` members, `#` channels, `:` emojis and `/` commands
-- **Your status**: online, idle, do not disturb or invisible – plus a **status text** with an emoji
-  that clears itself after a while if you like
-- **Quick switcher** (Ctrl+K or the search button): jump to any server, channel or direct message
-  by typing a few letters
-- **Unread markers** and mention counters; a **“New messages” line** where you stopped reading, with
-  a jump to it; **mark as read** and **mark unread** (also with Alt+click); a **mentions inbox**
-  across all servers
-- **Notification settings** for servers, channels and direct messages: mute for a while or until
-  you turn it back on; all messages, only @mentions or nothing; ignore @everyone and role mentions
-- **Moderation** with the right permissions: kick, ban, timeout, nicknames and roles; see and
-  search the ban list and unban people; create, edit and delete channels; rename a server and change its icon; create invite links
-- **Voice channels**: see who is in them (muted, deafened, streaming) – joining a call is not
-  supported yet
-- See who is typing – your own typing is **not** sent by default
-- **Notifications** for mentions and direct messages – on Android also in the background if you
-  turn on “Stay connected in the background” (a foreground service with a permanent
-  notification, no Google services; it uses more battery)
+
+### Calls
+
+<p align="center">
+  <img src="site/img/call-en.webp" alt="A call in Rostfrei with a shared screen" width="640">
+</p>
+
+- **Voice channels, stages and calls** in direct messages and groups – with ringing for incoming calls
+- **Camera** and **screen sharing**, on request with sound (on Linux of a program you choose, on Windows
+  of the whole system); watch other people's streams, in full screen too
+- **End-to-end encrypted** with Discord's DAVE protocol; you can compare a code to verify it
+- **Clear sound**: noise suppression, echo cancellation and automatic volume run entirely on your device
+- **Your way**: a volume for each person, push-to-talk (on request in every window), microphone test,
+  device selection, soundboard
+- On **Android** the call goes on when you leave the app; switch between earpiece, speaker and headphones
+- **Moderation** in calls: mute, deafen, move, disconnect, invite to speak on stages
+
+Calls need a direct connection, so they don't work through [Tor or a proxy](#tor-and-proxies).
+Sharing the screen of an Android phone isn't possible: Android's WebView doesn't offer it.
+
+### People and servers
+
+- **Servers** with categories and permissions, **folders**, events, the welcome questions
+  (“Channels & roles”) and **server rules**; join with an invite link or **create your own server**,
+  also from a template
+- **Direct messages**, **group chats** (name, picture, members) and **message requests** (likely spam
+  is marked)
+- **Friends**: see who is online and what they are playing or listening to; requests, nicknames,
+  invite links; **ignore** or **block** people
+- **Profiles** with bio, roles, linked accounts, mutual friends and servers – and a private **note**
+- **Member list** by role and online status
+- **Your status** with a **status text** that clears itself after a while if you like
+- **Report** messages, profiles, servers and events to Discord
+
+### Running a server
+
+With the right permissions you can do everything important without the official app:
+
+- **Server settings**: name, icon, safety, verification level, community features, template,
+  ownership – and delete the server
+- **Roles and permissions**, also for single channels and people; create, sort and duplicate **channels**
+- **Members**: kick, ban, timeout, nicknames, roles, remove inactive people; the ban list with search
+- **Emojis, stickers and sounds**, **AutoMod**, **audit log**, **events**, **invites**, **webhooks**
+  and connected bots
+
+### Your account
+
+- Change your **username, password and email**, your profile and your nickname on each server
+- **Two-factor authentication** with a QR code and backup codes; see where your account is **signed in**
+  and sign other devices out
+- Who may write to you and send friend requests, what Discord may do with your data
+- **Several accounts**: switch without signing in again
+- Disable or delete the account
+
+### Every day
+
+- **Notifications** with picture and preview; reply or mark as read right there (Android and KDE). On
+  Android also in the background if you turn on “Stay connected in the background” (a foreground
+  service with a permanent notification, no Google services; it uses more battery)
+- **Notification settings** for servers, channels and direct messages: mute for a while or until you
+  turn it back on; all messages, only @mentions or nothing
+- **In the background** on Linux and Windows: icon in the system tray, start with the computer
+- **Quick switcher** (Ctrl+K) and [keyboard shortcuts](#keyboard-shortcuts) for almost everything
+- **Unread markers**, a **“New messages” line** where you stopped reading, mark as read and unread
 - **Tor and proxies**: send all of your account's traffic through Tor or another proxy – see
   [Tor and proxies](#tor-and-proxies)
-- **Customizable**: nine themes or your own colors, a gradient or your own background image,
-  any font (even from a file), eight app icons or your own, custom CSS – see
-  [Customizing](#customizing)
+- **Customizable**: nine themes or your own colors, a gradient or your own background image, any font
+  (even from a file), eight app icons or your own, custom CSS – see [Customizing](#customizing)
 - **17 languages** – see [Languages](#languages)
 - **Phone layout** with back gesture; context menu with a long press
+- **Sign in** through the real Discord login page in an isolated window (captcha, two-factor
+  authentication and passkeys work as usual) or with a token
+
+### Keyboard shortcuts
+
+| | |
+|---|---|
+| **Ctrl+K** | jump to a server, channel or person |
+| **Alt+↑ / ↓**, with **Shift** | previous or next channel, unread channel |
+| **Ctrl+Alt+↑ / ↓** | previous or next server |
+| **Esc**, with **Shift** | mark the channel or the server as read |
+| **Ctrl+F**, **Ctrl+P**, **Ctrl+E** | search, pinned messages, emojis |
+| **Ctrl+Shift+M**, **Ctrl+Shift+D** | mute, deafen |
+
+**Ctrl+/** shows all of them.
 
 ## Languages
 
@@ -132,19 +181,26 @@ easy-to-edit file – see [Translating Rostfrei](docs/TRANSLATING.md). No progra
   system, browser version) – Discord ends sessions that suddenly seem to come from another
   device. Launch and heartbeat IDs are left out.
 - **No Google services**, no Firebase, no third-party libraries in the interface.
-- **Only Discord**: The Rust core only talks to `discord.com` and Discord's gateway servers
-  (`*.discord.gg`; other addresses are refused). Via Content Security Policy, the interface may
-  only load images and videos from Discord's own servers (`cdn.discordapp.com`,
-  `*.discordapp.net`). Images in link previews come through Discord's proxy, never directly
-  from third-party sites. With Tor or a proxy, Rostfrei loads images and videos itself (only
-  from these servers), and the interface cannot reach any server directly. The only other
-  address is `check.torproject.org` – and only when you press “Check connection”.
+- **Only Discord**: The Rust core only talks to `discord.com`, Discord's gateway servers
+  (`*.discord.gg`) and, during calls, its voice servers (`*.discord.media`); other addresses are
+  refused. Via Content Security Policy, the interface may only load images and videos from Discord's
+  own servers (`cdn.discordapp.com`, `*.discordapp.net`). Images in link previews come through
+  Discord's proxy, never directly from third-party sites. With Tor or a proxy, Rostfrei loads images
+  and videos itself (only from these servers), and the interface cannot reach any server directly.
+  There are three exceptions:
+  - Discord takes in **very large files** through a Google storage server. Rostfrei only uses it when
+    `discord.com` doesn't accept a file directly, and it sends neither your token nor your name there.
+  - `api.github.com`, only if you let Rostfrei **look for new versions** (off by default).
+  - `check.torproject.org`, only when you press “Check connection”.
+- **Calls** go directly to Discord's voice servers, never to the other participants – they don't see
+  your IP address. Sound processing and the preview of camera and microphone stay on your device.
 - **Media can be turned off**: With “Load media automatically: off”, images only load when you
   tap them; avatars without a picture are drawn locally.
 - **Links** open in the system browser; for disguised links (`[text](target)`) Rostfrei asks first.
 - **Invisible mode** and “Show when I'm typing” are configurable.
 - **Token**: It is only stored locally – on Linux in
-  `~/.local/share/dev.rostfrei.client/session.json` (file mode `0600`), on Android in the
+  `~/.local/share/dev.rostfrei.client/session.json` (more accounts: `accounts.json`; file mode
+  `0600`), on Android in the
   private app storage (excluded from backups and device transfers), on Windows in
   `%APPDATA%\dev.rostfrei.client`. It is **not additionally encrypted** there; use disk
   encryption (always on with GrapheneOS). After a web sign-in, “Sign out” also ends the session
@@ -155,7 +211,9 @@ easy-to-edit file – see [Translating Rostfrei](docs/TRANSLATING.md). No progra
 Under **Settings → Privacy → Tor & proxy**, Rostfrei sends all traffic of your account through Tor or
 another proxy: messages, the live connection, images and videos, and the sign-in page. The proxy
 also resolves all host names, so no DNS request goes past it. If the proxy is not reachable,
-Rostfrei stays offline – it never falls back to a direct connection.
+Rostfrei stays offline – it never falls back to a direct connection. **Calls** don't work through a
+proxy, because Discord's voice servers only accept direct connections: Rostfrei then refuses to join
+instead of bypassing your proxy.
 
 - **Tor** (port 9050): the Tor service on Linux (`sudo apt install tor`) or Orbot on Android
 - **Tor Browser** (port 9150): Rostfrei uses Tor Browser's connection while it is open
@@ -316,19 +374,25 @@ If you don't want to use the web sign-in:
 The token is as powerful as your password – never share it. A token pasted by hand is only
 deleted locally when you sign out (the browser session stays valid).
 
-## Not included yet
+## Not included
 
-- Joining voice and video calls, screen sharing (you can see who is in a voice channel)
-- Push notifications without a permanent connection (e.g. UnifiedPush)
-- Accepting invite links to group chats and friend invite links
+- Push notifications without a permanent connection (e.g. UnifiedPush) – Discord only offers them to
+  its own app, through Google and Apple
+- Activities (web pages inside Discord), purchases, Nitro, quests and server discovery
+- A GIF search: it goes through a third party
+- Sharing the screen of an Android phone
 - Emoji search in your own language (it uses the English names)
-- Advanced server settings (roles and permissions, emojis, AutoMod, audit log); app activities
-  (web pages inside Discord) and purchases inside apps
+- Adding linked accounts, changing the phone number and signing in with a security key outside the
+  login page
+
+Something doesn't work as it does in the official app? Please
+[open an issue](https://github.com/ynb-apt/rostfrei/issues).
 
 ## Project structure
 
 ```
 crates/rostfrei-core   Discord protocol: REST, gateway (zlib-stream), state, permissions
+crates/rostfrei-voice  Calls: voice servers, encryption (DAVE), Opus, sound devices, noise suppression
 src-tauri              App shell: commands, events, sign-in, storage
 ui                     Interface (HTML/CSS/JavaScript modules, no build step)
 ui/locales             Translations (one JSON file per language)

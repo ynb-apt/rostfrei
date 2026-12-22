@@ -120,14 +120,27 @@ For signed APKs from GitHub Actions, create three repository secrets:
   battery. Swiping Rostfrei away from the recent apps ends the connection.
 - The **back gesture** first closes menus and the open chat; on the start view it sends
   Rostfrei to the background without closing the app.
-- Rostfrei only asks for one permission: **Notifications**. It also declares **Internet** and,
-  for the optional background connection, a foreground service and keeping the processor
-  awake – both are only used while that setting is on. Rostfrei does not start by itself when
-  the phone boots.
+- You can **reply to messages in the notification** or mark them as read, as long as Rostfrei is
+  running.
+- **Permissions**: Rostfrei asks for **Notifications**, for the **Microphone** when you join a call or
+  record a voice message, and for the **Camera** when you turn it on – never before. If you say no,
+  everything else keeps working: without the microphone you can still listen. It also declares
+  Internet, vibration (for incoming calls), sound settings (earpiece, speaker, headphones) and, for
+  calls and the optional background connection, a foreground service and keeping the processor
+  awake. Rostfrei does not start by itself when the phone boots.
+- **Calls** go on while you use other apps. The notification shows the call; mute or hang up there.
+  Sharing your screen isn't possible, because Android's WebView doesn't offer it. Calls ring only
+  while Rostfrei is connected – in the background therefore only with “Stay connected in the
+  background”.
 - Sign-in data and settings are **excluded from backups and device transfers** – so the token
   does not leave the device through Seedvault either. After a restore, simply sign in again.
 - Signing in briefly opens the real Discord page inside the app; at the top right there is
   “✕ Back to Rostfrei” in case you want to cancel.
+- **Saved files** end up in the phone's “Download” folder.
+- **Several accounts**: Rostfrei is connected to one account at a time; you only get notifications for
+  that one.
 - **Tor**: The most reliable way is [Orbot](https://orbot.app)'s VPN mode with Rostfrei selected
   (then choose “Direct” in Rostfrei). Alternatively, keep Orbot running and choose “Tor” under
   **Settings → Privacy → Tor & proxy** – see [Tor and proxies](../README.md#tor-and-proxies).
+  In versions 0.4.0 to 0.9.0, signing in through Tor and the background connection did not work in the
+  ready-made APK; this is fixed in version 1.0.0.

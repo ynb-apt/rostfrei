@@ -107,14 +107,50 @@
           <li>{{chat.notify}}</li>
         </ul>
       </div>
-      <div class="panel muted-panel">
-        <h3>{{notyet.title}}</h3>
-        <ul class="checks later">
-          <li>{{notyet.voice}}</li>
-          <li>{{notyet.push}}</li>
-          <li>{{notyet.settings}}</li>
+      <div class="stack">
+        <div class="panel">
+          <h3>{{manage.title}}</h3>
+          <ul class="checks">
+            <li>{{manage.roles}}</li>
+            <li>{{manage.safety}}</li>
+            <li>{{manage.events}}</li>
+          </ul>
+        </div>
+        <div class="panel">
+          <h3>{{account.title}}</h3>
+          <ul class="checks">
+            <li>{{account.security}}</li>
+            <li>{{account.switch}}</li>
+          </ul>
+        </div>
+        <div class="panel muted-panel">
+          <h3>{{notyet.title}}</h3>
+          <ul class="checks later">
+            <li>{{notyet.push}}</li>
+            <li>{{notyet.extras}}</li>
+            <li>{{notyet.tor}}</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="calls" class="wrap section">
+    <div class="calls" data-reveal>
+      <div>
+        <h2>{{calls.title}}</h2>
+        <p class="section-lead">{{calls.lead}}</p>
+        <ul class="checks">
+          <li>{{calls.video}}</li>
+          <li>{{calls.sound}}</li>
+          <li>{{calls.control}}</li>
+          <li>{{calls.verify}}</li>
         </ul>
       </div>
+      <figure class="window">
+        <div class="window-bar" aria-hidden="true"><i></i><i></i><i></i></div>
+        <img src="{{@root}}img/call-{{@themeshot}}.webp" width="1100" height="690" alt="{{shot.call}}" loading="lazy">
+      </figure>
     </div>
   </section>
 

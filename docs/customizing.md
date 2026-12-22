@@ -26,7 +26,7 @@ same tab.
 
 `.rail` (server bar), `.sidebar` (channels and direct messages), `.chat`, `.chat-head`,
 `.msg` (one message), `.msg-head` (name and time), `.composer-box` (input field),
-`.modal` (dialogs), `.userbar` (bottom left).
+`.modal` (dialogs), `.call` (call with its `.tile`s), `.userbar` (bottom left).
 
 The chosen theme is set as `data-theme` (`dark`, `light`, `amoled`) on the `<html>` element,
 the background as `data-bg` (`gradient` or `image`), and the language as `lang`

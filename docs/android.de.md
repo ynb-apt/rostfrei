@@ -122,16 +122,29 @@ Für signierte APKs aus GitHub Actions drei Repository-Secrets anlegen:
   letzten Apps weg, endet die Verbindung.
 - Die **Zurück-Geste** schließt zuerst Menüs und den geöffneten Chat; auf der Startansicht
   schickt sie Rostfrei in den Hintergrund, ohne die App zu beenden.
-- Rostfrei fragt nur nach einer Berechtigung: **Benachrichtigungen**. Außerdem nutzt es
-  **Internet** und für die freiwillige Hintergrundverbindung einen Vordergrunddienst und das
-  Wachhalten des Prozessors – beides nur, solange diese Einstellung an ist. Rostfrei startet
+- **In der Mitteilung** kannst du direkt antworten oder Nachrichten als gelesen markieren, solange
+  Rostfrei läuft.
+- **Berechtigungen**: Rostfrei fragt nach **Benachrichtigungen**, nach dem **Mikrofon**, wenn du einem
+  Anruf beitrittst oder eine Sprachnachricht aufnimmst, und nach der **Kamera**, wenn du sie
+  einschaltest – nie vorher. Lehnst du ab, geht alles andere weiter: Ohne Mikrofon kannst du
+  trotzdem zuhören. Außerdem nutzt es Internet, Vibration (bei eingehenden Anrufen), die
+  Toneinstellungen (Hörer, Lautsprecher, Kopfhörer) und für Anrufe und die freiwillige
+  Hintergrundverbindung einen Vordergrunddienst und das Wachhalten des Prozessors. Rostfrei startet
   nicht von selbst beim Hochfahren.
+- **Anrufe** laufen weiter, während du andere Apps nutzt. Die Mitteilung zeigt den Anruf; dort kannst
+  du dich stummschalten oder auflegen. Den Bildschirm übertragen geht nicht, weil Androids WebView das
+  nicht anbietet. Klingeln kann es nur, solange Rostfrei verbunden ist – im Hintergrund also nur mit
+  „Im Hintergrund verbunden bleiben“.
 - Anmeldedaten und Einstellungen sind von **Backups und Gerätewechseln ausgenommen** – der
   Token verlässt das Gerät so auch nicht über Seedvault. Nach einer Wiederherstellung einfach
   neu anmelden.
 - Der Anmeldevorgang öffnet die echte Discord-Seite kurz in der App; oben rechts gibt es
   „✕ Zurück zu Rostfrei“, falls du abbrechen möchtest.
+- **Gespeicherte Dateien** landen im Ordner „Download“ des Telefons.
+- **Mehrere Konten**: Verbunden ist immer ein Konto; Mitteilungen bekommst du nur für dieses.
 - **Tor**: Am zuverlässigsten ist der VPN-Modus von [Orbot](https://orbot.app) mit
   ausgewähltem Rostfrei (in Rostfrei dann „Direkt“ wählen). Alternativ lässt du Orbot laufen
   und wählst unter **Einstellungen → Privatsphäre → Tor & Proxy** „Tor“ – siehe
   [Tor und Proxys](../README.de.md#tor-und-proxys).
+  In den Versionen 0.4.0 bis 0.9.0 gingen die Anmeldung über Tor und die Hintergrundverbindung in der
+  fertigen APK nicht; ab Version 1.0.0 ist das behoben.

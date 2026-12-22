@@ -26,7 +26,7 @@ Tippen angewendet und liegt über allen anderen Einstellungen. Bei einem Fehler 
 
 `.rail` (Server-Leiste), `.sidebar` (Kanäle und Direktnachrichten), `.chat`, `.chat-head`,
 `.msg` (eine Nachricht), `.msg-head` (Name und Uhrzeit), `.composer-box` (Eingabefeld),
-`.modal` (Dialoge), `.userbar` (unten links).
+`.modal` (Dialoge), `.call` (Anruf mit seinen `.tile`-Kacheln), `.userbar` (unten links).
 
 Das gewählte Design steht als `data-theme` (`dark`, `light`, `amoled`) am `<html>`-Element,
 der Hintergrund als `data-bg` (`gradient` oder `image`) und die Sprache als `lang`

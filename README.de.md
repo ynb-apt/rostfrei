@@ -27,7 +27,7 @@ Systems – das macht die App klein und den Start schnell.
   <img src="site/img/phone-de.webp" alt="Rostfrei auf dem Handy" width="180">
 </p>
 
-<p align="center"><em>Ansicht mit Beispieldaten aus der Browser-Vorschau.</em></p>
+<p align="center"><em>Ansicht mit Beispieldaten aus der [Browser-Demo](https://ynb-apt.github.io/rostfrei/demo/?lang=de).</em></p>
 
 > [!IMPORTANT]
 > Rostfrei ist ein inoffizieller Client und nicht mit Discord Inc. verbunden. Discords
@@ -44,74 +44,126 @@ dort erfordert ein GitHub-Konto). Oder du baust Rostfrei selbst, siehe unten.
 Android: Wie du prüfst, ob eine APK echt ist, steht in der
 [Android-Anleitung](docs/android.de.md#fertige-apk).
 
-## Was schon geht
+## Funktionen
 
-- **Anmeldung** über die echte Discord-Loginseite in einem abgeschotteten Fenster
-  (Captcha, Zwei-Faktor und Passkeys funktionieren wie gewohnt) oder per Token
-- **Server** mit Kategorien und Berechtigungen, **Direktnachrichten** und Gruppen
-- **Servern beitreten** per Einladungslink – Einladungen im Chat zeigen eine Vorschau – und
-  Server **verlassen**; **Serverregeln** (Mitgliedschaftsprüfung) direkt in Rostfrei
-  akzeptieren; **Gruppenchats** beitreten und **Freundschaftseinladungen** annehmen per Link
-- **Nachrichtenanfragen** von Leuten, mit denen du nicht befreundet bist: lesen, annehmen oder
-  ablehnen (möglicher Spam ist markiert)
-- **Server-Ordner**: anlegen, umbenennen und einfärben, Server per Drag & Drop oder über das
-  Menü umsortieren
-- Nachrichten **lesen, senden, antworten, bearbeiten, löschen**
-- **Dateien anhängen** (zusammen bis 10 MB) – per Knopf, Einfügen (Strg+V) oder Drag & Drop;
-  als **Spoiler** markieren und Bildern eine **Beschreibung** (Alt-Text) geben
-- **Discord-Markdown**: fett, kursiv, unterstrichen, durchgestrichen, Code, Codeblöcke,
-  Zitate, Spoiler, Überschriften, Listen, Zeitstempel, Erwähnungen, Server-Emojis
-- **Reaktionen** mit Emoji-Auswahl (Suche, zuletzt benutzt, Server-Emojis, Hautfarben) –
-  Rechtsklick auf eine Reaktion zeigt, **wer reagiert hat** –, Antworten, Link-Vorschauen; Nachrichten an bis zu fünf Stellen **weiterleiten** und
-  **Sticker senden**
-- **Umfragen**: erstellen (2 bis 10 Antworten, Dauer, Mehrfachauswahl), abstimmen, Stimme
-  zurückziehen, Ergebnisse ansehen
-- **Suche** in einem Kanal, einer Direktnachricht oder dem ganzen Server – und direkt zum
-  Treffer springen
-- **Angeheftete Nachrichten**: ansehen, anheften und lösen
-- **Profile** mit Info, Rollen und gemeinsamen Servern – von dort eine Direktnachricht starten
-  und dir eine private **Notiz** zu jemandem machen
-- **Freunde**: sehen, wer online ist und was gerade gespielt oder gehört wird;
-  Freundschaftsanfragen annehmen, ablehnen, zurückziehen und senden; Spitznamen für Freunde;
-  Leute entfernen, blockieren und Blockierungen aufheben
-- **Gruppenchats**: erstellen, umbenennen, Leute hinzufügen und entfernen, verlassen
-- **Dein Profil**: Anzeigename, Profilbild, Pronomen und „Über mich“; dein Spitzname auf
-  jedem Server
-- **Mitgliederliste** neben dem Chat, nach Rollen und Online-Status sortiert – auf dem Handy
-  als eigene Seite
-- **Threads und Foren**: Threads öffnen, beitreten und verlassen, einen Thread zu einer
-  Nachricht starten, aktive und archivierte Threads durchsuchen, Forenbeiträge mit Tags lesen
-  und neue schreiben
-- **Apps und Bots**: Slash-Befehle mit Optionen und Vorschlägen der App, Knöpfe, Auswahlmenüs
-  und Formulare in Bot-Nachrichten, die neueren Bot-Nachrichten, Nachrichtenbefehle im
-  Kontextmenü und Antworten, die nur du sehen kannst
+### Schreiben und lesen
+
+- Nachrichten **lesen, senden, beantworten, bearbeiten und löschen**; beim Antworten wählst du, ob die
+  andere Person benachrichtigt wird, mit `@silent` sendest du lautlos, Link-Vorschauen lassen sich
+  entfernen; zu langen Text kannst du als Datei senden
+- **Sprachnachrichten**: aufnehmen, erst anhören, dann senden – und auf Wunsch schneller abspielen
+- **Dateien anhängen** per Knopf, Einfügen (Strg+V) oder Drag & Drop: je bis 10 MB oder so viel, wie
+  dein Konto oder der Server erlaubt (bis 500 MB). Als **Spoiler** markieren und Bildern eine
+  **Beschreibung** (Alt-Text) geben
+- **Bilder, Videos und Musik** direkt in Rostfrei: Betrachter mit Zoom, Player mit wählbarer
+  Geschwindigkeit, Dateien in den Downloads **speichern**
+- **Discord-Markdown** mit farbigem Code, Zitaten, Spoilern, Überschriften, Listen, Zeitstempeln,
+  Erwähnungen und Server-Emojis; Strg+B, Strg+I und Strg+U beim Schreiben; **Rechtschreibprüfung**
+- **Reaktionen** mit Emoji-Auswahl (Suche, zuletzt benutzt, Server-Emojis, Hautfarben) und Liste,
+  **wer reagiert hat**; **Sticker**; Nachrichten an bis zu fünf Stellen **weiterleiten**
+- **Umfragen**: erstellen, abstimmen, Stimme zurückziehen, Ergebnisse ansehen
+- **Suche** in einem Kanal, einer Unterhaltung oder dem ganzen Server – mit Filtern für Personen,
+  Kanal, Datum und Inhalt – und direkt zum Treffer springen
+- **Posteingang**: alle Erwähnungen, alle ungelesenen Kanäle und die Nachrichten, die du dir
+  **gemerkt** hast
+- **Threads und Foren**: öffnen, folgen, starten, bearbeiten und schließen; Forenbeiträge mit Tags,
+  Suche und Sortierung; **Ankündigungskanälen folgen** und eigene Ankündigungen veröffentlichen
+- **Apps und Bots**: Slash-Befehle mit Vorschlägen der App, Knöpfe, Auswahlmenüs, Formulare,
+  Nachrichtenbefehle und Antworten, die nur du siehst
 - **Vorschläge beim Tippen** für `@` Mitglieder, `#` Kanäle, `:` Emojis und `/` Befehle
-- **Dein Status**: online, abwesend, bitte nicht stören oder unsichtbar – dazu ein
-  **Status-Text** mit Emoji, der sich auf Wunsch nach einer Weile von selbst löscht
-- **Schnellwechsler** (Strg+K oder der Such-Knopf): mit ein paar Buchstaben zu jedem Server,
-  Kanal oder jeder Direktnachricht springen
-- **Ungelesen-Markierungen** und Erwähnungszähler; eine Linie **„Neue Nachrichten“** dort, wo du
-  aufgehört hast, samt Sprung dorthin; **als gelesen** und **als ungelesen markieren** (auch per
-  Alt+Klick); alle **Erwähnungen** serverübergreifend an einem Ort
-- **Benachrichtigungen einstellen** für Server, Kanäle und Direktnachrichten: für eine Weile
-  oder bis auf Weiteres stummschalten; alle Nachrichten, nur @Erwähnungen oder nichts;
-  @everyone und Rollen-Erwähnungen ignorieren
-- **Moderation** mit den passenden Rechten: rauswerfen, bannen, Timeout, Spitznamen und
-  Rollen; Bannliste ansehen, durchsuchen und Leute entbannen; Kanäle erstellen, bearbeiten und löschen; Server umbenennen und das Icon ändern;
-  Einladungslinks erstellen
-- **Sprachkanäle**: sehen, wer drin ist (stumm, taub, überträgt) – einem Anruf beitreten geht
-  noch nicht
-- Anzeige, wer gerade tippt – dein eigenes Tippen wird standardmäßig **nicht** gesendet
-- **Benachrichtigungen** bei Erwähnungen und Direktnachrichten – unter Android auch im
-  Hintergrund, wenn du „Im Hintergrund verbunden bleiben“ einschaltest (ein Vordergrunddienst
-  mit dauerhafter Mitteilung, ohne Google-Dienste; braucht mehr Akku)
-- **Tor und Proxys**: den gesamten Verkehr deines Kontos über Tor oder einen anderen Proxy
-  leiten – siehe [Tor und Proxys](#tor-und-proxys)
-- **Anpassbar**: neun Designs oder eigene Farben, Farbverlauf oder eigenes Hintergrundbild,
-  Schriftart (auch aus Datei), acht App-Icons oder ein eigenes, eigenes CSS – siehe
-  [Anpassen](#anpassen)
+
+### Anrufe
+
+<p align="center">
+  <img src="site/img/call-de.webp" alt="Ein Anruf in Rostfrei mit übertragenem Bildschirm" width="640">
+</p>
+
+- **Sprachkanäle, Bühnen und Anrufe** in Direktnachrichten und Gruppen – eingehende Anrufe klingeln
+- **Kamera** und **Bildschirmübertragung**, auf Wunsch mit Ton (unter Linux von einem Programm deiner
+  Wahl, unter Windows vom ganzen System); Übertragungen anderer ansehen, auch im Vollbild
+- **Ende-zu-Ende-verschlüsselt** mit Discords DAVE-Protokoll; per Codevergleich lässt es sich prüfen
+- **Klarer Ton**: Rauschunterdrückung, Echounterdrückung und automatische Lautstärke laufen
+  vollständig auf deinem Gerät
+- **Wie du es magst**: Lautstärke für jede Person, Push-to-Talk (auf Wunsch in jedem Fenster),
+  Mikrofontest, Geräteauswahl, Soundboard
+- Unter **Android** läuft der Anruf weiter, wenn du die App verlässt; zwischen Hörer, Lautsprecher und
+  Kopfhörern kannst du wechseln
+- **Moderation** im Anruf: stummschalten, Ton ausschalten, verschieben, trennen, auf Bühnen zum
+  Sprechen einladen
+
+Anrufe brauchen eine direkte Verbindung und gehen deshalb nicht über
+[Tor oder einen Proxy](#tor-und-proxys). Den Bildschirm eines Android-Handys kannst du nicht
+übertragen: Androids WebView bietet das nicht an.
+
+### Leute und Server
+
+- **Server** mit Kategorien und Berechtigungen, **Ordnern**, Events, den Fragen zur Begrüßung („Kanäle &
+  Rollen“) und **Serverregeln**; per Einladungslink beitreten oder einen **eigenen Server erstellen**,
+  auch aus einer Vorlage
+- **Direktnachrichten**, **Gruppenchats** (Name, Bild, Mitglieder) und **Nachrichtenanfragen** (möglicher
+  Spam ist markiert)
+- **Freunde**: sehen, wer online ist und was gerade gespielt oder gehört wird; Anfragen, Spitznamen,
+  Einladungslinks; Leute **ignorieren** oder **blockieren**
+- **Profile** mit Info, Rollen, verknüpften Konten, gemeinsamen Freunden und Servern – und einer
+  privaten **Notiz**
+- **Mitgliederliste** nach Rollen und Online-Status
+- **Dein Status** mit **Status-Text**, der sich auf Wunsch nach einer Weile von selbst löscht
+- Nachrichten, Profile, Server und Events an Discord **melden**
+
+### Einen Server verwalten
+
+Mit den passenden Rechten geht alles Wichtige ohne die offizielle App:
+
+- **Servereinstellungen**: Name, Icon, Sicherheit, Verifizierungsstufe, Community-Funktionen, Vorlage,
+  Eigentum – und Server löschen
+- **Rollen und Rechte**, auch für einzelne Kanäle und Personen; **Kanäle** anlegen, sortieren und
+  duplizieren
+- **Mitglieder**: rauswerfen, bannen, Timeout, Spitznamen, Rollen, Inaktive entfernen; Bannliste mit
+  Suche
+- **Emojis, Sticker und Sounds**, **AutoMod**, **Audit-Log**, **Events**, **Einladungen**, **Webhooks** und
+  verbundene Bots
+
+### Dein Konto
+
+- **Benutzername, Passwort und E-Mail** ändern, dazu dein Profil und deinen Spitznamen auf jedem Server
+- **Zwei-Faktor-Authentifizierung** mit QR-Code und Backup-Codes; sehen, wo dein Konto **angemeldet** ist,
+  und andere Geräte abmelden
+- Wer dir schreiben und Freundschaftsanfragen schicken darf, was Discord mit deinen Daten machen darf
+- **Mehrere Konten**: wechseln, ohne dich neu anzumelden
+- Konto deaktivieren oder löschen
+
+### Im Alltag
+
+- **Benachrichtigungen** mit Bild und Vorschau; dort direkt antworten oder als gelesen markieren (Android
+  und KDE). Unter Android auch im Hintergrund, wenn du „Im Hintergrund verbunden bleiben“ einschaltest
+  (ein Vordergrunddienst mit dauerhafter Mitteilung, ohne Google-Dienste; braucht mehr Akku)
+- **Benachrichtigungen einstellen** für Server, Kanäle und Direktnachrichten: für eine Weile oder bis auf
+  Weiteres stummschalten; alle Nachrichten, nur @Erwähnungen oder nichts
+- **Im Hintergrund** unter Linux und Windows: Symbol in der Leiste neben der Uhr, Start mit dem Computer
+- **Schnellwechsler** (Strg+K) und [Tastenkürzel](#tastenkürzel) für fast alles
+- **Ungelesen-Markierungen**, eine Linie **„Neue Nachrichten“** dort, wo du aufgehört hast, als gelesen und
+  als ungelesen markieren
+- **Tor und Proxys**: den gesamten Verkehr deines Kontos über Tor oder einen anderen Proxy leiten – siehe
+  [Tor und Proxys](#tor-und-proxys)
+- **Anpassbar**: neun Designs oder eigene Farben, Farbverlauf oder eigenes Hintergrundbild, Schriftart
+  (auch aus Datei), acht App-Icons oder ein eigenes, eigenes CSS – siehe [Anpassen](#anpassen)
 - **17 Sprachen** – siehe [Sprachen](#sprachen)
 - **Handy-Ansicht** mit Zurück-Geste; Kontextmenü per langem Drücken
+- **Anmeldung** über die echte Discord-Loginseite in einem abgeschotteten Fenster (Captcha, Zwei-Faktor
+  und Passkeys funktionieren wie gewohnt) oder per Token
+
+### Tastenkürzel
+
+| | |
+|---|---|
+| **Strg+K** | zu einem Server, Kanal oder einer Person springen |
+| **Alt+↑ / ↓**, mit **Umschalt** | voriger oder nächster Kanal, ungelesener Kanal |
+| **Strg+Alt+↑ / ↓** | voriger oder nächster Server |
+| **Esc**, mit **Umschalt** | Kanal oder Server als gelesen markieren |
+| **Strg+F**, **Strg+P**, **Strg+E** | Suche, angeheftete Nachrichten, Emojis |
+| **Strg+Umschalt+M**, **Strg+Umschalt+D** | stummschalten, Ton aus |
+
+**Strg+/** zeigt alle.
 
 ## Sprachen
 
@@ -140,21 +192,27 @@ Programmierkenntnisse brauchst du dafür nicht.
   hat (User-Agent, Betriebssystem, Browser-Version) – Discord beendet Sitzungen, die plötzlich
   von einem anderen Gerät zu kommen scheinen. Launch- und Heartbeat-IDs bleiben weg.
 - **Keine Google-Dienste**, kein Firebase, keine Drittanbieter-Bibliotheken in der Oberfläche.
-- **Nur Discord**: Der Rust-Kern spricht ausschließlich mit `discord.com` und Discords
-  Gateway-Servern (`*.discord.gg`, andere Adressen werden abgelehnt). Die Oberfläche darf per
-  Content-Security-Policy nur Bilder und Videos von Discords eigenen Servern laden
-  (`cdn.discordapp.com`, `*.discordapp.net`). Bilder aus Link-Vorschauen kommen über Discords
-  Proxy, nie direkt von fremden Seiten. Mit Tor oder Proxy lädt Rostfrei Bilder und Videos
-  selbst (ebenfalls nur von diesen Servern), und die Oberfläche erreicht keinen Server mehr
-  direkt. Die einzige weitere Adresse ist `check.torproject.org` – und nur, wenn du
-  „Verbindung prüfen“ antippst.
+- **Nur Discord**: Der Rust-Kern spricht nur mit `discord.com`, Discords Gateway-Servern
+  (`*.discord.gg`) und bei Anrufen mit den Sprachservern (`*.discord.media`); andere Adressen werden
+  abgelehnt. Die Oberfläche darf per Content-Security-Policy nur Bilder und Videos von Discords
+  eigenen Servern laden (`cdn.discordapp.com`, `*.discordapp.net`). Bilder aus Link-Vorschauen
+  kommen über Discords Proxy, nie direkt von fremden Seiten. Mit Tor oder Proxy lädt Rostfrei Bilder
+  und Videos selbst (ebenfalls nur von diesen Servern), und die Oberfläche erreicht keinen Server
+  mehr direkt. Es gibt drei Ausnahmen:
+  - **Sehr große Dateien** nimmt Discord über einen Google-Speicherserver an. Rostfrei nutzt ihn nur,
+    wenn `discord.com` eine Datei nicht direkt annimmt, und schickt dorthin weder Token noch Namen.
+  - `api.github.com`, nur wenn du Rostfrei **nach neuen Versionen sehen** lässt (standardmäßig aus).
+  - `check.torproject.org`, nur wenn du „Verbindung prüfen“ antippst.
+- **Anrufe** gehen direkt zu Discords Sprachservern, nie zu den anderen Teilnehmern – die sehen deine
+  IP-Adresse nicht. Tonverarbeitung und die Vorschau von Kamera und Mikrofon bleiben auf deinem Gerät.
 - **Medien abschaltbar**: Mit „Medien automatisch laden: aus“ werden Bilder erst nach Antippen
   geladen; Avatare ohne Bild zeichnet Rostfrei lokal.
 - **Links** öffnen im System-Browser; bei verschleierten Links (`[Text](Ziel)`) fragt
   Rostfrei vorher nach.
 - **Unsichtbar-Modus** und „Tippen anzeigen“ sind einstellbar.
 - **Token**: Er wird nur lokal gespeichert – unter Linux in
-  `~/.local/share/dev.rostfrei.client/session.json` (Dateirechte `0600`), unter Android im
+  `~/.local/share/dev.rostfrei.client/session.json` (weitere Konten: `accounts.json`; Dateirechte
+  `0600`), unter Android im
   privaten App-Speicher (von Backups und Gerätewechseln ausgenommen), unter Windows in
   `%APPDATA%\dev.rostfrei.client`. Er ist dort **nicht zusätzlich verschlüsselt**; nutze
   Festplattenverschlüsselung (bei GrapheneOS ohnehin aktiv). Bei der Web-Anmeldung meldet
@@ -166,7 +224,8 @@ Unter **Einstellungen → Privatsphäre → Tor & Proxy** leitet Rostfrei den ge
 Tor oder einen anderen Proxy: Nachrichten, die Live-Verbindung, Bilder und Videos und die
 Loginseite. Auch alle Hostnamen löst der Proxy auf, es geht also keine DNS-Anfrage an ihm
 vorbei. Ist der Proxy nicht erreichbar, bleibt Rostfrei offline – es weicht nie auf eine direkte
-Verbindung aus.
+Verbindung aus. **Anrufe** gehen nicht über einen Proxy, weil Discords Sprachserver nur direkte
+Verbindungen annehmen: Rostfrei tritt dann gar nicht erst bei, statt deinen Proxy zu umgehen.
 
 - **Tor** (Port 9050): der Tor-Dienst unter Linux (`sudo apt install tor`) oder Orbot unter
   Android
@@ -329,20 +388,25 @@ Falls du die Web-Anmeldung nicht nutzen möchtest:
 Der Token ist so mächtig wie dein Passwort – gib ihn niemals weiter. Ein von Hand
 eingefügter Token wird beim Abmelden nur lokal gelöscht (die Browser-Sitzung bleibt gültig).
 
-## Noch nicht enthalten
+## Nicht enthalten
 
-- Sprach- und Videoanrufen beitreten, Bildschirmübertragung (wer in einem Sprachkanal ist,
-  siehst du)
-- Push-Benachrichtigungen ohne dauerhafte Verbindung (z. B. UnifiedPush)
-- Einladungslinks zu Gruppenchats und Freundschafts-Einladungslinks annehmen
+- Push-Benachrichtigungen ohne dauerhafte Verbindung (z. B. UnifiedPush) – die gibt es bei Discord nur
+  für die eigene App, über Google und Apple
+- Aktivitäten (Webseiten innerhalb von Discord), Käufe, Nitro, Quests und die Server-Entdeckung
+- Eine GIF-Suche: Sie läuft über einen Drittanbieter
+- Den Bildschirm eines Android-Handys übertragen
 - Emoji-Suche in deiner Sprache (sie nutzt die englischen Namen)
-- Erweiterte Server-Einstellungen (Rollen und Berechtigungen, Emojis, AutoMod,
-  Audit-Log); App-Aktivitäten (Webseiten innerhalb von Discord) und Käufe in Apps
+- Verknüpfte Konten hinzufügen, die Telefonnummer ändern und Bestätigungen per Sicherheitsschlüssel
+  außerhalb der Loginseite
+
+Etwas geht nicht so wie in der offiziellen App? Dann
+[mach gern ein Issue auf](https://github.com/ynb-apt/rostfrei/issues).
 
 ## Aufbau
 
 ```
 crates/rostfrei-core   Discord-Protokoll: REST, Gateway (zlib-stream), Zustand, Rechte
+crates/rostfrei-voice  Anrufe: Sprachserver, Verschlüsselung (DAVE), Opus, Tongeräte, Rauschunterdrückung
 src-tauri              App-Hülle: Befehle, Ereignisse, Anmeldung, Speicher
 ui                     Oberfläche (HTML/CSS/JavaScript-Module, kein Build-Schritt)
 ui/locales             Übersetzungen (eine JSON-Datei pro Sprache)
