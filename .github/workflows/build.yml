@@ -37,6 +37,10 @@ jobs:
     needs: test
     # Ältere Basis = Pakete laufen auf mehr Distributionen
     runs-on: ubuntu-22.04
+    env:
+      SYSLIB: /usr/lib/x86_64-linux-gnu
+      # Muss zum Dienst des Systems passen, also nicht mitbringen
+      LINUXDEPLOY_EXCLUDED_LIBRARIES: libpipewire-0.3.so.0
     steps:
       - uses: actions/checkout@v5
       - name: Systempakete
@@ -47,7 +51,30 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Tauri-CLI
         run: cargo install tauri-cli --version "^2" --locked
-      - run: cargo tauri build --bundles deb,appimage
+      # Das AppImage bringt mit, was WebKit für Ton, Video, Kamera und Bildschirm nachlädt
+      - name: Medien für das AppImage
+        run: |
+          sudo apt-get install -y patchelf gstreamer1.0-plugins-{base,good,bad} gstreamer1.0-{gl,alsa,pipewire}
+          mkdir "$RUNNER_TEMP/gst"
+          for name in coreelements app playback typefindfunctions pbtypes autodetect \
+            audioconvert audioresample audiorate audiomixer audiofx volume level interleave \
+            videoconvert videoscale videorate videofilter deinterlace opengl \
+            pulseaudio alsa pipewire video4linux2 audiotestsrc videotestsrc \
+            ogg isomp4 matroska wavparse id3demux apetag icydemux subparse \
+            audioparsers opusparse videoparsersbad codecalpha \
+            opus vorbis flac mpg123 faad vpx openh264 aom jpeg; do
+            cp "$SYSLIB/gstreamer-1.0/libgst$name.so" "$RUNNER_TEMP/gst"
+          done
+          echo "GSTREAMER_PLUGINS_DIR=$RUNNER_TEMP/gst" >> "$GITHUB_ENV"
+      # … und die Rechtschreibprüfung. Ihren Ordner sucht sie sonst im System, wo eine
+      # andere Version liegt; „/usr“ wird wie bei WebKit zu „././“, also dem AppImage.
+      - name: Rechtschreibprüfung für das AppImage
+        run: |
+          sudo LC_ALL=C sed -i "s#$SYSLIB/enchant-2#././${SYSLIB#/usr}/enchant-2#" "$SYSLIB"/libenchant-2.so.2.*
+          grep -qF "././${SYSLIB#/usr}/enchant-2" "$SYSLIB/libenchant-2.so.2"
+          module="$SYSLIB/enchant-2/enchant_hunspell.so"
+          jq -n --arg m "$module" '{bundle: {linux: {appimage: {files: {($m): $m}}}}}' > "$RUNNER_TEMP/appimage.json"
+      - run: cargo tauri build --bundles deb,appimage --config "$RUNNER_TEMP/appimage.json"
       - uses: actions/upload-artifact@v4
         with:
           name: rostfrei-linux

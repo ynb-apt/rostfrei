@@ -8,6 +8,7 @@ use std::sync::OnceLock;
 use std::time::Duration;
 use std::{env, fs, io};
 
+use gtk::gdk::prelude::DisplayExtManual;
 use gtk::prelude::{GtkWindowExt, WidgetExt};
 use ksni::menu::StandardItem;
 use ksni::{Category, MenuItem, ToolTip, TrayMethods};
@@ -78,6 +79,10 @@ pub fn raise(window: &WebviewWindow, token: Option<String>) {
     let target = window.clone();
     let done = window.run_on_main_thread(move || {
         let Ok(window) = target.gtk_window() else { return };
+        if !window.is_active() && ignores_tokens(&WidgetExt::display(&window)) {
+            // Neu geöffnet kommt es auch so nach vorn
+            window.hide();
+        }
         if let Some(token) = token {
             window.set_startup_id(&token);
         }
@@ -89,6 +94,12 @@ pub fn raise(window: &WebviewWindow, token: Option<String>) {
     if let Err(e) = done {
         log::warn!("Fenster nicht gezeigt: {e}");
     }
+}
+
+/// GTK vor 3.24.35 (Ubuntu 22.04, AppImage) versteht das Token nur unter GNOME.
+fn ignores_tokens(display: &gtk::gdk::Display) -> bool {
+    let gnome = env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d.contains("GNOME"));
+    display.backend().is_wayland() && !gnome && gtk::check_version(3, 24, 35).is_some()
 }
 
 // --------------------------------------------------------------- Symbol

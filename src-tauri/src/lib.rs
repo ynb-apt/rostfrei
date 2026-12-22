@@ -36,6 +36,8 @@ use state::AppState;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_os = "linux")]
+    desktop::appimage::prepare();
     // Läuft Rostfrei schon, zeigt es jetzt sein Fenster – hier gibt es nichts mehr zu tun
     #[cfg(target_os = "linux")]
     if !desktop::claim() {

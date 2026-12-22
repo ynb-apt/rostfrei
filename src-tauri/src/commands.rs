@@ -455,6 +455,10 @@ pub fn open_external(app: AppHandle, url: String) -> CmdResult<()> {
 }
 
 pub fn open_in_browser(app: &AppHandle, url: &str) {
+    #[cfg(target_os = "linux")]
+    if crate::desktop::appimage::open(url) {
+        return;
+    }
     if let Err(e) = app.opener().open_url(url, None::<&str>) {
         log::warn!("Link konnte nicht geöffnet werden: {e}");
     }

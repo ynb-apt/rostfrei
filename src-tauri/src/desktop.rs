@@ -14,6 +14,8 @@ use tokio::sync::Notify;
 use crate::state::{lock, AppState, Settings};
 
 #[cfg(target_os = "linux")]
+pub mod appimage;
+#[cfg(target_os = "linux")]
 #[path = "desktop/linux.rs"]
 mod system;
 #[cfg(not(target_os = "linux"))]

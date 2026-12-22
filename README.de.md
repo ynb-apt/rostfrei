@@ -275,7 +275,9 @@ Das Paket liegt danach unter `target/release/bundle/deb/`. Installieren:
 sudo apt install ./target/release/bundle/deb/Rostfrei_1.0.0_amd64.deb
 ```
 
-Zum Entwickeln mit Neuladen: `cargo tauri dev`. Weitere Formate: `--bundles appimage,rpm`.
+Zum Entwickeln mit Neuladen: `cargo tauri dev`. Weitere Formate: `--bundles appimage,rpm`. Ein
+AppImage nimmt zusätzlich mit, was es für Ton und Video braucht; siehe die Schritte für Linux in
+[build.yml](.github/workflows/build.yml).
 
 ### Windows
 
