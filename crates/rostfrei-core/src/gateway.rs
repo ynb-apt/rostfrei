@@ -16,7 +16,7 @@ use tokio_tungstenite::tungstenite::{self, Message};
 
 use crate::i18n::{tr, trf};
 use crate::proxy::Proxy;
-use crate::ClientInfo;
+use crate::{testserver, ClientInfo};
 
 pub const GATEWAY_URL: &str = "wss://gateway.discord.gg";
 const GATEWAY_QUERY: &str = "/?v=9&encoding=json&compress=zlib-stream";
@@ -24,8 +24,9 @@ const GATEWAY_QUERY: &str = "/?v=9&encoding=json&compress=zlib-stream";
 /// Gateway-Fähigkeiten. Bewusst ohne „passive guilds“, damit für alle Server
 /// vollständige MESSAGE_CREATE-Events kommen, und ohne Protobuf-Einstellungen.
 ///  1 = LAZY_USER_NOTES, 4 = VERSIONED_READ_STATES,
-///  8 = VERSIONED_USER_GUILD_SETTINGS, 16 = DEDUPE_USER_OBJECTS
-pub const CAPABILITIES: u64 = 1 | 4 | 8 | 16;
+///  8 = VERSIONED_USER_GUILD_SETTINGS, 16 = DEDUPE_USER_OBJECTS,
+///  4096 = AUTO_CALL_CONNECT (laufende Anrufe kommen nach dem Verbinden von selbst)
+pub const CAPABILITIES: u64 = 1 | 4 | 8 | 16 | 4096;
 
 #[derive(Debug, Clone)]
 pub struct IdentifyOptions {
@@ -115,6 +116,39 @@ impl GatewayHandle {
             "op": 37,
             "d": { "subscriptions": { guild_id: { "typing": true, "threads": true, "activities": false } } }
         }));
+    }
+
+    /// Sprachkanal oder Anruf betreten, wechseln oder (ohne Kanal) verlassen (Opcode 4).
+    /// `flags: 0` lehnt Mitschnitte („Clips“) der eigenen Stimme durch andere ab.
+    pub fn voice_state(&self, guild_id: Option<&str>, channel_id: Option<&str>, mute: bool, deaf: bool, video: bool) {
+        self.send(json!({
+            "op": 4,
+            "d": { "guild_id": guild_id, "channel_id": channel_id, "self_mute": mute, "self_deaf": deaf, "self_video": video, "flags": 0 }
+        }));
+    }
+
+    /// Status-Texte und Startzeiten der Sprachkanäle eines Servers anfragen (Opcode 43).
+    pub fn request_channel_info(&self, guild_id: &str) {
+        self.send(json!({ "op": 43, "d": { "guild_id": guild_id, "fields": ["status", "voice_start_time"] } }));
+    }
+
+    /// Eigene Übertragung starten (Opcode 18).
+    pub fn stream_create(&self, guild_id: Option<&str>, channel_id: &str) {
+        let kind = if guild_id.is_some() { "guild" } else { "call" };
+        self.send(json!({
+            "op": 18,
+            "d": { "type": kind, "guild_id": guild_id, "channel_id": channel_id, "preferred_region": null }
+        }));
+    }
+
+    /// Übertragung ansehen (Opcode 20) bzw. beenden – die eigene oder das Zusehen (Opcode 19).
+    pub fn stream_watch(&self, stream_key: &str, watch: bool) {
+        self.send(json!({ "op": if watch { 20 } else { 19 }, "d": { "stream_key": stream_key } }));
+    }
+
+    /// Eigene Übertragung anhalten oder fortsetzen (Opcode 22).
+    pub fn stream_paused(&self, stream_key: &str, paused: bool) {
+        self.send(json!({ "op": 22, "d": { "stream_key": stream_key, "paused": paused } }));
     }
 
     /// Mitgliederliste eines Kanals abonnieren: Bereiche à 100 Einträge, z. B.
@@ -289,10 +323,10 @@ impl Gateway {
     }
 
     async fn connect_once(&mut self, resume: &mut Option<Resume>, seq: &mut Option<u64>) -> Outcome {
-        let base = resume
-            .as_ref()
-            .map(|r| r.url.clone())
-            .unwrap_or_else(|| GATEWAY_URL.to_string());
+        let base = match testserver::addresses() {
+            Some((_, gateway)) => gateway.to_string(),
+            None => resume.as_ref().map_or_else(|| GATEWAY_URL.to_string(), |r| r.url.clone()),
+        };
         let url = format!("{}{}", base.trim_end_matches('/'), GATEWAY_QUERY);
 
         let mut request = match url.into_client_request() {

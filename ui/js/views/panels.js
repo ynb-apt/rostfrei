@@ -1,14 +1,11 @@
-// Angepinnte Nachrichten und Nachrichtensuche.
+// Angepinnte Nachrichten.
 
 import { h } from '../util.js';
 import { icon } from '../icons.js';
-import { popover, modal, toast } from './overlay.js';
+import { popover, toast } from './overlay.js';
 import { renderPreview } from './messages.js';
-import { store } from '../store.js';
 import { api, errorText } from '../api.js';
-import { t, tn } from '../i18n.js';
-
-const SEARCH_PAGE = 25;
+import { t } from '../i18n.js';
 
 // ---------------------------------------------------------------- Angepinnt
 
@@ -68,107 +65,6 @@ export function showPins({ channel, anchor, onJump, canPin, onUnpin }) {
 
   reload();
   return { close, reload, channelId: channel.id, isOpen: () => el.isConnected };
-}
-
-// ------------------------------------------------------------------- Suche
-
-/**
- * Suche in einem Server (optional nur im aktuellen Kanal) oder einer Direktnachricht.
- * onJump(m) springt zur Nachricht (auch in einem anderen Kanal).
- */
-export function showSearch({ channel, onJump }) {
-  const guild = channel.isDm ? null : store.guild(channel.guildId);
-  const input = h('input.field', {
-    type: 'search', placeholder: t('search.placeholder'), 'aria-label': t('search.placeholder'),
-    maxlength: '512', enterkeyhint: 'search', autocomplete: 'off',
-  });
-  const scope = guild ? h('select.field.search-scope', { 'aria-label': t('search.scope') },
-    h('option', { value: 'guild', text: t('search.wholeServer', { name: guild.name }) }),
-    h('option', { value: 'channel', text: `#${channel.name}` })) : null;
-  const status = h('div.search-status', { role: 'status' });
-  const results = h('div.panel-list.search-results');
-  const more = h('button.btn.block', { type: 'button', hidden: true, text: t('search.more'), onClick: () => run(false) });
-
-  let offset = 0;
-  let total = 0;
-  let query = '';
-  let busy = false;
-  let retries = 0;
-  let timer = null;
-  let closed = false;
-
-  const dialog = modal({
-    title: guild ? t('search.titleServer', { name: guild.name }) : t('search.titleDm', { name: channel.name }),
-    wide: true,
-    onClose: () => { closed = true; clearTimeout(timer); },
-    body: () => h('div.search', null,
-      h('form.search-form', { onSubmit: (e) => { e.preventDefault(); run(true); } },
-        h('div.search-row', null, input, h('button.btn.primary', { type: 'submit' }, icon('search'), t('search.go'))),
-        scope),
-      status, results, more),
-  });
-  dialog.card.classList.add('search-modal');
-  setTimeout(() => input.focus(), 30);
-
-  const channelName = (id) => {
-    if (!guild || id === channel.id) return null;
-    const c = store.channel(id);
-    return c ? c.name : null;
-  };
-
-  async function run(fresh) {
-    if (busy) return;
-    if (fresh) {
-      query = input.value.trim();
-      offset = 0;
-      retries = 0;
-      clearTimeout(timer);
-    }
-    if (!query) {
-      status.textContent = t('search.enterTerm');
-      return;
-    }
-    busy = true;
-    more.disabled = true;
-    if (fresh) {
-      results.replaceChildren();
-      status.replaceChildren(h('span.spinner'));
-    }
-    let res;
-    try {
-      const target = guild
-        ? { guildId: guild.id, channelId: scope && scope.value === 'channel' ? channel.id : null }
-        : { channelId: channel.id };
-      res = await api.searchMessages(target, query, null, offset);
-    } catch (err) {
-      busy = false;
-      more.disabled = false;
-      status.textContent = t('search.failed', { error: errorText(err) });
-      return;
-    }
-    busy = false;
-    more.disabled = false;
-    if (closed) return;
-    if (res.indexing) {
-      // Discord baut den Index für diesen Server/Chat erst auf: kurz warten und erneut fragen
-      status.textContent = t('search.indexing');
-      if (retries++ < 5) timer = setTimeout(() => run(false), Math.round((res.retry_after || 2) * 1000));
-      return;
-    }
-    total = res.total || 0;
-    for (const m of res.messages || []) {
-      results.append(renderPreview(m, {
-        guildId: guild ? guild.id : null,
-        channelLabel: channelName(m.channel_id),
-        onJump: (msg) => { dialog.close(); onJump(msg); },
-      }));
-    }
-    offset += SEARCH_PAGE;
-    status.textContent = total ? tn('search.count', total) : t('search.none');
-    more.hidden = !(total > offset && (res.messages || []).length);
-  }
-
-  return dialog;
 }
 
 /** Hinweis, wenn ein Sprung nicht klappt. */

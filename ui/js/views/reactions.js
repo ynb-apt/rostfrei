@@ -1,7 +1,9 @@
-// „Wer hat reagiert“: Liste der Reagierenden je Emoji.
+// „Wer hat reagiert“: Liste der Reagierenden je Emoji; Moderation kann einzelne
+// Reaktionen oder alle mit einem Emoji entfernen.
 
 import { h, avatarEl, userAvatarUrl, emojiUrl } from '../util.js';
-import { modal } from './overlay.js';
+import { icon } from '../icons.js';
+import { modal, toast } from './overlay.js';
 import { store } from '../store.js';
 import { api, errorText } from '../api.js';
 import { openProfile } from './profile.js';
@@ -14,13 +16,14 @@ function emojiEl(e) {
   return h('span.uemoji', { text: e.id ? `:${e.name}:` : e.name });
 }
 
-/** Dialog mit Reitern je Emoji; `emoji` wählt den Anfangsreiter. */
-export function showReactions(m, { guildId = null, emoji = null, onOpenDm = null } = {}) {
+/** Dialog mit Reitern je Emoji; `emoji` wählt den Anfangsreiter, `canManage` erlaubt das Entfernen. */
+export function showReactions(m, { guildId = null, emoji = null, onOpenDm = null, canManage = false } = {}) {
   const list = (m.reactions || []).filter((r) => r.emoji && r.count);
   if (!list.length) return null;
   const start = Math.max(0, emoji ? list.findIndex((r) => keyOf(r.emoji) === keyOf(emoji)) : 0);
   /** key → { users: [{ user, name, burst }], more: { normal, burst }, loading } */
   const cache = new Map();
+  const counts = new Map(list.map((r) => [r, r.count]));
   let current = null;
 
   const tabs = h('div.react-tabs', { role: 'tablist', 'aria-label': t('reactions.title') });
@@ -68,13 +71,41 @@ export function showReactions(m, { guildId = null, emoji = null, onOpenDm = null
     if (current === r) render();
   }
 
+  /** Eine Reaktion (u) oder alle mit diesem Emoji (u = null) entfernen */
+  async function remove(r, u, btn) {
+    const ids = { channel: m.channel_id, message: m.id, emoji_key: keyOf(r.emoji) };
+    btn.disabled = true;
+    try {
+      if (!u) await api.request('clearReaction', { ids });
+      else if (store.me && store.me.id === u.user.id && !u.burst) await api.setReaction(m.channel_id, m.id, ids.emoji_key, false);
+      else await api.request(u.burst ? 'removeBurst' : 'removeReaction', { ids: { ...ids, user: u.user.id } });
+    } catch (err) {
+      btn.disabled = false;
+      toast(errorText(err), 'error');
+      return;
+    }
+    const entry = cache.get(ids.emoji_key);
+    counts.set(r, u ? Math.max(0, counts.get(r) - 1) : 0);
+    entry.users = u ? entry.users.filter((x) => x !== u) : [];
+    if (!u) entry.more = { normal: false, burst: false };
+    const at = list.indexOf(r);
+    buttons[at].lastChild.textContent = String(counts.get(r));
+    if (counts.get(r)) render();
+    else {
+      buttons[at].hidden = true;
+      const left = list.findIndex((x) => counts.get(x));
+      if (left === -1) dlg.close();
+      else select(left);
+    }
+  }
+
   function render() {
     if (!current) return;
     const entry = cache.get(keyOf(current.emoji));
     if (!entry) return;
     const rows = entry.users.map((u) => {
       const name = u.name || u.user.global_name || u.user.username;
-      return h('button.pick-row.react-row', {
+      const open = h('button.pick-row.react-row', {
         type: 'button',
         onClick: (e) => openProfile({
           user: u.user,
@@ -86,12 +117,19 @@ export function showReactions(m, { guildId = null, emoji = null, onOpenDm = null
       avatarEl(userAvatarUrl(u.user, 32), name, u.user.id, 'xs'),
       h('span.pick-name', null, name, h('small', { text: `@${u.user.username}` })),
       u.burst ? h('small.react-super', { text: t('reactions.super') }) : null);
+      if (!canManage && !(store.me && store.me.id === u.user.id)) return open;
+      const label = t('reactions.remove', { name });
+      return h('div.react-line', null, open,
+        h('button.icon-btn', { type: 'button', title: label, 'aria-label': label, onClick: (e) => remove(current, u, e.currentTarget) }, icon('x')));
     });
     if (entry.loading) rows.push(h('div.panel-empty', null, h('span.spinner')));
     else if (entry.error) rows.push(h('div.list-empty.error', { text: entry.error }));
     else if (entry.more.normal || entry.more.burst) {
       rows.push(h('button.btn.small.ghost.react-more', { type: 'button', text: t('reactions.more'), onClick: () => load(current, true) }));
     } else if (!rows.length) rows.push(h('div.list-empty', { text: t('reactions.none') }));
+    if (canManage && entry.users.length) {
+      rows.push(h('button.btn.small.ghost.react-more.danger-text', { type: 'button', text: t('reactions.clearOne'), onClick: (e) => remove(current, null, e.currentTarget) }));
+    }
     body.replaceChildren(...rows);
   }
 

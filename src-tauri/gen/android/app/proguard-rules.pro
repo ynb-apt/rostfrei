@@ -20,9 +20,17 @@
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
 
-# Rostfrei: Diese Methoden ruft nur der Rust-Teil per JNI auf
-# (src-tauri/src/app_icon.rs) – R8 darf sie weder entfernen noch umbenennen.
+# Rostfrei: Die öffentlichen Methoden dieser Klassen ruft nur der Rust-Teil per
+# JNI auf (src-tauri/src: app_icon.rs, network.rs, background.rs,
+# files.rs, voice_android.rs, notify/android.rs) – R8 darf sie weder entfernen noch umbenennen.
 -keepclassmembers class dev.rostfrei.client.MainActivity {
-    public boolean setLauncherIcon(java.lang.String);
-    public boolean pinShortcut(byte[], java.lang.String);
+    public <methods>;
+}
+-keep class dev.rostfrei.client.VoiceAudio {
+    public <methods>;
+    native <methods>;
+}
+-keep class dev.rostfrei.client.Notices {
+    public <methods>;
+    native <methods>;
 }

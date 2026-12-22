@@ -2,14 +2,16 @@
 //! Profil, Server-Ordner, Weiterleiten, Sticker, Moderation und
 //! Kanal-/Server-Einstellungen.
 
+use rostfrei_core::catalog;
 use rostfrei_core::i18n::tr;
-use rostfrei_core::manage::{self, BanView, ChannelChange, FolderEdit, GuildChange, InviteView, NotifyChange, ProfileChange};
-use rostfrei_core::session::{ModerationView, NotifyView, Sticker, StickerSet};
+use rostfrei_core::manage::{self, BanView, FolderEdit, InviteView, NotifyChange, ProfileChange};
+use rostfrei_core::session::{AdminView, MemberDisplay, ModerationView, NotifyView, Sticker, StickerSet};
+use rostfrei_core::snowflake;
 use serde::Serialize;
 use serde_json::{json, Value};
 use tauri::{AppHandle, State};
 
-use crate::events::{emit, handle_changes};
+use crate::events::{emit, handle_changes, request_members};
 use crate::state::{lock, AppState};
 
 type CmdResult<T> = Result<T, String>;
@@ -101,7 +103,7 @@ pub async fn leave_guild(state: State<'_, AppState>, guild_id: String) -> CmdRes
         .map(|s| s.snapshot().guilds.iter().any(|g| g.id == guild_id && g.owner))
         .unwrap_or(false);
     if owner {
-        return Err(tr("core.error.ownerCannotLeave"));
+        return Err(tr("core.error.ownerMustTransfer"));
     }
     // Die Leiste aktualisiert sich über GUILD_DELETE
     state.http.leave_guild(&guild_id).await.map_err(err)
@@ -390,15 +392,7 @@ pub async fn forward_message(
             .await
             .map_err(err)?;
         if let Some(c) = &comment {
-            let msg = rostfrei_core::OutgoingMessage {
-                content: c.clone(),
-                nonce: None,
-                reply_to: None,
-                guild_id: None,
-                files: Vec::new(),
-                sticker_ids: Vec::new(),
-                poll: None,
-            };
+            let msg = rostfrei_core::OutgoingMessage { content: c.clone(), ..Default::default() };
             state.http.send_message(target, msg).await.map_err(err)?;
         }
         sent += 1;
@@ -424,7 +418,7 @@ pub struct Stickers {
 pub fn get_stickers(state: State<'_, AppState>, channel_id: String) -> Stickers {
     let guard = lock(&state.session);
     match guard.as_ref() {
-        Some(s) => Stickers { premium: s.premium, guilds: s.sticker_sets(&channel_id) },
+        Some(s) => Stickers { premium: s.premium(), guilds: s.sticker_sets(&channel_id) },
         None => Stickers { premium: false, guilds: Vec::new() },
     }
 }
@@ -594,39 +588,63 @@ fn store_member_update(app: &AppHandle, state: &AppState, guild_id: &str, user_i
     handle_changes(app, changes.unwrap_or_default());
 }
 
-// ------------------------------------------------------ Kanäle und Server
-
-#[tauri::command]
-pub async fn edit_channel(state: State<'_, AppState>, channel_id: String, change: ChannelChange) -> CmdResult<()> {
-    let kind = lock(&state.session)
-        .as_ref()
-        .and_then(|s| s.channel_kind(&channel_id))
-        .ok_or_else(|| tr("core.error.unknownChannel"))?;
-    let body = change.body(kind).map_err(err)?;
-    // CHANNEL_UPDATE aktualisiert die Liste
-    state.http.modify_channel(&channel_id, &body, None).await.map(|_| ()).map_err(err)
-}
-
-#[tauri::command]
-pub async fn create_channel(
-    state: State<'_, AppState>,
-    guild_id: String,
-    name: String,
-    kind: u8,
-    parent_id: Option<String>,
-) -> CmdResult<String> {
-    let body = manage::create_channel_body(&name, kind, parent_id.as_deref()).map_err(err)?;
-    let v = state.http.create_channel(&guild_id, &body).await.map_err(err)?;
-    v["id"].as_str().map(str::to_string).ok_or_else(|| tr("core.error.unknownChannel"))
-}
+// ------------------------------------------- Serververwaltung aus dem Katalog
 
 #[tauri::command]
 pub async fn delete_channel(state: State<'_, AppState>, channel_id: String) -> CmdResult<()> {
     state.http.delete_channel(&channel_id).await.map_err(err)
 }
 
+/// Rollen, Kanäle und Rechte eines Servers für die Verwaltung.
 #[tauri::command]
-pub async fn edit_guild(state: State<'_, AppState>, guild_id: String, change: GuildChange) -> CmdResult<()> {
-    let body = change.body().map_err(err)?;
-    state.http.modify_guild(&guild_id, &body).await.map(|_| ()).map_err(err)
+pub fn admin_view(state: State<'_, AppState>, guild_id: String) -> CmdResult<AdminView> {
+    lock(&state.session).as_ref().and_then(|s| s.admin_view(&guild_id)).ok_or_else(|| tr("core.guild.unavailable"))
+}
+
+/// Namen zu Mitgliedern. Unbekannte fragt Rostfrei bei Discord an; sie kommen als
+/// `rf:members` nach.
+#[tauri::command]
+pub fn resolve_members(app: AppHandle, state: State<'_, AppState>, guild_id: String, user_ids: Vec<String>) -> Vec<MemberDisplay> {
+    let (known, missing) = {
+        let mut guard = lock(&state.session);
+        let Some(session) = guard.as_mut() else { return Vec::new() };
+        let mut known = Vec::new();
+        let mut missing = Vec::new();
+        for id in user_ids.into_iter().filter(|id| snowflake::is_valid(id)).take(200) {
+            match session.member_display(&guild_id, &id) {
+                Some(m) => known.push(m),
+                None => missing.push(id),
+            }
+        }
+        (known, session.take_member_requests(&guild_id, missing))
+    };
+    request_members(&app, &guild_id, &missing);
+    known
+}
+
+/// Eine Anfrage aus dem Katalog (`rostfrei_core::catalog`). Änderungen am Server
+/// kommen danach als Gateway-Ereignis und aktualisieren die Oberfläche.
+#[tauri::command]
+pub async fn request(app: AppHandle, state: State<'_, AppState>, name: String, args: catalog::Args) -> CmdResult<Value> {
+    let call = catalog::call(&name, &args).map_err(err)?;
+    let mut answer = state.http.call(&call).await.map_err(err)?;
+    if call.new_token {
+        // Der neue Token ersetzt den alten; die Oberfläche bekommt ihn nie zu sehen
+        let token = answer.as_object_mut().and_then(|o| o.remove("token"));
+        if let Some(token) = token.as_ref().and_then(Value::as_str) {
+            crate::auth::replace_token(&app, token)?;
+        }
+    }
+    Ok(answer)
+}
+
+/// Zweite Bestätigung für einen heiklen Schritt (`mfa:`-Fehler): Code oder Passwort.
+#[tauri::command]
+pub async fn confirm_mfa(state: State<'_, AppState>, ticket: String, kind: String, data: String) -> CmdResult<()> {
+    state.http.confirm_mfa(&ticket, &kind, &data).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn send_mfa_sms(state: State<'_, AppState>, ticket: String) -> CmdResult<Option<String>> {
+    state.http.send_mfa_sms(&ticket).await.map_err(err)
 }

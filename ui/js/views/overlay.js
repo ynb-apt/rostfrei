@@ -1,18 +1,47 @@
 // Dialoge, Menüs, Bildansicht und Hinweise.
 
-import { h, clear, isTouch, isNarrow } from '../util.js';
+import { h, clear, copyText, isTouch, isNarrow } from '../util.js';
 import { icon } from '../icons.js';
 import { t } from '../i18n.js';
 
 const root = () => document.getElementById('overlay-root');
+/** Schließt je ein offenes Fenster oder Menü, das oberste zuletzt; `.el` ist sein Element */
 let escHandlers = [];
 
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && escHandlers.length) {
+  const top = escHandlers[escHandlers.length - 1];
+  if (!top) return;
+  if (e.key === 'Escape') {
     e.preventDefault();
-    escHandlers[escHandlers.length - 1]();
+    top();
+  } else if (e.key === 'Tab') {
+    keepInside(e, top.el);
+  } else if (!e.ctrlKey && !e.altKey && !e.metaKey) {
+    stepMenu(e, top.el);
   }
 });
+
+const TABBABLE = 'button, a[href], input, select, textarea, summary, video[controls], [tabindex]';
+
+/** Die Tabulatortaste bleibt im obersten Fenster. */
+function keepInside(e, el) {
+  const list = [...el.querySelectorAll(TABBABLE)].filter((x) => x.tabIndex >= 0 && !x.disabled && x.getClientRects().length);
+  const here = document.activeElement;
+  const way = e.shiftKey ? Node.DOCUMENT_POSITION_PRECEDING : Node.DOCUMENT_POSITION_FOLLOWING;
+  if (el.contains(here) && list.some((x) => here.compareDocumentPosition(x) & way && !x.contains(here))) return;
+  e.preventDefault();
+  if (list.length) list[e.shiftKey ? list.length - 1 : 0].focus();
+}
+
+/** Pfeiltasten, Pos1 und Ende in Menüs */
+function stepMenu(e, el) {
+  const list = [...el.querySelectorAll('[role=menu] .menu-item')];
+  const at = list.indexOf(document.activeElement);
+  const to = { ArrowDown: at + 1, ArrowUp: at < 0 ? -1 : at - 1, Home: 0, End: -1 }[e.key];
+  if (!list.length || to === undefined) return;
+  e.preventDefault();
+  list[(to + list.length) % list.length].focus();
+}
 
 // Auf schmalen Bildschirmen (Android) bekommt jedes Overlay einen eigenen
 // History-Eintrag: Die Zurück-Geste schließt dann das Overlay statt der App.
@@ -33,18 +62,30 @@ function flushSpare() {
   history.go(-n);
 }
 
-function mount(el, onClose) {
+/** beforeClose(erzwingen) darf das Schließen mit false aufhalten (ungespeicherte Änderungen). */
+export function mount(el, onClose, beforeClose = null) {
+  const before = document.activeElement;
   const tracked = isNarrow();
   if (tracked) {
     if (spare > 0) spare--;
     else history.pushState({ rf: 'overlay' }, '');
   }
   let closed = false;
-  const close = (fromPop = false) => {
+  const close = (fromPop = false, force = false) => {
     if (closed) return;
+    if (beforeClose && !force && beforeClose(() => close(false, true)) === false) {
+      // Die Zurück-Geste hat den Eintrag schon verbraucht
+      if (tracked && fromPop === true) history.pushState({ rf: 'overlay' }, '');
+      return;
+    }
     closed = true;
+    const focused = el.contains(document.activeElement) || document.activeElement === document.body;
     el.remove();
     escHandlers = escHandlers.filter((f) => f !== close);
+    // Zurück dorthin, wo man war – auf Touch-Geräten nicht in Textfelder, sonst klappt die Tastatur auf
+    if (focused && before && before !== document.body && before.isConnected && !(isTouch() && /^(input|textarea)$/i.test(before.tagName))) {
+      before.focus({ preventScroll: true });
+    }
     if (tracked && fromPop !== true) {
       spare++;
       if (!flushQueued) {
@@ -54,8 +95,15 @@ function mount(el, onClose) {
     }
     if (onClose) onClose();
   };
+  close.el = el;
   escHandlers.push(close);
   root().append(el);
+  // Tastatureingaben gehören ab jetzt dem Fenster, nicht mehr dem Textfeld dahinter
+  const box = el.matches('[role=dialog]') ? el : el.querySelector('[role=dialog], [role=menu]');
+  if (box) {
+    box.tabIndex = -1;
+    box.focus({ preventScroll: true });
+  }
   return close;
 }
 
@@ -81,7 +129,7 @@ export function closeTopOverlay() {
 }
 
 /** Modaler Dialog. `build(close)` liefert den Inhalt. */
-export function modal({ title, wide = false, body, footer, onClose }) {
+export function modal({ title, wide = false, body, footer, onClose, beforeClose = null }) {
   let close;
   const card = h(`div.modal${wide ? '.wide' : ''}`, { role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
     h('div.modal-head', null,
@@ -91,7 +139,7 @@ export function modal({ title, wide = false, body, footer, onClose }) {
   const overlay = h('div.overlay', {
     onMousedown: (e) => { if (e.target === overlay) close(); },
   }, card);
-  close = mount(overlay, onClose);
+  close = mount(overlay, onClose, beforeClose);
   const api = { close, card };
   const bodyEl = h('div.modal-body');
   const content = typeof body === 'function' ? body(api) : body;
@@ -107,19 +155,18 @@ export function modal({ title, wide = false, body, footer, onClose }) {
 export function confirmDialog({ title, text, detail, confirmLabel = t('common.ok'), danger = false }) {
   return new Promise((resolve) => {
     let result = false;
-    modal({
+    const ok = h(`button.btn.${danger ? 'danger' : 'primary'}`, { type: 'button', text: confirmLabel, onClick: () => { result = true; dialog.close(); } });
+    const dialog = modal({
       title,
       onClose: () => resolve(result),
-      body: () => h('div', null, text ? h('p', { text }) : null, detail ? h('div.url-box', { text: detail }) : null),
+      body: () => h('div', null, ...[].concat(text || []).map((p) => h('p', { text: p })), detail ? h('div.url-box', { text: detail }) : null),
       footer: ({ close }) => [
         h('button.btn.ghost', { type: 'button', text: t('common.cancel'), onClick: () => close() }),
-        h(`button.btn.${danger ? 'danger' : 'primary'}`, {
-          type: 'button',
-          text: confirmLabel,
-          onClick: () => { result = true; close(); },
-        }),
+        ok,
       ],
     });
+    // Eingabe bestätigt
+    if (!isTouch()) ok.focus({ preventScroll: true });
   });
 }
 
@@ -173,12 +220,12 @@ export function popover({ anchor = null, label = '', className = '', placement =
  * items: [{label, icon, danger, action} | {separator: true}], quick: [emoji] + onQuick
  */
 export function menu({ items, quick = null, onQuick = null, anchor = null, align = 'end', onClose }) {
-  const list = h('div', null,
+  const list = h('div', { role: 'menu' },
     quick && quick.length ? h('div.quick', null, quick.map((em) =>
       h('button', { type: 'button', text: em, title: t('chat.reactWith', { emoji: em }), onClick: () => { close(); onQuick(em); } }))) : null,
     items.filter(Boolean).map((it) => (it.separator
       ? h('hr.menu-sep')
-      : h(`button.menu-item${it.danger ? '.danger' : ''}`, { type: 'button', onClick: () => { close(); it.action(); } },
+      : h(`button.menu-item${it.danger ? '.danger' : ''}`, { type: 'button', role: 'menuitem', onClick: () => { close(); it.action(); } },
         it.icon ? icon(it.icon) : null, it.label))),
   );
   let close;
@@ -208,21 +255,6 @@ export function menu({ items, quick = null, onQuick = null, anchor = null, align
   return close;
 }
 
-export function lightbox(src, { originalUrl, onOpenExternal } = {}) {
-  let close;
-  const img = h('img', { src, alt: '' });
-  const overlay = h('div.overlay.lightbox', { onClick: (e) => { if (e.target === overlay || e.target === img) close(); } },
-    img,
-    h('div.lb-actions', null,
-      originalUrl && onOpenExternal ? h('button.icon-btn', {
-        type: 'button', title: t('link.openInBrowser'),
-        onClick: (e) => { e.stopPropagation(); onOpenExternal(originalUrl); },
-      }, icon('external')) : null,
-      h('button.icon-btn', { type: 'button', title: t('common.close'), onClick: () => close() }, icon('x'))));
-  close = mount(overlay);
-  return close;
-}
-
 export function toast(text, type = 'info', ms = 4000) {
   const el = h(`div.toast${type === 'error' ? '.error' : ''}`, { text });
   document.getElementById('toast-root').append(el);
@@ -230,6 +262,11 @@ export function toast(text, type = 'info', ms = 4000) {
 }
 
 export function clearOverlays() {
-  while (escHandlers.length) escHandlers[escHandlers.length - 1]();
+  while (escHandlers.length) escHandlers[escHandlers.length - 1](false, true);
   clear(root());
 }
+
+/** Menüeintrag „ID kopieren“ */
+export const copyIdItem = (id) => ({
+  icon: 'copy', label: t('common.copyId'), action: async () => { if (await copyText(id)) toast(t('common.idCopied')); },
+});

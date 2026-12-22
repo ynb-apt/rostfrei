@@ -18,6 +18,13 @@ use crate::social::{self, ActivityView, FriendView, Presence, Relationship};
 use crate::threads::{self, is_thread_kind, ForumTag, ThreadMeta, ThreadView};
 use crate::util::{id_field, id_of, str_field, u64_of};
 
+mod admin;
+mod notify;
+pub use notify::NotifyInfo;
+pub use admin::{AdminChannel, AdminRole, AdminView, EventState, OverwriteView};
+mod voice;
+pub use voice::{CallView, OwnVoice, VoiceInfo, VoiceMemberView, VoiceState};
+
 // Kanaltypen
 pub const GUILD_TEXT: u8 = 0;
 pub const DM: u8 = 1;
@@ -31,6 +38,8 @@ pub const GUILD_MEDIA: u8 = 16;
 
 /// Nachrichten-Flag: nur für mich sichtbar (Antworten von Apps)
 pub const MESSAGE_EPHEMERAL: u64 = 1 << 6;
+/// Nachrichten-Flag: ohne Mitteilung verschickt („@silent“)
+pub const SUPPRESS_NOTIFICATIONS: u64 = 1 << 12;
 
 const LISTED_KINDS: [u8; 7] = [
     GUILD_TEXT,
@@ -46,9 +55,9 @@ fn is_text_kind(kind: u8) -> bool {
     matches!(kind, GUILD_TEXT | GUILD_ANNOUNCEMENT)
 }
 
-/// Kanäle mit Nachrichten: Text, Ankündigungen und Threads.
+/// Kanäle mit Nachrichten: Text, Ankündigungen, Threads und der Chat von Sprachkanälen.
 fn is_messageable(kind: u8) -> bool {
-    is_text_kind(kind) || is_thread_kind(kind)
+    is_text_kind(kind) || is_thread_kind(kind) || is_voice_kind(kind)
 }
 
 fn is_forum_kind(kind: u8) -> bool {
@@ -97,6 +106,11 @@ pub struct Role {
     pub permissions: u64,
     /// Von einer App oder einem Boost verwaltet – nicht von Hand vergebbar
     pub managed: bool,
+    /// In der Mitgliederliste einzeln zeigen
+    pub hoist: bool,
+    pub mentionable: bool,
+    pub icon: Option<String>,
+    pub unicode_emoji: Option<String>,
 }
 
 impl Role {
@@ -113,6 +127,10 @@ impl Role {
             position: v["position"].as_i64().unwrap_or(0),
             permissions: u64_of(&v["permissions"]),
             managed: v["managed"].as_bool().unwrap_or(false),
+            hoist: v["hoist"].as_bool().unwrap_or(false),
+            mentionable: v["mentionable"].as_bool().unwrap_or(false),
+            icon: str_field(v, "icon"),
+            unicode_emoji: str_field(v, "unicode_emoji"),
         })
     }
 }
@@ -129,6 +147,10 @@ pub struct Channel {
     pub last_message_id: u64,
     pub overwrites: Vec<Overwrite>,
     pub slowmode: u32,
+    /// Sprachkanäle: Teilnehmergrenze (0 = keine), Bitrate und feste Region
+    pub user_limit: u32,
+    pub bitrate: u32,
+    pub rtc_region: Option<String>,
     /// Nur bei Threads (Typ 10–12)
     pub thread: Option<ThreadMeta>,
     /// Nur bei Foren: verfügbare Tags
@@ -168,6 +190,9 @@ impl Channel {
             last_message_id: u64_of(&v["last_message_id"]),
             overwrites,
             slowmode: v["rate_limit_per_user"].as_u64().unwrap_or(0) as u32,
+            user_limit: v["user_limit"].as_u64().unwrap_or(0) as u32,
+            bitrate: v["bitrate"].as_u64().unwrap_or(64_000) as u32,
+            rtc_region: str_field(v, "rtc_region"),
             thread: ThreadMeta::from_value(v),
             tags: threads::forum_tags(v),
         })
@@ -250,6 +275,15 @@ pub struct Guild {
     pub default_notifications: u8,
     /// Sprachkanäle: Nutzer-ID → Status
     pub voice: HashMap<String, VoiceState>,
+    /// Kennungen wie `COMMUNITY`
+    pub features: Vec<String>,
+    pub premium_tier: u8,
+    /// Geplante und laufende Events
+    pub events: HashMap<String, admin::EventState>,
+}
+
+fn features_of(v: &Value) -> Vec<String> {
+    v["features"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect()
 }
 
 impl Guild {
@@ -306,6 +340,9 @@ impl Guild {
                 .flatten()
                 .filter_map(VoiceState::from_value)
                 .collect(),
+            features: features_of(p),
+            premium_tier: p["premium_tier"].as_u64().unwrap_or(0).min(3) as u8,
+            events: admin::events_of(g),
             id,
         })
     }
@@ -362,46 +399,6 @@ pub struct NotifyView {
     pub suppress_everyone: bool,
     pub suppress_roles: bool,
     pub channels: HashMap<String, ChannelNotify>,
-}
-
-/// Wer in einem Sprachkanal ist.
-#[derive(Debug, Clone, PartialEq)]
-pub struct VoiceState {
-    pub channel_id: String,
-    pub muted: bool,
-    pub deafened: bool,
-    pub video: bool,
-    pub stream: bool,
-}
-
-impl VoiceState {
-    fn from_value(v: &Value) -> Option<(String, Self)> {
-        let uid = id_field(v, "user_id")?;
-        let channel_id = id_field(v, "channel_id")?;
-        let b = |k: &str| v[k].as_bool().unwrap_or(false);
-        Some((
-            uid,
-            Self {
-                channel_id,
-                muted: b("self_mute") || b("mute") || b("suppress"),
-                deafened: b("self_deaf") || b("deaf"),
-                video: b("self_video"),
-                stream: b("self_stream"),
-            },
-        ))
-    }
-}
-
-#[derive(Debug, Clone, Serialize, PartialEq)]
-pub struct VoiceMemberView {
-    pub user_id: String,
-    pub name: String,
-    pub avatar: Option<String>,
-    pub guild_avatar: Option<String>,
-    pub muted: bool,
-    pub deafened: bool,
-    pub video: bool,
-    pub stream: bool,
 }
 
 /// Sticker eines Servers oder eines Standard-Pakets.
@@ -478,6 +475,60 @@ pub struct GuildCan {
     pub manage_nicknames: bool,
     pub change_nickname: bool,
     pub invite: bool,
+    /// Emojis, Sticker und Klänge hinzufügen
+    pub expressions: bool,
+    pub webhooks: bool,
+    pub audit_log: bool,
+    /// Events erstellen
+    pub events: bool,
+    /// Auch fremde Events bearbeiten
+    pub manage_events: bool,
+    /// Mindestens ein Bereich der Servereinstellungen
+    pub administrate: bool,
+}
+
+/// Eigenes Konto: was es darf und wie es gesichert ist (bleibt auf dem Gerät).
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+pub struct Account {
+    /// 0 ohne Nitro, 1 Classic, 2 Nitro, 3 Basic
+    pub premium_type: u8,
+    /// Darf altersbeschränkte Kanäle sehen; `None`, solange Discord kein Alter kennt
+    pub nsfw_allowed: Option<bool>,
+    pub mfa_enabled: bool,
+    pub email: Option<String>,
+    pub verified: bool,
+    pub phone: Option<String>,
+    /// Kennung dieser Anmeldung in der Liste der Sitzungen
+    pub session: Option<String>,
+}
+
+impl Account {
+    fn from_ready(d: &Value) -> Self {
+        let mut a = Self { session: str_field(d, "auth_session_id_hash"), ..Self::default() };
+        a.update(&d["user"]);
+        a
+    }
+
+    /// Übernimmt, was in USER_UPDATE steht; Fehlendes bleibt.
+    fn update(&mut self, user: &Value) {
+        if let Some(p) = user["premium_type"].as_u64() {
+            self.premium_type = p.min(3) as u8;
+        }
+        if let Some(b) = user["nsfw_allowed"].as_bool() {
+            self.nsfw_allowed = Some(b);
+        }
+        if let Some(b) = user["mfa_enabled"].as_bool() {
+            self.mfa_enabled = b;
+        }
+        if let Some(b) = user["verified"].as_bool() {
+            self.verified = b;
+        }
+        for (key, field) in [("email", &mut self.email), ("phone", &mut self.phone)] {
+            if user.get(key).is_some() {
+                *field = str_field(user, key);
+            }
+        }
+    }
 }
 
 // ------------------------------------------------------------- Ansichten
@@ -485,6 +536,7 @@ pub struct GuildCan {
 #[derive(Debug, Clone, Serialize)]
 pub struct Snapshot {
     pub me: User,
+    pub account: Account,
     /// Eigener Status-Text, solange er gilt
     pub custom_status: Option<CustomStatus>,
     pub guilds: Vec<GuildSummary>,
@@ -585,6 +637,13 @@ pub struct GuildSummary {
     pub can: GuildCan,
     /// Serverregeln noch nicht akzeptiert: lesen ja, schreiben nein
     pub pending: bool,
+    /// Zahl der geplanten und laufenden Events; läuft gerade eines?
+    pub events: usize,
+    pub event_live: bool,
+    /// Mitglieder wählen selbst Kanäle und Rollen
+    pub onboarding: bool,
+    pub community: bool,
+    pub premium_tier: u8,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -602,6 +661,7 @@ pub struct ChannelView {
     pub can_pin: bool,
     /// Umfragen erstellen
     pub can_poll: bool,
+    pub can_voice_message: bool,
     pub unread: bool,
     pub mentions: u32,
     pub muted: bool,
@@ -616,6 +676,9 @@ pub struct ChannelView {
     /// Wer im Sprachkanal ist
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub voice: Vec<VoiceMemberView>,
+    /// Nur Sprachkanäle und Bühnen
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub voice_info: Option<VoiceInfo>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thread: Option<ThreadView>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -721,14 +784,8 @@ pub enum Change {
     MemberList,
     /// Eigener Status oder Status-Text (in einem anderen Client geändert)
     Presence,
-}
-
-/// Infos für eine mögliche Benachrichtigung zu einer neuen Nachricht.
-#[derive(Debug, Clone)]
-pub struct NotifyInfo {
-    pub title: String,
-    pub body: String,
-    pub muted: bool,
+    /// Anrufe in Direktnachrichten und Gruppen
+    Calls,
 }
 
 // --------------------------------------------------------------- Session
@@ -736,7 +793,7 @@ pub struct NotifyInfo {
 pub struct Session {
     pub me: User,
     /// Nitro: eigene Emojis überall, animierte Emojis
-    pub premium: bool,
+    pub account: Account,
     guilds: HashMap<String, Guild>,
     guild_order: Vec<String>,
     folders: Vec<FolderView>,
@@ -755,6 +812,13 @@ pub struct Session {
     /// In Discord gespeicherter Status (`online`, `idle`, `dnd`, `invisible`)
     settings_status: Option<String>,
     custom_status: Option<CustomStatus>,
+    /// Anrufe in privaten Kanälen
+    calls: HashMap<String, voice::Call>,
+    /// Laufende Bühnen: Kanal → Thema
+    stages: HashMap<String, String>,
+    /// Status-Text und Beginn von Sprachkanälen
+    voice_status: HashMap<String, String>,
+    voice_since: HashMap<String, u64>,
 }
 
 /// Eintrag der Mitgliederliste fürs Anzeigen.
@@ -816,7 +880,7 @@ impl Session {
         let me = User::from_value(&d["user"])?;
         let mut s = Session {
             me: me.clone(),
-            premium: d["user"]["premium_type"].as_u64().unwrap_or(0) > 0,
+            account: Account::from_ready(d),
             guilds: HashMap::new(),
             guild_order: Vec::new(),
             folders: Vec::new(),
@@ -833,6 +897,10 @@ impl Session {
             gateway_session: d["session_id"].as_str().map(str::to_string),
             settings_status: None,
             custom_status: None,
+            calls: HashMap::new(),
+            stages: HashMap::new(),
+            voice_status: HashMap::new(),
+            voice_since: HashMap::new(),
         };
 
         for u in d["users"].as_array().into_iter().flatten() {
@@ -858,6 +926,7 @@ impl Session {
                 s.store_member(&gid, m);
             }
             s.store_voice_members(&gid, &g["voice_states"]);
+            s.store_voice_extras(g);
         }
 
         s.apply_guild_order(&d["user_settings"]);
@@ -1314,7 +1383,8 @@ impl Session {
             }
             let (u, m) = self.channel_unread(guild, ch);
             mentions += m;
-            if u && !muted && !self.channel_muted(&guild.id, ch) {
+            // Der Chat eines Sprachkanals macht den Server nur bei Erwähnungen auffällig
+            if u && !muted && !is_voice_kind(ch.kind) && !self.channel_muted(&guild.id, ch) {
                 unread = true;
             }
         }
@@ -1348,6 +1418,11 @@ impl Session {
                     nick: self.member(&g.id, &self.me.id).and_then(|m| m.nick.clone()),
                     can: self.guild_can(g),
                     pending: self.is_pending(&g.id),
+                    events: g.events.len(),
+                    event_live: g.events.values().any(|e| e.live),
+                    onboarding: g.has_feature("GUILD_ONBOARDING"),
+                    community: g.has_feature("COMMUNITY"),
+                    premium_tier: g.premium_tier,
                 }
             })
             .collect();
@@ -1371,6 +1446,7 @@ impl Session {
 
         Snapshot {
             me: self.me.clone(),
+            account: self.account.clone(),
             custom_status: self.custom_status(snowflake::now_ms()).cloned(),
             guilds,
             folders,
@@ -1430,7 +1506,7 @@ impl Session {
             let channels = self.guild_channels(gid);
             let names: HashMap<&str, &str> = channels.iter().map(|c| (c.id.as_str(), c.name.as_str())).collect();
             for c in &channels {
-                let openable = is_text_kind(c.kind) || is_forum_kind(c.kind) || c.thread.as_ref().is_some_and(|t| t.joined);
+                let openable = is_text_kind(c.kind) || is_forum_kind(c.kind) || is_voice_kind(c.kind) || c.thread.as_ref().is_some_and(|t| t.joined);
                 if !openable {
                     continue;
                 }
@@ -1529,6 +1605,7 @@ impl Session {
         let can_send = match &ch.thread {
             // Archivierte Threads öffnet das Senden wieder – gesperrte nur für Moderation
             Some(t) => perms & permissions::SEND_MESSAGES_IN_THREADS != 0 && (!t.locked || perms & permissions::MANAGE_THREADS != 0),
+            None if is_voice_kind(ch.kind) => perms & permissions::SEND_MESSAGES != 0 && perms & permissions::CONNECT != 0,
             None => is_text_kind(ch.kind) && perms & permissions::SEND_MESSAGES != 0,
         };
         let can_create_threads = if is_forum_kind(ch.kind) {
@@ -1549,6 +1626,7 @@ impl Session {
             can_manage_messages: perms & permissions::MANAGE_MESSAGES != 0,
             can_pin: is_messageable(ch.kind) && perms & (permissions::MANAGE_MESSAGES | permissions::PIN_MESSAGES) != 0,
             can_poll: can_send && perms & permissions::SEND_POLLS != 0,
+            can_voice_message: can_send && perms & permissions::SEND_VOICE_MESSAGES != 0,
             unread,
             mentions,
             muted: self.guild_muted(&guild.id) || self.channel_muted(&guild.id, ch),
@@ -1559,6 +1637,7 @@ impl Session {
             can_manage: perms & permissions::MANAGE_CHANNELS != 0
                 || (ch.thread.is_some() && perms & permissions::MANAGE_THREADS != 0),
             voice: self.voice_members(guild, &ch.id),
+            voice_info: self.voice_info(ch, perms),
             thread: ch.thread.as_ref().map(|t| ThreadView::new(t, ch.last_message_id)),
             tags: ch.tags.clone(),
         }
@@ -1763,7 +1842,8 @@ impl Session {
             return (None, None);
         };
         // Nur für mich sichtbare Antworten von Apps: kein Ungelesen, keine Mitteilung
-        if msg["flags"].as_u64().unwrap_or(0) & MESSAGE_EPHEMERAL != 0 {
+        let flags = msg["flags"].as_u64().unwrap_or(0);
+        if flags & MESSAGE_EPHEMERAL != 0 {
             return (None, None);
         }
         let mid = snowflake::parse(&message_id).unwrap_or(0);
@@ -1800,7 +1880,9 @@ impl Session {
             return (None, None);
         }
 
-        let mentioned = !from_me && self.mentions_me(msg);
+        // Blockierte und Ignorierte machen sich nicht bemerkbar
+        let hidden = self.hides(&author_id);
+        let mentioned = !from_me && !hidden && self.mentions_me(msg);
         if from_me {
             let rs = self.read_states.entry(channel_id.clone()).or_default();
             rs.last_message_id = rs.last_message_id.max(mid);
@@ -1809,47 +1891,70 @@ impl Session {
             self.read_states.entry(channel_id.clone()).or_default().mention_count += 1;
         }
 
-        let notify = if from_me || !mentioned {
-            None
-        } else {
-            Some(self.notify_info(msg, &channel_id))
-        };
+        // „@silent“ zählt als Erwähnung, meldet sich aber nicht
+        let quiet = from_me || hidden || flags & SUPPRESS_NOTIFICATIONS != 0;
+        let notify = (!quiet && self.wants_notification(&channel_id, mentioned))
+            .then(|| self.notify_info(msg, &channel_id, mentioned));
         (self.unread_change(&channel_id), notify)
     }
 
-    fn notify_info(&self, msg: &Value, channel_id: &str) -> NotifyInfo {
-        let author = msg["rf_name"]
-            .as_str()
-            .map(str::to_string)
-            .or_else(|| User::from_value(&msg["author"]).map(|u| u.display_name().to_string()))
-            .unwrap_or_else(|| tr("core.someone"));
-        let mut body: String = msg["content"].as_str().unwrap_or_default().chars().take(180).collect();
-        if body.is_empty() {
-            body = if msg["attachments"].as_array().is_some_and(|a| !a.is_empty()) {
-                tr("core.notify.attachment")
-            } else {
-                tr("core.notify.newMessage")
-            };
+    /// Ob Nachrichten dieser Person ausgeblendet werden (blockiert oder ignoriert).
+    pub fn hides(&self, user_id: &str) -> bool {
+        self.relationships.get(user_id).is_some_and(|r| r.ignored || r.kind == social::BLOCKED)
+    }
+
+    /// Ob die Einstellungen von Kanal, Kategorie und Server eine Mitteilung wollen.
+    fn wants_notification(&self, channel_id: &str, mentioned: bool) -> bool {
+        let Some(gid) = self.channel_guild.get(channel_id) else { return true };
+        let guild = self.guilds.get(gid);
+        let channel = guild.and_then(|g| g.channels.get(channel_id));
+        // Ein Thread richtet sich nach seinem Kanal; ohne Beitritt zählen nur Erwähnungen
+        let outside = channel.and_then(|c| c.thread.as_ref()).is_some_and(|t| !t.joined);
+        let settings = self.notify.get(gid);
+        let mut level = None;
+        let mut at = channel;
+        while let (None, Some(c)) = (level, at) {
+            level = settings.and_then(|n| n.channels.get(&c.id)).map(|o| o.level).filter(|l| *l < 3);
+            at = c.parent_id.as_ref().and_then(|p| guild?.channels.get(p)).filter(|p| p.id != c.id);
         }
-        if let Some(gid) = self.channel_guild.get(channel_id) {
-            let guild = self.guilds.get(gid);
-            let ch = guild.and_then(|g| g.channels.get(channel_id));
-            let muted = self.guild_muted(gid) || ch.is_some_and(|c| self.channel_muted(gid, c));
-            let title = format!(
-                "{author} (#{}, {})",
-                ch.map(|c| c.name.as_str()).unwrap_or("?"),
-                guild.map(|g| g.name.as_str()).unwrap_or("?")
-            );
-            NotifyInfo { title, body, muted }
-        } else {
-            // Nachrichtenanfragen melden sich nicht (wie im offiziellen Client)
-            let request = self.private_channels.get(channel_id).is_some_and(|p| p.request);
-            NotifyInfo {
-                title: author,
-                body,
-                muted: request || self.dm_muted(channel_id),
+        let level = level.or_else(|| settings.and_then(|n| n.level)).unwrap_or_else(|| guild.map_or(1, |g| g.default_notifications));
+        match level {
+            0 => mentioned || !outside,
+            1 => mentioned,
+            _ => false,
+        }
+    }
+
+    /// Wann die nächste zeitlich begrenzte Stummschaltung endet (ms seit 1970).
+    pub fn next_mute_end(&self) -> Option<u64> {
+        let ends = self.notify.values().flat_map(|n| std::iter::once(&n.mute_end).chain(n.channels.values().map(|c| &c.mute_end)));
+        ends.flatten().filter_map(|t| snowflake::parse_iso8601_ms(t)).min()
+    }
+
+    /// Hebt abgelaufene Stummschaltungen auf (Discord meldet das nicht).
+    pub fn lift_mutes(&mut self, now: u64) -> Vec<Change> {
+        let over = |end: &Option<String>| end.as_deref().and_then(snowflake::parse_iso8601_ms).is_some_and(|t| t <= now);
+        let mut changes = Vec::new();
+        for (key, n) in &mut self.notify {
+            let mut lifted = over(&n.mute_end);
+            if lifted {
+                n.muted = false;
+                n.mute_end = None;
+            }
+            for (id, c) in n.channels.iter_mut().filter(|(_, c)| over(&c.mute_end)) {
+                c.muted = false;
+                c.mute_end = None;
+                n.muted_channels.remove(id);
+                lifted = true;
+            }
+            if lifted {
+                changes.push(Change::Structure);
+                if key != DM_SETTINGS_KEY {
+                    changes.push(Change::Channels(key.clone()));
+                }
             }
         }
+        changes
     }
 
     // --------------------------------------------------- Mitglieder/Anzeige
@@ -2012,18 +2117,25 @@ impl Session {
         })
     }
 
+    /// Status einer Person, soweit bekannt (Freunde, sichtbare Mitglieder).
+    pub fn presence(&self, user_id: &str) -> Option<&Presence> {
+        self.presences.get(user_id)
+    }
+
     /// Freunde, Anfragen und Blockierte – nach Namen sortiert.
     pub fn friends(&self) -> Vec<FriendView> {
         let mut list: Vec<FriendView> = self
             .relationships
             .iter()
-            .filter(|(_, r)| matches!(r.kind, social::FRIEND | social::BLOCKED | social::INCOMING | social::OUTGOING))
+            .filter(|(_, r)| r.ignored || matches!(r.kind, social::FRIEND | social::BLOCKED | social::INCOMING | social::OUTGOING))
             .filter_map(|(id, r)| {
                 let user = self.users.get(id)?.clone();
                 let presence = self.presences.get(id);
                 Some(FriendView {
                     user,
-                    kind: r.kind,
+                    // „Implizit“ (5) ist keine Beziehung
+                    kind: if r.kind > social::OUTGOING { 0 } else { r.kind },
+                    ignored: r.ignored,
                     nickname: r.nickname.clone(),
                     status: presence.map(|p| p.status.clone()).unwrap_or_else(|| "offline".into()),
                     activity: presence.and_then(|p| p.activity.clone()),
@@ -2033,6 +2145,11 @@ impl Session {
             .collect();
         list.sort_by_cached_key(|f| (f.nickname.as_deref().unwrap_or(f.user.display_name()).to_lowercase(), f.user.id.clone()));
         list
+    }
+
+    /// Mit irgendeinem Nitro-Abo
+    pub fn premium(&self) -> bool {
+        self.account.premium_type > 0
     }
 
     pub fn user(&self, user_id: &str) -> Option<&User> {
@@ -2243,6 +2360,7 @@ impl Session {
                         self.store_member(&gid, m);
                     }
                     self.store_voice_members(&gid, &d["voice_states"]);
+                    self.store_voice_extras(d);
                     changes.push(Change::Structure);
                     changes.push(Change::Channels(gid));
                 }
@@ -2269,6 +2387,12 @@ impl Session {
                         }
                         if let Some(n) = p["default_message_notifications"].as_u64() {
                             g.default_notifications = n.min(1) as u8;
+                        }
+                        if p["features"].is_array() {
+                            g.features = features_of(p);
+                        }
+                        if let Some(n) = p["premium_tier"].as_u64() {
+                            g.premium_tier = n.min(3) as u8;
                         }
                         if let Some(roles) = d["roles"].as_array() {
                             g.roles = roles
@@ -2312,32 +2436,21 @@ impl Session {
                     }
                 }
             }
+            "GUILD_SCHEDULED_EVENT_CREATE" | "GUILD_SCHEDULED_EVENT_UPDATE" | "GUILD_SCHEDULED_EVENT_DELETE" => {
+                if let Some(g) = id_field(d, "guild_id").and_then(|gid| self.guilds.get_mut(&gid)) {
+                    if g.apply_event(name, d) {
+                        changes.push(Change::Structure);
+                    }
+                }
+            }
             "GUILD_STICKERS_UPDATE" => {
                 if let Some(g) = id_field(d, "guild_id").and_then(|gid| self.guilds.get_mut(&gid)) {
                     g.stickers = Sticker::list(&d["stickers"]);
                 }
             }
-            "VOICE_STATE_UPDATE" => {
-                if let (Some(gid), Some(uid)) = (id_field(d, "guild_id"), id_field(d, "user_id")) {
-                    if self.guilds.contains_key(&gid) {
-                        if d["member"].is_object() {
-                            let mut m = d["member"].clone();
-                            m["user_id"] = json!(uid);
-                            self.store_member(&gid, &m);
-                        }
-                        let new = VoiceState::from_value(d).map(|(_, v)| v);
-                        if let Some(g) = self.guilds.get_mut(&gid) {
-                            let changed = g.voice.get(&uid) != new.as_ref();
-                            match new {
-                                Some(v) => g.voice.insert(uid, v),
-                                None => g.voice.remove(&uid),
-                            };
-                            if changed {
-                                changes.push(Change::Channels(gid));
-                            }
-                        }
-                    }
-                }
+            "VOICE_STATE_UPDATE" | "CALL_CREATE" | "CALL_UPDATE" | "CALL_DELETE" | "STAGE_INSTANCE_CREATE" | "STAGE_INSTANCE_UPDATE"
+            | "STAGE_INSTANCE_DELETE" | "VOICE_CHANNEL_STATUS_UPDATE" | "VOICE_CHANNEL_START_TIME_UPDATE" | "CHANNEL_INFO" => {
+                self.apply_voice(name, d, &mut changes);
             }
             "GUILD_EMOJIS_UPDATE" => {
                 if let Some(g) = id_field(d, "guild_id").and_then(|gid| self.guilds.get_mut(&gid)) {
@@ -2556,9 +2669,7 @@ impl Session {
             "USER_UPDATE" => {
                 if let Some(u) = User::from_value(d) {
                     if u.id == self.me.id {
-                        if let Some(p) = d["premium_type"].as_u64() {
-                            self.premium = p > 0;
-                        }
+                        self.account.update(d);
                         self.me = u.clone();
                         self.users.insert(u.id.clone(), u);
                         changes.push(Change::Me);
@@ -2571,8 +2682,10 @@ impl Session {
                     if let Some(u) = user {
                         self.users.insert(u.id.clone(), u);
                     }
-                    let since = rel.since.clone().or_else(|| self.relationships.get(&id).and_then(|r| r.since.clone()));
-                    self.relationships.insert(id, Relationship { since, ..rel });
+                    let known = self.relationships.get(&id);
+                    let since = rel.since.clone().or_else(|| known.and_then(|r| r.since.clone()));
+                    let ignored = d["user_ignored"].as_bool().unwrap_or(known.is_some_and(|r| r.ignored));
+                    self.relationships.insert(id, Relationship { since, ignored, ..rel });
                     changes.push(Change::Friends);
                 }
             }
@@ -2583,6 +2696,7 @@ impl Session {
                     }
                 }
             }
+            "AUTH_SESSION_CHANGE" => self.account.session = str_field(d, "auth_session_id_hash"),
             "PRESENCE_UPDATE" => {
                 let friend = self.store_presence(d);
                 if friend {
@@ -2658,33 +2772,6 @@ impl Session {
         }
     }
 
-    fn voice_members(&self, guild: &Guild, channel_id: &str) -> Vec<VoiceMemberView> {
-        let mut out: Vec<VoiceMemberView> = guild
-            .voice
-            .iter()
-            .filter(|(_, v)| v.channel_id == channel_id)
-            .map(|(uid, v)| {
-                let member = self.member(&guild.id, uid);
-                let user = self.users.get(uid);
-                VoiceMemberView {
-                    user_id: uid.clone(),
-                    name: member
-                        .and_then(|m| m.nick.clone())
-                        .or_else(|| user.map(|u| u.display_name().to_string()))
-                        .unwrap_or_else(|| tr("core.unknownUser")),
-                    avatar: user.and_then(|u| u.avatar.clone()),
-                    guild_avatar: member.and_then(|m| m.avatar.clone()),
-                    muted: v.muted,
-                    deafened: v.deafened,
-                    video: v.video,
-                    stream: v.stream,
-                }
-            })
-            .collect();
-        out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then_with(|| a.user_id.cmp(&b.user_id)));
-        out
-    }
-
     /// Höchste Rollenposition (Besitzer: ganz oben).
     fn top_position(&self, guild: &Guild, user_id: &str) -> i64 {
         if guild.owner_id.as_deref() == Some(user_id) {
@@ -2716,6 +2803,12 @@ impl Session {
             manage_nicknames: has(permissions::MANAGE_NICKNAMES),
             change_nickname: has(permissions::CHANGE_NICKNAME) || has(permissions::MANAGE_NICKNAMES),
             invite: self.invite_channel(&guild.id, None).is_some(),
+            expressions: p & (permissions::CREATE_EXPRESSIONS | permissions::MANAGE_EXPRESSIONS) != 0,
+            webhooks: has(permissions::MANAGE_WEBHOOKS),
+            audit_log: has(permissions::VIEW_AUDIT_LOG),
+            events: p & (permissions::CREATE_EVENTS | permissions::MANAGE_EVENTS) != 0,
+            manage_events: has(permissions::MANAGE_EVENTS),
+            administrate: Self::may_administrate(p),
         }
     }
 
@@ -2922,7 +3015,7 @@ impl Session {
                     guild_name: g.name.clone(),
                     guild_icon: g.icon.clone(),
                     stickers: g.stickers.clone(),
-                    usable: own || (self.premium && external),
+                    usable: own || (self.premium() && external),
                 }
             })
             .collect()
@@ -3334,7 +3427,7 @@ mod tests {
             {"user": {"id": "201", "username": "nina_k", "global_name": null}, "roles": [], "nick": "Nina"}
         ]]);
         let mut s = Session::from_ready(&ready).expect("READY");
-        assert!(!s.premium);
+        assert!(!s.premium());
 
         let sets = s.emoji_sets();
         assert_eq!(sets.len(), 1);
@@ -3365,7 +3458,7 @@ mod tests {
         assert!(s.snapshot().dms.iter().any(|d| d.id == "301"));
 
         s.apply("USER_UPDATE", &json!({"id": ME, "username": "ich", "premium_type": 2}));
-        assert!(s.premium);
+        assert!(s.premium());
     }
 
     #[test]
@@ -3484,7 +3577,7 @@ mod tests {
         // Sticker: eigener Server benutzbar, im DM nur mit Nitro
         assert!(s.sticker_sets("20")[0].usable);
         assert!(!s.sticker_sets("40")[0].usable);
-        s.premium = true;
+        s.account.premium_type = 2;
         assert!(s.sticker_sets("40")[0].usable);
         assert_eq!(s.invite_channel("1", Some("21")).as_deref(), Some("21"));
         assert_eq!(s.invite_channel("1", None).as_deref(), Some("20"));
@@ -3558,8 +3651,10 @@ mod tests {
         assert_eq!(change.mentions, 1);
         assert_eq!(change.guild_mentions, 3);
         let notify = notify.unwrap();
-        assert!(notify.title.contains("#regeln"));
-        assert!(!notify.muted);
+        assert_eq!(notify.title(), "Freundi (#regeln, Rust-Treff)");
+        assert_eq!(notify.body, "hallo @Nicki");
+        assert!(!notify.muted && notify.mention);
+        assert_eq!(s.attention(), 3);
 
         let change = s.mark_read("14", "9000", 0).unwrap();
         assert!(!change.unread);
@@ -3595,7 +3690,7 @@ mod tests {
             "author": {"id": "201", "username": "neuling"}, "mentions": []});
         let (change, notify) = s.on_message_create(&msg);
         assert!(change.unwrap().unread);
-        assert_eq!(notify.unwrap().title, "neuling");
+        assert_eq!(notify.unwrap().title(), "neuling");
         assert_eq!(s.snapshot().dms[0].name, "neuling");
     }
 
@@ -3631,8 +3726,8 @@ mod tests {
         let s = Session::from_ready(&ready_new()).expect("ready");
         let index = s.switch_index();
         let ids: Vec<&str> = index.iter().map(|c| c.id.as_str()).collect();
-        // Text ja, Kategorie und Sprache nein, versteckter Kanal nein
-        assert_eq!(ids, ["14", "11"]);
+        // Text und Sprache ja, Kategorie nein, versteckter Kanal nein
+        assert_eq!(ids, ["14", "11", "12"]);
         let chat = index.iter().find(|c| c.id == "11").expect("chat");
         assert_eq!(chat.parent.as_deref(), Some("Allgemein"));
         assert_eq!(chat.guild_id, "1");

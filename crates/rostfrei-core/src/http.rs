@@ -1,71 +1,44 @@
 //! REST-Client für die Discord-API (v9, wie der Web-Client).
 
 use std::sync::RwLock;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use reqwest::header::{
-    HeaderMap, HeaderName, HeaderValue, ACCEPT, ACCEPT_ENCODING, ACCEPT_LANGUAGE, AUTHORIZATION, CONTENT_RANGE,
-    CONTENT_TYPE, RANGE, USER_AGENT,
+    HeaderMap, HeaderName, HeaderValue, ACCEPT, ACCEPT_LANGUAGE, AUTHORIZATION, USER_AGENT,
 };
-use reqwest::multipart::{Form, Part};
+use reqwest::multipart::Form;
 use reqwest::{Method, StatusCode};
 use serde_json::{json, Value};
 
 use crate::i18n::{tr, trf};
 use crate::proxy::Proxy;
+use crate::session::SUPPRESS_NOTIFICATIONS;
 use crate::snowflake;
 use crate::util::encode_path_segment;
-use crate::{ClientInfo, Error, Result};
+use crate::{testserver, ClientInfo, Error, Result};
+
+mod admin;
+mod files;
+mod voice;
+pub use files::{media_url, upload_too_large, ByteRange, Media, Progress, UploadFile, ALT_TEXT_MAX, MAX_UPLOAD_BYTES, MEDIA_CHUNK, MEDIA_MAX};
+pub use voice::{Sound, STAGE_TOPIC_MAX, VOICE_STATUS_MAX};
 
 pub const API_BASE: &str = "https://discord.com/api/v9";
 /// Die Loginseite nennt die Build-Nummer des aktuellen Web-Clients.
 const LOGIN_PAGE: &str = "https://discord.com/login";
-/// Upload-Grenze für Konten ohne Nitro.
-pub const MAX_UPLOAD_BYTES: usize = 10 * 1024 * 1024;
+/// Welche Version von Rostfrei die neueste ist – nur, wenn man danach fragt.
+const RELEASES: &str = "https://api.github.com/repos/ynb-apt/rostfrei/releases/latest";
 /// Prüft auf Wunsch, ob der Verkehr wirklich über Tor geht.
 const TOR_CHECK: &str = "https://check.torproject.org/api/ip";
-/// Größter Abschnitt, den das Medien-Protokoll auf einmal lädt (Videos).
-pub const MEDIA_CHUNK: u64 = 4 * 1024 * 1024;
-/// Größte Datei, die das Medien-Protokoll am Stück lädt (Bilder).
-pub const MEDIA_MAX: u64 = 32 * 1024 * 1024;
+/// Nachrichten-Flag: Sprachnachricht
+const VOICE_MESSAGE: u64 = 1 << 13;
 
+/// Zusatzdaten einer Sprachnachricht (genau ein Anhang, sonst nichts).
 #[derive(Debug, Clone)]
-pub struct UploadFile {
-    pub name: String,
-    pub mime: String,
-    pub data: Vec<u8>,
-    /// Bildbeschreibung (Alt-Text, höchstens 1024 Zeichen)
-    pub description: Option<String>,
-    /// Erst nach Antippen sichtbar
-    pub spoiler: bool,
-}
-
-/// Höchstlänge einer Bildbeschreibung.
-pub const ALT_TEXT_MAX: usize = 1024;
-
-impl UploadFile {
-    /// Dateiname wie hochgeladen: Spoiler tragen zusätzlich das alte `SPOILER_`-Präfix,
-    /// damit auch ältere Clients sie verbergen.
-    pub fn upload_name(&self) -> String {
-        if self.spoiler && !self.name.starts_with("SPOILER_") {
-            format!("SPOILER_{}", self.name)
-        } else {
-            self.name.clone()
-        }
-    }
-
-    /// Eintrag in `attachments` der Nachricht.
-    pub fn attachment_entry(&self, index: usize) -> Value {
-        let mut a = json!({"id": index, "filename": self.upload_name()});
-        if let Some(d) = self.description.as_deref().map(str::trim).filter(|d| !d.is_empty()) {
-            let clean: String = d.chars().map(|c| if c.is_control() { ' ' } else { c }).take(ALT_TEXT_MAX).collect();
-            a["description"] = json!(clean);
-        }
-        if self.spoiler {
-            a["is_spoiler"] = json!(true);
-        }
-        a
-    }
+pub struct VoiceNote {
+    pub seconds: f32,
+    /// Lautstärke-Verlauf, Base64
+    pub waveform: String,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -79,6 +52,79 @@ pub struct OutgoingMessage {
     pub sticker_ids: Vec<String>,
     /// Umfrage (geprüft mit `manage::poll_body`; Nachricht darf dann leer sein)
     pub poll: Option<Value>,
+    /// Ohne Benachrichtigung („@silent“)
+    pub silent: bool,
+    /// Antwort, die die andere Person nicht erwähnt
+    pub quiet_reply: bool,
+    pub voice: Option<VoiceNote>,
+    pub progress: Option<Progress>,
+}
+
+/// Filter der Nachrichtensuche.
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+#[serde(default)]
+pub struct SearchFilters {
+    pub author_id: Option<String>,
+    pub mentions: Option<String>,
+    /// Was die Nachricht enthält, siehe [`SEARCH_HAS`]
+    pub has: Vec<String>,
+    /// Zeitraum in Millisekunden seit 1970
+    pub after: Option<u64>,
+    pub before: Option<u64>,
+    pub pinned: Option<bool>,
+    /// `new` (Vorgabe), `old` oder `relevant`
+    pub sort: Option<String>,
+    /// Auch altersbeschränkte Kanäle
+    #[serde(skip)]
+    pub nsfw: bool,
+}
+
+const SEARCH_HAS: [&str; 9] = ["image", "video", "file", "link", "embed", "sound", "sticker", "poll", "snapshot"];
+
+impl SearchFilters {
+    /// Anfrageteil wie `&author_id=1&has=image`; leer, wenn nichts eingrenzt.
+    fn query(&self) -> Result<String> {
+        let mut q = String::new();
+        for (key, id) in [("author_id", &self.author_id), ("mentions", &self.mentions)] {
+            if let Some(id) = id {
+                check_id(id)?;
+                q.push_str(&format!("&{key}={id}"));
+            }
+        }
+        for has in &self.has {
+            if !SEARCH_HAS.contains(&has.as_str()) {
+                return Err(Error::Invalid(tr("core.error.badInput")));
+            }
+            q.push_str(&format!("&has={has}"));
+        }
+        for (key, ms) in [("min_id", self.after), ("max_id", self.before)] {
+            if let Some(ms) = ms {
+                q.push_str(&format!("&{key}={}", snowflake::from_unix_ms(ms)));
+            }
+        }
+        if self.pinned == Some(true) {
+            q.push_str("&pinned=true");
+        }
+        Ok(q)
+    }
+
+    fn order(&self) -> &'static str {
+        match self.sort.as_deref() {
+            Some("old") => "&sort_by=timestamp&sort_order=asc",
+            Some("relevant") => "&sort_by=relevance",
+            _ => "",
+        }
+    }
+}
+
+/// Filter der Beiträge eines Forums.
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+#[serde(default)]
+pub struct ThreadFilter {
+    pub name: Option<String>,
+    pub tags: Vec<String>,
+    /// `last_message_time` (Vorgabe) oder `creation_time`
+    pub sort: Option<String>,
 }
 
 /// Welche Nachrichten eines Kanals geladen werden.
@@ -108,57 +154,14 @@ pub enum SearchScope<'a> {
     Channel(&'a str),
 }
 
-/// Byte-Bereich einer Medienanfrage (HTTP `Range`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ByteRange {
-    /// Ab `start`, optional bis einschließlich `end`
-    From(u64, Option<u64>),
-    /// Die letzten n Bytes
-    Last(u64),
-}
-
-impl ByteRange {
-    /// Liest `bytes=0-99`, `bytes=100-` oder `bytes=-500` (nur der erste Bereich).
-    pub fn parse(header: &str) -> Option<Self> {
-        let spec = header.trim().strip_prefix("bytes=")?.split(',').next()?.trim();
-        let (start, end) = spec.split_once('-')?;
-        let (start, end) = (start.trim(), end.trim());
-        if start.is_empty() {
-            return end.parse().ok().filter(|n| *n > 0).map(ByteRange::Last);
-        }
-        let start: u64 = start.parse().ok()?;
-        let end = if end.is_empty() { None } else { Some(end.parse().ok()?) };
-        if end.is_some_and(|e| e < start) {
-            return None;
-        }
-        Some(ByteRange::From(start, end))
-    }
-
-    /// Als `Range`-Wert, auf höchstens [`MEDIA_CHUNK`] Bytes begrenzt.
-    fn header_value(self) -> String {
-        match self {
-            ByteRange::From(start, end) => {
-                let last = start.saturating_add(MEDIA_CHUNK - 1);
-                format!("bytes={start}-{}", end.map_or(last, |e| e.min(last)))
-            }
-            ByteRange::Last(n) => format!("bytes=-{}", n.min(MEDIA_CHUNK)),
-        }
-    }
-}
-
-/// Antwort eines Medienservers für das Medien-Protokoll der Oberfläche.
-#[derive(Debug)]
-pub struct Media {
-    pub status: u16,
-    pub content_type: Option<String>,
-    pub content_range: Option<String>,
-    pub body: Vec<u8>,
-}
+/// Fehlercode: Discord verlangt eine zweite Bestätigung.
+const MFA_REQUIRED: i64 = 60_003;
 
 enum Body<'a> {
     None,
     Json(&'a Value),
-    Multipart(&'a (dyn Fn() -> Result<Form> + Sync)),
+    /// Formular und Zeitgrenze
+    Multipart(&'a (dyn Fn() -> Result<Form> + Sync), Duration),
 }
 
 pub struct Http {
@@ -168,6 +171,8 @@ pub struct Http {
     token: RwLock<Option<String>>,
     /// Kennung des Clients (User-Agent, Super-Properties, Sprache) für jede Anfrage.
     identity: RwLock<HeaderMap>,
+    /// Zweite Bestätigung für heikle Schritte und wann sie erteilt wurde
+    mfa: RwLock<Option<(String, Instant)>>,
 }
 
 impl Http {
@@ -177,6 +182,7 @@ impl Http {
             proxy: RwLock::new(proxy),
             token: RwLock::new(None),
             identity: RwLock::new(identity_headers(info)),
+            mfa: RwLock::new(None),
         })
     }
 
@@ -222,6 +228,7 @@ impl Http {
     }
 
     pub fn set_token(&self, token: Option<String>) {
+        self.forget_mfa();
         *self.token.write().unwrap_or_else(|e| e.into_inner()) = token;
     }
 
@@ -257,9 +264,11 @@ impl Http {
         reason: Option<&str>,
     ) -> Result<Value> {
         use base64::Engine as _;
-        let url = format!("{API_BASE}{path}");
+        let url = format!("{}{path}", testserver::addresses().map_or(API_BASE, |(rest, _)| rest));
         let context = context.map(|c| base64::engine::general_purpose::STANDARD.encode(c.to_string()));
         let mut attempt = 0u32;
+        // Die Bestätigung geht nur mit, wenn Discord danach fragt
+        let mut mfa: Option<String> = None;
         loop {
             attempt += 1;
             let mut req = self.client().request(method.clone(), &url).headers(self.identity());
@@ -272,10 +281,13 @@ impl Http {
             if let Some(r) = reason {
                 req = req.header("X-Audit-Log-Reason", r);
             }
+            if let Some(t) = &mfa {
+                req = req.header("X-Discord-MFA-Authorization", t);
+            }
             req = match &body {
                 Body::None => req,
                 Body::Json(v) => req.json(v),
-                Body::Multipart(build) => req.multipart(build()?),
+                Body::Multipart(build, limit) => req.multipart(build()?).timeout(*limit),
             };
 
             let resp = req.send().await.map_err(|e| self.network_error(e))?;
@@ -310,7 +322,17 @@ impl Http {
                 return Ok(json);
             }
             if status == StatusCode::UNAUTHORIZED {
-                return Err(Error::Unauthorized);
+                if json["code"].as_i64() != Some(MFA_REQUIRED) || !json["mfa"].is_object() {
+                    return Err(Error::Unauthorized);
+                }
+                if mfa.is_none() {
+                    mfa = self.mfa_token();
+                    if mfa.is_some() {
+                        continue;
+                    }
+                }
+                self.forget_mfa();
+                return Err(Error::Mfa(json["mfa"].clone()));
             }
             return Err(Error::from_api(status.as_u16(), &json));
         }
@@ -329,6 +351,9 @@ impl Http {
     /// Build-Nummer des aktuellen Web-Clients, von der öffentlichen Loginseite
     /// (ohne Token). `None`, wenn sie nicht zu ermitteln ist.
     pub async fn web_build_number(&self) -> Option<u64> {
+        if testserver::addresses().is_some() {
+            return None;
+        }
         let identity = self.identity();
         let mut req = self
             .client()
@@ -379,18 +404,19 @@ impl Http {
 
     /// Volltextsuche. Antwortet Discord mit `code` 110000, baut es den
     /// Suchindex gerade auf (`retry_after` Sekunden warten).
-    pub async fn search(&self, scope: SearchScope<'_>, content: &str, author_id: Option<&str>, offset: u32) -> Result<Value> {
+    pub async fn search(&self, scope: SearchScope<'_>, content: &str, filters: &SearchFilters, offset: u32) -> Result<Value> {
         let content: String = content.trim().chars().take(512).collect();
         let mut query = String::new();
         if !content.is_empty() {
             query.push_str(&format!("&content={}", encode_path_segment(&content)));
         }
-        if let Some(author) = author_id {
-            check_id(author)?;
-            query.push_str(&format!("&author_id={author}"));
-        }
+        query.push_str(&filters.query()?);
         if query.is_empty() {
             return Err(Error::Invalid(tr("core.error.searchEmpty")));
+        }
+        query.push_str(filters.order());
+        if filters.nsfw {
+            query.push_str("&include_nsfw=true");
         }
         if offset > 0 {
             query.push_str(&format!("&offset={}", offset.min(9975)));
@@ -446,7 +472,7 @@ impl Http {
     pub async fn user_profile(&self, user_id: &str, guild_id: Option<&str>) -> Result<Value> {
         check_id(user_id)?;
         let mut path = format!(
-            "/users/{user_id}/profile?with_mutual_guilds=true&with_mutual_friends=false&with_mutual_friends_count=false"
+            "/users/{user_id}/profile?with_mutual_guilds=true&with_mutual_friends=true&with_mutual_friends_count=false"
         );
         if let Some(g) = guild_id {
             check_id(g)?;
@@ -466,13 +492,21 @@ impl Http {
 
     /// Threads eines Kanals oder Beiträge eines Forums, neueste Aktivität zuerst.
     /// Antwort: `{ threads, members, has_more, total_results, first_messages }`.
-    pub async fn search_threads(&self, channel_id: &str, archived: bool, offset: u32) -> Result<Value> {
+    pub async fn search_threads(&self, channel_id: &str, archived: bool, offset: u32, filter: &ThreadFilter) -> Result<Value> {
         check_id(channel_id)?;
         let offset = offset.min(9975);
-        self.get(&format!(
-            "/channels/{channel_id}/threads/search?archived={archived}&sort_by=last_message_time&sort_order=desc&limit=25&offset={offset}"
-        ))
-        .await
+        let sort = if filter.sort.as_deref() == Some("creation_time") { "creation_time" } else { "last_message_time" };
+        let mut path =
+            format!("/channels/{channel_id}/threads/search?archived={archived}&sort_by={sort}&sort_order=desc&limit=25&offset={offset}");
+        if let Some(name) = filter.name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
+            let name: String = name.chars().take(100).collect();
+            path.push_str(&format!("&name={}", encode_path_segment(&name)));
+        }
+        for tag in filter.tags.iter().take(20) {
+            check_id(tag)?;
+            path.push_str(&format!("&tag={tag}"));
+        }
+        self.get(&path).await
     }
 
     pub async fn channel(&self, channel_id: &str) -> Result<Value> {
@@ -508,23 +542,28 @@ impl Http {
     }
 
     /// Neuer Beitrag in einem Forum: Titel, erste Nachricht und Tags.
-    pub async fn create_forum_post(&self, channel_id: &str, name: &str, content: &str, tags: &[String]) -> Result<Value> {
+    pub async fn create_forum_post(&self, channel_id: &str, name: &str, content: &str, tags: &[String], files: &[UploadFile]) -> Result<Value> {
         check_id(channel_id)?;
         let name = crate::threads::clean_name(name).ok_or_else(|| Error::Other(tr("core.error.badThreadName")))?;
         let content = content.trim();
-        if content.is_empty() {
+        if content.is_empty() && files.is_empty() {
             return Err(Error::Other(tr("core.error.emptyMessage")));
         }
         for t in tags {
             check_id(t)?;
         }
-        let body = json!({
+        let mut body = json!({
             "name": name,
             "auto_archive_duration": 1440,
             "applied_tags": tags.iter().take(5).collect::<Vec<_>>(),
             "message": { "content": content },
         });
-        self.request(Method::POST, &format!("/channels/{channel_id}/threads"), Body::Json(&body)).await
+        let path = format!("/channels/{channel_id}/threads");
+        if files.is_empty() {
+            return self.request(Method::POST, &path, Body::Json(&body)).await;
+        }
+        body["message"]["attachments"] = files.iter().enumerate().map(|(i, f)| f.attachment_entry(i)).collect();
+        self.upload(channel_id, &path, body, files, None).await
     }
 
     // ---------------------------------------------------------------- Freunde
@@ -577,44 +616,24 @@ impl Http {
         .map(|_| ())
     }
 
-    // ---------------------------------------------------------------- Medien
-
-    /// Lädt ein Bild oder Video von Discords Medienservern – ohne Token,
-    /// aber auf demselben Weg (Proxy) wie alle anderen Anfragen.
-    /// `range`: höchstens [`MEDIA_CHUNK`] Bytes auf einmal (Videos).
-    pub async fn media(&self, url: &str, range: Option<ByteRange>) -> Result<Media> {
-        let url = media_url(url).ok_or_else(|| Error::Invalid(tr("core.error.invalidLink")))?;
-        let identity = self.identity();
-        let mut req = self
+    /// Neueste veröffentlichte Version (`1.2.3`), von GitHub. Ohne Token und ohne
+    /// Kennung des Discord-Clients, aber über denselben Proxy.
+    pub async fn latest_release(&self) -> Result<String> {
+        let url = match testserver::addresses() {
+            Some((rest, _)) => format!("{rest}/latest-release"),
+            None => RELEASES.to_string(),
+        };
+        let resp = self
             .client()
             .get(url)
-            .timeout(Duration::from_secs(120))
-            .header(ACCEPT, "*/*")
-            .header(ACCEPT_ENCODING, "identity");
-        for name in [USER_AGENT, ACCEPT_LANGUAGE] {
-            if let Some(value) = identity.get(&name) {
-                req = req.header(name.clone(), value.clone());
-            }
-        }
-        if let Some(range) = range {
-            req = req.header(RANGE, range.header_value());
-        }
-        let mut resp = req.send().await.map_err(|e| self.network_error(e))?;
-        let header = |name| resp.headers().get(name).and_then(|v: &HeaderValue| v.to_str().ok()).map(str::to_string);
-        let content_type = header(CONTENT_TYPE);
-        let content_range = header(CONTENT_RANGE);
-        let status = resp.status().as_u16();
-        if resp.content_length().is_some_and(|len| len > MEDIA_MAX) {
-            return Err(Error::Invalid(tr("core.error.mediaTooLarge")));
-        }
-        let mut body = Vec::new();
-        while let Some(chunk) = resp.chunk().await.map_err(|e| self.network_error(e))? {
-            if (body.len() + chunk.len()) as u64 > MEDIA_MAX {
-                return Err(Error::Invalid(tr("core.error.mediaTooLarge")));
-            }
-            body.extend_from_slice(&chunk);
-        }
-        Ok(Media { status, content_type, content_range, body })
+            .timeout(Duration::from_secs(30))
+            .header(USER_AGENT, "Rostfrei")
+            .header(ACCEPT, "application/vnd.github+json")
+            .send()
+            .await
+            .map_err(|e| self.network_error(e))?;
+        let answer: Value = resp.json().await.unwrap_or_default();
+        release_version(answer["tag_name"].as_str().unwrap_or_default()).ok_or_else(|| Error::Other(tr("core.update.failed")))
     }
 
     /// Fragt beim Tor-Projekt nach, ob Anfragen über Tor ankommen. Nur auf
@@ -642,19 +661,23 @@ impl Http {
         if msg.sticker_ids.len() > 3 || !msg.sticker_ids.iter().all(|id| snowflake::is_valid(id)) {
             return Err(Error::Invalid(tr("core.error.badInput")));
         }
+        let voice_ok = msg.files.len() == 1 && msg.content.trim().is_empty() && msg.sticker_ids.is_empty() && msg.poll.is_none();
+        if msg.voice.is_some() && !voice_ok {
+            return Err(Error::Invalid(tr("core.error.badInput")));
+        }
         if msg.content.chars().count() > 4000 {
             return Err(Error::Invalid(tr("core.error.messageTooLong")));
         }
         let total: usize = msg.files.iter().map(|f| f.data.len()).sum();
         if total > MAX_UPLOAD_BYTES {
-            return Err(Error::Invalid(tr("core.error.attachmentsTooLarge")));
+            return Err(Error::Invalid(upload_too_large()));
         }
 
         let mut payload = json!({
             "content": msg.content,
             "nonce": msg.nonce.clone().unwrap_or_else(snowflake::nonce),
             "tts": false,
-            "flags": 0,
+            "flags": if msg.silent { SUPPRESS_NOTIFICATIONS } else { 0 } | if msg.voice.is_some() { VOICE_MESSAGE } else { 0 },
         });
         if let Some(reply) = &msg.reply_to {
             check_id(reply)?;
@@ -663,6 +686,9 @@ impl Http {
                 reference["guild_id"] = json!(g);
             }
             payload["message_reference"] = reference;
+            if msg.quiet_reply {
+                payload["allowed_mentions"] = json!({"parse": ["users", "roles", "everyone"], "replied_user": false});
+            }
         }
         if !msg.sticker_ids.is_empty() {
             payload["sticker_ids"] = json!(msg.sticker_ids);
@@ -677,22 +703,13 @@ impl Http {
         }
 
         payload["attachments"] = msg.files.iter().enumerate().map(|(i, f)| f.attachment_entry(i)).collect();
-        let payload_text = payload.to_string();
-        let files = &msg.files;
-        let build = move || -> Result<Form> {
-            let mut form = Form::new().text("payload_json", payload_text.clone());
-            for (i, f) in files.iter().enumerate() {
-                let part = Part::bytes(f.data.clone())
-                    .file_name(f.upload_name())
-                    .mime_str(if f.mime.is_empty() { "application/octet-stream" } else { &f.mime })?;
-                form = form.part(format!("files[{i}]"), part);
-            }
-            Ok(form)
-        };
-        self.request(Method::POST, &path, Body::Multipart(&build)).await
+        if let Some(note) = &msg.voice {
+            payload["attachments"][0]["duration_secs"] = json!(note.seconds);
+            payload["attachments"][0]["waveform"] = json!(note.waveform);
+        }
+        self.upload(channel_id, &path, payload, &msg.files, msg.progress.as_ref()).await
     }
 
-    // ------------------------------------------------------------- Verwaltung
 
     /// Einladung ansehen (mit ungefähren Mitgliederzahlen).
     pub async fn invite(&self, code: &str) -> Result<Value> {
@@ -821,19 +838,9 @@ impl Http {
         self.request_reason(Method::PATCH, &format!("/channels/{channel_id}"), Body::Json(body), reason).await
     }
 
-    pub async fn create_channel(&self, guild_id: &str, body: &Value) -> Result<Value> {
-        check_id(guild_id)?;
-        self.request(Method::POST, &format!("/guilds/{guild_id}/channels"), Body::Json(body)).await
-    }
-
     pub async fn delete_channel(&self, channel_id: &str) -> Result<()> {
         check_id(channel_id)?;
         self.request(Method::DELETE, &format!("/channels/{channel_id}"), Body::None).await.map(|_| ())
-    }
-
-    pub async fn modify_guild(&self, guild_id: &str, body: &Value) -> Result<Value> {
-        check_id(guild_id)?;
-        self.request(Method::PATCH, &format!("/guilds/{guild_id}"), Body::Json(body)).await
     }
 
     pub async fn modify_me(&self, body: &Value) -> Result<Value> {
@@ -954,25 +961,13 @@ impl Http {
     pub async fn create_interaction(&self, payload: &Value, files: &[UploadFile]) -> Result<()> {
         let total: usize = files.iter().map(|f| f.data.len()).sum();
         if total > MAX_UPLOAD_BYTES {
-            return Err(Error::Invalid(tr("core.error.attachmentsTooLarge")));
+            return Err(Error::Invalid(upload_too_large()));
         }
         if files.is_empty() {
             self.request(Method::POST, "/interactions", Body::Json(payload)).await?;
             return Ok(());
         }
-        let payload_text = payload.to_string();
-        let build = move || -> Result<Form> {
-            let mut form = Form::new().text("payload_json", payload_text.clone());
-            for (i, f) in files.iter().enumerate() {
-                let part = Part::bytes(f.data.clone())
-                    .file_name(f.upload_name())
-                    .mime_str(if f.mime.is_empty() { "application/octet-stream" } else { &f.mime })?;
-                form = form.part(format!("files[{i}]"), part);
-            }
-            Ok(form)
-        };
-        self.request(Method::POST, "/interactions", Body::Multipart(&build)).await?;
-        Ok(())
+        self.multipart("/interactions", payload, files, None).await.map(|_| ())
     }
 
     pub async fn edit_message(&self, channel_id: &str, message_id: &str, content: &str) -> Result<Value> {
@@ -1152,19 +1147,6 @@ fn build_client(proxy: Option<&Proxy>) -> Result<reqwest::Client> {
     Ok(builder.build()?)
 }
 
-/// Erlaubt nur Discords Medienserver (wie die CSP der Oberfläche).
-pub fn media_url(url: &str) -> Option<reqwest::Url> {
-    let parsed = reqwest::Url::parse(url).ok()?;
-    let host = parsed.host_str()?;
-    let allowed = host == "cdn.discordapp.com" || (host.ends_with(".discordapp.net") && host.len() > ".discordapp.net".len());
-    (parsed.scheme() == "https"
-        && allowed
-        && parsed.port().is_none()
-        && parsed.username().is_empty()
-        && parsed.password().is_none())
-    .then_some(parsed)
-}
-
 /// Discords Antwort auf Pfade, die es (noch) nicht gibt: 404/405 mit Code 0.
 fn is_unknown_route(e: &Error) -> bool {
     matches!(e, Error::Api { status: 404 | 405, code: 0, .. })
@@ -1194,6 +1176,13 @@ fn identity_headers(info: &ClientInfo) -> HeaderMap {
         }
     }
     headers
+}
+
+/// `v1.2.3` → `1.2.3`; alles andere gilt nicht.
+fn release_version(tag: &str) -> Option<String> {
+    let version = tag.strip_prefix('v')?;
+    let number = |p: &str| (1..=4).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit());
+    (version.split('.').count() == 3 && version.split('.').all(number)).then(|| version.to_string())
 }
 
 /// Liest `"BUILD_NUMBER":"123456"` aus der Loginseite.
@@ -1227,41 +1216,11 @@ mod tests {
     }
 
     #[test]
-    fn only_discord_media_servers() {
-        for ok in [
-            "https://cdn.discordapp.com/avatars/1/abc.webp?size=64",
-            "https://media.discordapp.net/attachments/1/2/bild.png?ex=1&is=2&hm=3",
-            "https://images-ext-1.discordapp.net/external/abc/https/example.com/a.png",
-        ] {
-            assert!(media_url(ok).is_some(), "{ok}");
+    fn only_plain_release_versions() {
+        assert_eq!(release_version("v1.10.2").as_deref(), Some("1.10.2"));
+        for bad in ["1.0.0", "v1.0", "v1.0.0-beta", "v1..0", "v1.0.0/../x", "v1.0.99999", ""] {
+            assert_eq!(release_version(bad), None, "{bad}");
         }
-        for bad in [
-            "http://cdn.discordapp.com/a.png",
-            "https://cdn.discordapp.com.evil.example/a.png",
-            "https://discordapp.net/a.png",
-            "https://evil.example/?https://cdn.discordapp.com/",
-            "https://cdn.discordapp.com:8443/a.png",
-            "https://user@cdn.discordapp.com/a.png",
-            "https://discord.com/api/v9/users/@me",
-            "rfmedia://localhost/x",
-        ] {
-            assert!(media_url(bad).is_none(), "{bad}");
-        }
-    }
-
-    #[test]
-    fn byte_ranges_are_limited() {
-        assert_eq!(ByteRange::parse("bytes=0-99"), Some(ByteRange::From(0, Some(99))));
-        assert_eq!(ByteRange::parse("bytes=100-"), Some(ByteRange::From(100, None)));
-        assert_eq!(ByteRange::parse("bytes=-500"), Some(ByteRange::Last(500)));
-        assert_eq!(ByteRange::parse("bytes=5-6, 9-10"), Some(ByteRange::From(5, Some(6))));
-        for bad in ["bytes=9-1", "bytes=a-", "items=0-1", "bytes=-0", "bytes=-", ""] {
-            assert_eq!(ByteRange::parse(bad), None, "{bad}");
-        }
-        assert_eq!(ByteRange::From(0, None).header_value(), format!("bytes=0-{}", MEDIA_CHUNK - 1));
-        assert_eq!(ByteRange::From(10, Some(20)).header_value(), "bytes=10-20");
-        assert_eq!(ByteRange::From(0, Some(u64::MAX)).header_value(), format!("bytes=0-{}", MEDIA_CHUNK - 1));
-        assert_eq!(ByteRange::Last(u64::MAX).header_value(), format!("bytes=-{MEDIA_CHUNK}"));
     }
 
     #[test]

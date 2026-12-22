@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -6,6 +6,8 @@ use rostfrei_core::proxy::{TOR_BROWSER_PORT, TOR_PORT};
 use rostfrei_core::{ClientInfo, GatewayHandle, Http, Proxy, Session};
 use serde::{Deserialize, Serialize};
 use tauri::Url;
+
+use crate::voice::UserVolume;
 
 /// Einstellungen der Oberfläche und des Clients (in `settings.json`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -40,6 +42,8 @@ pub struct Settings {
     pub app_icon: String,
     /// Anderen anzeigen, dass man gerade tippt
     pub send_typing: bool,
+    /// Unbekannte Wörter beim Schreiben unterringeln
+    pub spell_check: bool,
     /// Eigener Status: `auto` (wie in Discord eingestellt), `online`, `idle`, `dnd`, `invisible`
     pub status: String,
     /// Veraltet (bis 0.3.1): wird beim Laden zu `status = invisible`
@@ -47,6 +51,8 @@ pub struct Settings {
     pub start_invisible: bool,
     pub notifications: bool,
     pub notification_content: bool,
+    /// Nur bei Erwähnungen und Direktnachrichten, auch wenn ein Server alles melden soll
+    pub notify_mentions_only: bool,
     /// Android: Verbindung im Hintergrund per Vordergrunddienst offen halten
     pub background_connection: bool,
     /// Bilder und Videos automatisch laden
@@ -54,6 +60,16 @@ pub struct Settings {
     pub show_embeds: bool,
     /// Vor dem Öffnen von Links mit abweichendem Text nachfragen
     pub confirm_links: bool,
+    /// Server, in denen man altersbeschränkte Kanäle sehen möchte
+    pub nsfw_guilds: Vec<String>,
+    /// „ID kopieren“ in den Menüs
+    pub developer_mode: bool,
+    /// Beim automatischen Start nur das Symbol in der Leiste zeigen
+    pub start_hidden: bool,
+    /// Schließen lässt Rostfrei im Hintergrund weiterlaufen
+    pub close_to_tray: bool,
+    /// Einmal am Tag bei GitHub nach einer neuen Version sehen
+    pub check_updates: bool,
     /// Sprache der Oberfläche: `auto` (Systemsprache) oder ein Code wie `de`, `pt-BR`
     pub language: String,
     /// Discords Sprachcode (folgt der Oberflächensprache), z. B. `de`, `en-US`
@@ -65,6 +81,40 @@ pub struct Settings {
     pub proxy_mode: String,
     /// Eigener Proxy, z. B. `socks5://127.0.0.1:9050` oder `http://127.0.0.1:8118`
     pub proxy_url: String,
+    /// Mikrofon und Lautsprecher (Kennung des Geräts, leer = Standard des Systems)
+    pub voice_input: String,
+    pub voice_output: String,
+    /// Lautstärken, 0–2
+    pub voice_input_volume: f32,
+    pub voice_output_volume: f32,
+    /// Wann gesendet wird: `auto` (Sprache erkennen), `level` (ab einem Pegel), `push` (Taste halten)
+    pub voice_mode: String,
+    /// Schwelle für `level` in dBFS
+    pub voice_threshold: f32,
+    /// Taste für `push` (`KeyboardEvent.code`)
+    pub voice_push_key: String,
+    /// … auch, wenn Rostfrei nicht im Vordergrund ist (Computer)
+    pub voice_push_global: bool,
+    /// Rauschunterdrückung: `off`, `standard` oder `strong`
+    pub voice_noise: String,
+    pub voice_echo: bool,
+    pub voice_auto_gain: bool,
+    /// Hinweistöne beim Kommen, Gehen und Stummschalten
+    pub voice_sounds: bool,
+    /// Bei eingehenden Anrufen klingeln
+    pub voice_ring: bool,
+    /// Anrufe und Sprachkanäle immer stumm betreten
+    pub voice_join_muted: bool,
+    /// Ein Klick auf einen Sprachkanal betritt ihn sofort
+    pub voice_click_join: bool,
+    /// Kamera (Geräte-ID der WebView; leer = Standard) und Bildgrößen
+    pub voice_camera: String,
+    pub voice_camera_quality: String,
+    pub voice_share_quality: String,
+    /// Eigenes Kamerabild gespiegelt zeigen (nur bei einem selbst)
+    pub voice_mirror: bool,
+    /// Lautstärke einzelner Personen, `stream:<ID>` für ihre Übertragung
+    pub voice_users: HashMap<String, UserVolume>,
 }
 
 impl Settings {
@@ -131,19 +181,46 @@ impl Default for Settings {
             custom_css: String::new(),
             app_icon: crate::app_icon::DEFAULT_ICON.into(),
             send_typing: false,
+            spell_check: true,
             status: "auto".into(),
             start_invisible: false,
             notifications: true,
             notification_content: true,
+            notify_mentions_only: false,
             background_connection: false,
             load_media: true,
             show_embeds: true,
             confirm_links: true,
+            nsfw_guilds: Vec::new(),
+            developer_mode: false,
+            start_hidden: false,
+            close_to_tray: false,
+            check_updates: false,
             language: "auto".into(),
             locale: "en-US".into(),
             build_number: None,
             proxy_mode: "off".into(),
             proxy_url: String::new(),
+            voice_input: String::new(),
+            voice_output: String::new(),
+            voice_input_volume: 1.0,
+            voice_output_volume: 1.0,
+            voice_mode: "auto".into(),
+            voice_threshold: -45.0,
+            voice_push_key: "ControlRight".into(),
+            voice_push_global: false,
+            voice_noise: "standard".into(),
+            voice_echo: true,
+            voice_auto_gain: true,
+            voice_sounds: true,
+            voice_ring: true,
+            voice_join_muted: false,
+            voice_click_join: cfg!(desktop),
+            voice_camera: String::new(),
+            voice_camera_quality: "medium".into(),
+            voice_share_quality: "medium".into(),
+            voice_mirror: true,
+            voice_users: HashMap::new(),
         }
     }
 }

@@ -14,6 +14,8 @@ pub enum Error {
         message: String,
     },
     Unauthorized,
+    /// Discord verlangt eine zweite Bestätigung (Ticket und mögliche Wege)
+    Mfa(Value),
     RateLimited(f64),
     Invalid(String),
     Other(String),
@@ -25,6 +27,8 @@ impl fmt::Display for Error {
             Error::Network(e) => trf("core.error.network", &[("detail", e)]),
             Error::Api { message, .. } => message.clone(),
             Error::Unauthorized => tr("core.error.unauthorized"),
+            // Die Oberfläche erkennt das am Anfang, fragt nach und wiederholt den Schritt
+            Error::Mfa(request) => format!("mfa:{request}"),
             Error::RateLimited(secs) => trf("core.error.rateLimited", &[("seconds", &format!("{secs:.0}"))]),
             Error::Invalid(detail) => trf("core.error.invalid", &[("detail", detail)]),
             Error::Other(message) => message.clone(),

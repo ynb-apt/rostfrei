@@ -24,7 +24,7 @@ fn last_sent() -> std::sync::MutexGuard<'static, Option<(String, Value)>> {
 }
 
 /// Status für Opcode 3: der gewählte, bei „automatisch“ der in Discord gespeicherte.
-fn current_status(state: &AppState) -> String {
+pub fn current_status(state: &AppState) -> String {
     let setting = lock(&state.settings).status.clone();
     if matches!(setting.as_str(), "online" | "idle" | "dnd" | "invisible") {
         return setting;

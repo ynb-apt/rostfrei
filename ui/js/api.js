@@ -3,6 +3,10 @@
 // laufen auch die über den Rust-Kern).
 
 import { t as tr } from './i18n.js';
+import { fileToBase64 } from './util.js';
+
+/** Dateien gehen in Stücken von 1 MiB an den Rust-Kern. */
+const CHUNK = 1024 * 1024;
 
 function tauri() {
   const t = window.__TAURI__;
@@ -11,6 +15,22 @@ function tauri() {
 }
 
 const invoke = (cmd, args) => tauri().core.invoke(cmd, args);
+
+let askMfa = null;
+
+/** fn({ ticket, methods }) → true, sobald die zweite Bestätigung erteilt ist */
+export const setMfaHandler = (fn) => { askMfa = fn; };
+
+/** Wie invoke – verlangt Discord eine zweite Bestätigung, wird gefragt und der Schritt wiederholt. */
+async function guarded(cmd, args) {
+  try {
+    return await invoke(cmd, args);
+  } catch (err) {
+    const text = typeof err === 'string' ? err : '';
+    if (!askMfa || !text.startsWith('mfa:') || !(await askMfa(JSON.parse(text.slice(4))))) throw err;
+    return invoke(cmd, args);
+  }
+}
 
 export function listen(event, handler) {
   return tauri().event.listen(event, (e) => {
@@ -27,6 +47,19 @@ export const api = {
   loginToken: (token) => invoke('login_token', { token }),
   startWebLogin: () => invoke('start_web_login'),
   logout: () => invoke('logout'),
+  /** Andere Konten auf diesem Gerät → [{ id, username, global_name, avatar }] */
+  listAccounts: () => invoke('list_accounts'),
+  /** Aktives Konto beiseitelegen (ohne es abzumelden) und die Anmeldung zeigen */
+  parkAccount: () => invoke('park_account'),
+  switchAccount: (id) => invoke('switch_account', { id }),
+  forgetAccount: (id) => invoke('forget_account', { id }),
+  /** Angeklickte Mitteilung → { channel_id, guild_id } oder null */
+  takeOpenRequest: () => invoke('take_open_request'),
+  /** Computer: { tray, autostart } */
+  desktopState: () => invoke('desktop_state'),
+  setAutostart: (on) => invoke('set_autostart', { on }),
+  /** → { version, url }; fragt GitHub */
+  latestRelease: () => invoke('latest_release'),
   getSnapshot: () => invoke('get_snapshot'),
   getChannels: (guildId) => invoke('get_channels', { guildId }),
   /** Kanäle aller Server für den Schnellwechsler (ohne Abos) */
@@ -37,8 +70,36 @@ export const api = {
   fetchMessages: (channelId, page = {}) => invoke('fetch_messages', {
     channelId, before: page.before || null, after: page.after || null, around: page.around || null,
   }),
-  sendMessage: (channelId, content, nonce, replyTo = null, files = null, stickerIds = null, poll = null) =>
-    invoke('send_message', { channelId, content, nonce, replyTo, files, stickerIds, poll }),
+  /**
+   * files: [{ name, mime, description, spoiler, upload (aus stageFile) | data (Base64) }]
+   * options: { silent, ping (Antwort erwähnt), voice: { duration, waveform } }
+   */
+  sendMessage: (channelId, content, nonce, replyTo = null, files = null, stickerIds = null, poll = null, options = {}) =>
+    invoke('send_message', { channelId, content, nonce, replyTo, files, stickerIds, poll, options }),
+  /** Datei in Stücken an den Rust-Kern geben → Kennung für sendMessage */
+  async stageFile(file) {
+    let id = null;
+    let at = 0;
+    do {
+      const part = file.slice(at, at + CHUNK);
+      id = await invoke('stage_chunk', { id, data: await fileToBase64(part) });
+      at += CHUNK;
+    } while (at < file.size);
+    return id;
+  },
+  cancelUpload: (nonce) => invoke('cancel_transfer', { id: nonce }),
+  recordStart: () => invoke('record_start'),
+  /** → { data (Base64, OGG), duration, waveform } oder null (verworfen) */
+  recordStop: (keep) => invoke('record_stop', { keep }),
+  /** Datei von Discord im Ordner „Downloads“ speichern → { name, path } */
+  download: (id, url, name) => invoke('download', { id, url, name }),
+  cancelDownload: (id) => invoke('cancel_transfer', { id }),
+  showDownload: (path) => invoke('show_download', { path }),
+  /** Ton oder Video als Ganzes laden (wo die WebView es nicht selbst kann) → Blob */
+  async fetchMedia(url) {
+    const raw = await invoke('fetch_media', { url });
+    return raw instanceof Blob ? raw : new Blob([raw instanceof ArrayBuffer ? raw : new Uint8Array(raw)]);
+  },
   editMessage: (channelId, messageId, content) => invoke('edit_message', { channelId, messageId, content }),
   deleteMessage: (channelId, messageId) => invoke('delete_message', { channelId, messageId }),
   ack: (channelId, messageId) => invoke('ack_message', { channelId, messageId }),
@@ -60,8 +121,8 @@ export const api = {
   setAppIcon: (icon, png = null) => invoke('set_app_icon', { icon, png }),
   checkProxy: () => invoke('check_proxy'),
   /** scope: { guildId, channelId? } für Server, { channelId } für Direktnachrichten */
-  searchMessages: (scope, content, authorId = null, offset = 0) => invoke('search_messages', {
-    guildId: scope.guildId || null, channelId: scope.channelId || null, content, authorId, offset,
+  searchMessages: (scope, content, filters = {}, offset = 0) => invoke('search_messages', {
+    guildId: scope.guildId || null, channelId: scope.channelId || null, content, filters, offset,
   }),
   getPins: (channelId) => invoke('get_pins', { channelId }),
   setPinned: (channelId, messageId, pinned) => invoke('set_pinned', { channelId, messageId, pinned }),
@@ -78,14 +139,54 @@ export const api = {
   /** ranges: Abschnitte à 100 Einträge, z. B. [[0, 99], [100, 199]] */
   openMemberList: (guildId, channelId, ranges) => invoke('open_member_list', { guildId, channelId, ranges }),
   closeMemberList: () => invoke('close_member_list'),
+  // ---------------------------------------------------------------- Anrufe
+  voiceState: () => invoke('voice_state'),
+  getCalls: () => invoke('get_calls'),
+  /** ring: bei den anderen klingeln lassen; codecs: { decode, encode } */
+  voiceJoin: (channelId, ring, codecs) => invoke('voice_join', { channelId, ring, decode: codecs.decode, encode: codecs.encode }),
+  voiceLeave: () => invoke('voice_leave'),
+  /** { muted } oder { deafened } */
+  voiceMute: (change) => invoke('voice_mute', { muted: null, deafened: null, ...change }),
+  voiceKey: (down) => invoke('voice_key', { down }),
+  /** Computer: systemweite Sprechtaste ausprobieren; liefert ihren Namen, wenn das System ihn verrät */
+  tryPushKey: () => invoke('try_push_key'),
+  /** → neue Einstellungen */
+  voiceUserVolume: (userId, stream, volume, muted) => invoke('voice_user_volume', { userId, stream, volume, muted }),
+  voiceDevices: () => invoke('voice_devices'),
+  voiceSoundSources: () => invoke('voice_sound_sources'),
+  voiceCheck: (meter, test) => invoke('voice_check', { meter, test }),
+  voiceStopRinging: (channelId, userIds = null) => invoke('voice_stop_ringing', { channelId, userIds }),
+  voiceRing: (channelId, userIds = null) => invoke('voice_ring', { channelId, userIds }),
+  voiceCode: (userId) => invoke('voice_code', { userId }),
+  /** action: { mute: bool } | { deafen: bool } | { move: Kanal-ID oder null } */
+  voiceModerate: (guildId, userId, action) => invoke('voice_moderate', { guildId, userId, action }),
+  stageVoice: (action, userId = null) => invoke('stage_voice', { action, userId }),
+  stageTopic: (channelId, topic, running) => invoke('stage_topic', { channelId, topic, running }),
+  setVoiceStatus: (channelId, status) => invoke('set_voice_status', { channelId, status }),
+  getSounds: (guildId) => invoke('get_sounds', { guildId }),
+  playSound: (channelId, soundId, sourceGuildId = null) => invoke('play_sound', { channelId, soundId, sourceGuildId }),
+  /** picture: { width, height, fps, bitrate } oder null (aus) */
+  voiceCamera: (picture) => invoke('voice_camera', { picture }),
+  streamShare: (picture, sound = null) => invoke('stream_share', { picture, sound }),
+  streamWatch: (userId, watch) => invoke('stream_watch', { userId, watch }),
+  voiceFrames: (onFrame) => {
+    const channel = new (tauri().core.Channel)();
+    channel.onmessage = onFrame;
+    return invoke('voice_frames', { channel });
+  },
+  voiceFramesDone: (count) => invoke('voice_frames_done', { count }),
+  voiceWants: (link, wants) => invoke('voice_wants', { link, wants }),
+  voiceKeyframe: (link, ssrc) => invoke('voice_keyframe', { link, ssrc }),
+  /** bytes: Kopf und kodiertes Bild (siehe voice_frame in voice.rs) */
+  voiceFrame: (bytes) => invoke('voice_frame', bytes),
   /** Aktive oder archivierte Threads eines Kanals bzw. Beiträge eines Forums */
-  searchThreads: (channelId, archived = false, offset = 0) => invoke('search_threads', { channelId, archived, offset }),
+  searchThreads: (channelId, archived = false, offset = 0, filter = null) => invoke('search_threads', { channelId, archived, offset, filter }),
   /** → { guild_id, channel } */
   openThread: (threadId) => invoke('open_thread', { threadId }),
   setThreadJoined: (threadId, join) => invoke('set_thread_joined', { threadId, join }),
   /** messageId: Thread zu dieser Nachricht; ohne: neuer Thread im Kanal */
   createThread: (channelId, messageId, name) => invoke('create_thread', { channelId, messageId, name }),
-  createForumPost: (channelId, name, content, tags = []) => invoke('create_forum_post', { channelId, name, content, tags }),
+  createForumPost: (channelId, name, content, tags = [], files = []) => invoke('create_forum_post', { channelId, name, content, tags, files }),
   // Apps und Bots
   commandIndex: (channelId) => invoke('command_index', { channelId }),
   guildRoles: (guildId) => invoke('guild_roles', { guildId }),
@@ -148,17 +249,22 @@ export const api = {
   timeoutMember: (guildId, userId, seconds, reason = null) => invoke('timeout_member', { guildId, userId, seconds, reason }),
   setMemberNick: (guildId, userId, nick) => invoke('set_member_nick', { guildId, userId, nick }),
   setMemberRole: (guildId, userId, roleId, add) => invoke('set_member_role', { guildId, userId, roleId, add }),
-  /** change: { name?, topic?, slowmode?, nsfw? } */
-  editChannel: (channelId, change) => invoke('edit_channel', { channelId, change }),
-  createChannel: (guildId, name, kind, parentId = null) => invoke('create_channel', { guildId, name, kind, parentId }),
   deleteChannel: (channelId) => invoke('delete_channel', { channelId }),
-  /** change: { name?, icon? (data-URL), removeIcon? } */
-  editGuild: (guildId, change) => invoke('edit_guild', { guildId, change }),
+  // Serververwaltung: Rollen, Kanäle und Rechte; request() kennt die Namen aus catalog.rs
+  adminView: (guildId) => invoke('admin_view', { guildId }),
+  /** Namen zu Nutzer-IDs; unbekannte kommen als Ereignis 'members' nach */
+  resolveMembers: (guildId, userIds) => invoke('resolve_members', { guildId, userIds }),
+  /** args: { ids: { guild, role, … }, query?, body?, reason? } → Antwort von Discord */
+  request: (name, args = {}) => guarded('request', { name, args }),
+  /** kind: 'totp' | 'sms' | 'backup' | 'password' */
+  confirmMfa: (ticket, kind, data) => invoke('confirm_mfa', { ticket, kind, data }),
+  sendMfaSms: (ticket) => invoke('send_mfa_sms', { ticket }),
 };
 
 /** Fehlermeldung aus einem abgelehnten invoke() lesbar machen. */
 export function errorText(err) {
   if (!err) return tr('error.unknown');
-  if (typeof err === 'string') return err;
+  if (err === 'cancelled') return ''; // selbst abgebrochen
+  if (typeof err === 'string') return err.startsWith('mfa:') ? tr('core.error.mfaNeeded') : err;
   return err.message || String(err);
 }

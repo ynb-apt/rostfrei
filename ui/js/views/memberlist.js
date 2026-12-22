@@ -7,7 +7,7 @@ import { t } from '../i18n.js';
 import { icon } from '../icons.js';
 import { store } from '../store.js';
 import { h } from '../util.js';
-import { activityText, avatarWithStatus } from './friends.js';
+import { activityText, avatarWithStatus } from './people.js';
 
 const ROW = 44;
 const CHUNK = 100;

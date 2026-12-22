@@ -9,7 +9,7 @@ use rostfrei_core::IndexScope;
 use serde_json::Value;
 use tauri::State;
 
-use crate::commands::{decode_files, FileArg};
+use crate::files::{take, FileArg, Files};
 use crate::state::{lock, AppState};
 
 type CmdResult<T> = Result<T, String>;
@@ -72,6 +72,7 @@ pub fn guild_roles(state: State<'_, AppState>, guild_id: String) -> Vec<RoleChoi
 #[allow(clippy::too_many_arguments)]
 pub async fn run_command(
     state: State<'_, AppState>,
+    transfers: State<'_, Files>,
     channel_id: String,
     application_id: String,
     command: Value,
@@ -81,7 +82,7 @@ pub async fn run_command(
     nonce: String,
 ) -> CmdResult<()> {
     let (place, session_id) = place_of(&state, &channel_id)?;
-    let uploads = decode_files(files.unwrap_or_default())?;
+    let uploads = take(&transfers, files.unwrap_or_default())?;
     let names: Vec<String> = uploads.iter().map(|f| f.name.clone()).collect();
     let target = Target {
         application_id: &application_id,
@@ -156,6 +157,7 @@ pub async fn click_component(
 #[allow(clippy::too_many_arguments)]
 pub async fn submit_modal(
     state: State<'_, AppState>,
+    transfers: State<'_, Files>,
     channel_id: String,
     application_id: String,
     modal_id: String,
@@ -165,7 +167,7 @@ pub async fn submit_modal(
     nonce: String,
 ) -> CmdResult<()> {
     let (place, session_id) = place_of(&state, &channel_id)?;
-    let uploads = decode_files(files.unwrap_or_default())?;
+    let uploads = take(&transfers, files.unwrap_or_default())?;
     let names: Vec<String> = uploads.iter().map(|f| f.name.clone()).collect();
     let target = Target {
         application_id: &application_id,

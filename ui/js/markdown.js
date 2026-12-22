@@ -1,14 +1,16 @@
 // Discord-Markdown → DOM. Es wird niemals HTML aus Nachrichten interpretiert:
 // Jeder Text landet als Textknoten, Links nur mit http(s).
 
-import { h, emojiUrl, colorHex, formatTimestamp, formatFull, settingsRef } from './util.js';
+import { h, emojiUrl, colorHex, formatTimestamp, formatFull, settingsRef, DISCORD_LINK } from './util.js';
 import { icon } from './icons.js';
 import { t } from './i18n.js';
+import { highlight } from './highlight.js';
 
 /**
  * ctx: {
  *   mentionNames: {userId: name}, roles: {roleId: {name, color}},
- *   meId, channelName(id) -> string|null, openChannel(id), userName(id) -> string|null
+ *   meId, channelName(id) -> string|null, openChannel(id), userName(id) -> string|null,
+ *   openGuide() – „Kanäle & Rollen“ des Servers
  * }
  */
 export function renderMarkdown(text, ctx = {}, { inlineOnly = false } = {}) {
@@ -45,7 +47,7 @@ function parseBlocks(text, ctx, allowQuote, frag) {
 function codeBlock(code, lang) {
   const content = code.replace(/^\n+/, '').replace(/\n+$/, '');
   const copyBtn = h('button.icon-btn.copy', { title: t('markdown.copyCode'), type: 'button', dataset: { copy: content } }, icon('copy'));
-  return h('pre.codeblock', null, lang ? h('span.lang', { text: lang }) : null, copyBtn, h('code', { text: content }));
+  return h('pre.codeblock', null, lang ? h('span.lang', { text: lang }) : null, copyBtn, h('code', null, highlight(content, lang) || content));
 }
 
 const LIST_ITEM = /^(\s*)([-*]|\d{1,3}\.) (.+)$/;
@@ -114,15 +116,36 @@ function parseLines(text, ctx, allowQuote, frag) {
 
 // ------------------------------------------------------------------ Inline
 
+/**
+ * `Code`: Zu den Backticks am Anfang gehört das nächste gleich lange Stück, zur
+ * Not ein kürzeres. Von Hand gesucht – eine Regex braucht dafür bei einer
+ * Nachricht aus lauter Backticks viele Sekunden.
+ */
+function codeSpan(s) {
+  let open = 0;
+  while (s[open] === '`') open++;
+  let length = 0;
+  let end = 0;
+  for (let i = open && s.indexOf('`', open); i > 0 && length < open;) {
+    let after = i;
+    while (s[after] === '`') after++;
+    if (after - i > length && after - i <= open) { length = after - i; end = i; }
+    i = s.indexOf('`', after);
+  }
+  return length ? [s.slice(0, end + length), s.slice(0, length), s.slice(length, end)] : null;
+}
+
 const RULES = [
   ['escape', /^\\([^0-9A-Za-z\s])/],
-  ['code', /^(`+)([\s\S]*?[^`])\1(?!`)/],
+  ['code', { exec: codeSpan }],
+  ['text', /^`+/],
   ['angleLink', /^<(https?:\/\/[^\s>]+)>/],
   ['url', /^https?:\/\/[^\s<]+[^<.,:;"'\]\s)]/],
   ['masked', /^\[((?:\[[^\]\n]*\]|[^\[\]\n])+?)\]\(\s*<?(https?:\/\/[^\s)>]+)>?\s*\)/],
   ['user', /^<@!?(\d{1,20})>/],
   ['role', /^<@&(\d{1,20})>/],
   ['channel', /^<#(\d{1,20})>/],
+  ['guide', /^<id:(customize|browse|guide|home|linked-roles)>/],
   ['slash', /^<\/([\w -]{1,32}):\d{1,20}>/],
   ['emoji', /^<(a?):(\w{1,32}):(\d{1,20})>/],
   ['timestamp', /^<t:(-?\d{1,13})(?::([tTdDfFR]))?>/],
@@ -176,7 +199,7 @@ function build(name, m, ctx, depth, rest) {
     case 'code':
       return h('code', { text: m[2].replace(/^ (?=.*\S.* $)/, '').replace(/ $/, '') });
     case 'angleLink':
-      return link(m[1], m[1], false);
+      return link(m[1], m[1], false, ctx);
     case 'url': {
       // Klammern in URLs (z. B. Wikipedia) ausbalancieren
       let url = m[0];
@@ -187,7 +210,7 @@ function build(name, m, ctx, depth, rest) {
         url += ')';
         extend = 1;
       }
-      return { el: link(url, url, false), extend };
+      return { el: link(url, url, false, ctx), extend };
     }
     case 'masked':
       return link(m[2], inner(m[1]), true);
@@ -214,6 +237,10 @@ function build(name, m, ctx, depth, rest) {
         role: 'link',
         onClick: () => ctx.openChannel && ctx.openChannel(id),
       });
+    }
+    case 'guide': {
+      const open = guideLabel(m[1]) === GUIDE.customize && ctx.openGuide;
+      return h(`span.mention${open ? '.channel' : ''}`, { text: t(guideLabel(m[1])), role: open ? 'link' : null, onClick: open || null });
     }
     case 'slash':
       return h('span.slash', { text: `/${m[1]}` });
@@ -250,7 +277,11 @@ function build(name, m, ctx, depth, rest) {
   }
 }
 
-function link(url, content, masked) {
+// Verweise auf Bereiche des Servers: <id:customize> usw.
+const GUIDE = { customize: 'onboarding.title', browse: 'onboarding.title', guide: 'markdown.serverGuide', home: 'markdown.serverGuide', 'linked-roles': 'markdown.linkedRoles' };
+const guideLabel = (kind) => GUIDE[kind];
+
+function link(url, content, masked, ctx = {}) {
   let safe;
   try {
     const u = new URL(url);
@@ -259,6 +290,10 @@ function link(url, content, masked) {
   } catch {
     return document.createTextNode(url);
   }
+  // Kanäle und Nachrichten, die wir kennen, mit Namen statt Adresse
+  const target = masked ? null : DISCORD_LINK.exec(safe);
+  const name = target && ctx.channelName ? ctx.channelName(target[2]) : null;
+  if (name) return h('a.mention.channel', { href: safe, title: safe, rel: 'noreferrer noopener', text: `#${name}${target[3] ? ' › 💬' : ''}` });
   return h('a', {
     href: safe,
     title: safe,
@@ -290,8 +325,9 @@ export function plainPreview(text, ctx = {}, max = 120) {
     .replace(/<@!?(\d+)>/g, (_, id) => '@' + ((ctx.mentionNames && ctx.mentionNames[id]) || t('common.unknown')))
     .replace(/<@&(\d+)>/g, (_, id) => '@' + ((ctx.roles && ctx.roles[id] && ctx.roles[id].name) || t('markdown.deletedRole')))
     .replace(/<#(\d+)>/g, (_, id) => '#' + ((ctx.channelName && ctx.channelName(id)) || t('markdown.unknownChannel')))
+    .replace(/<id:(customize|browse|guide|home|linked-roles)>/g, (_, kind) => t(guideLabel(kind)))
     .replace(/<a?:(\w+):\d+>/g, ':$1:')
-    .replace(/<t:(-?\d+)(?::[tTdDfFR])?>/g, (_, t) => formatTimestamp(new Date(Number(t) * 1000), 'f'))
+    .replace(/<t:(-?\d+)(?::[tTdDfFR])?>/g, (raw, secs) => formatTimestamp(new Date(Number(secs) * 1000), 'f') || raw)
     .replace(/\|\|[\s\S]+?\|\|/g, '▒▒▒')
     .replace(/[*_~`]/g, '')
     .replace(/\s+/g, ' ')

@@ -13,6 +13,8 @@ use crate::state::{lock, AppState};
 pub fn switch_proxy(app: &AppHandle, proxy: Option<Proxy>) -> Result<(), String> {
     let state = app.state::<AppState>();
     state.http.set_proxy(proxy.clone()).map_err(|e| e.to_string())?;
+    // Anrufe laufen über UDP und könnten den Proxy nicht benutzen
+    crate::voice::proxy_changed(app);
     apply_webview_proxy_later(app, proxy);
     // Eine bestehende Gateway-Verbindung läuft noch über den alten Weg.
     if lock(&state.gateway).is_some() {
@@ -39,6 +41,20 @@ pub async fn check_proxy(state: State<'_, AppState>) -> Result<ProxyCheck, Strin
     }
     let (is_tor, ip) = state.http.tor_check().await.map_err(|e| e.to_string())?;
     Ok(ProxyCheck { is_tor, ip })
+}
+
+#[derive(Serialize)]
+pub struct Release {
+    version: String,
+    url: String,
+}
+
+/// Neueste Version von Rostfrei. Fragt bei GitHub nach, darum nur auf Wunsch.
+#[tauri::command]
+pub async fn latest_release(state: State<'_, AppState>) -> Result<Release, String> {
+    let version = state.http.latest_release().await.map_err(|e| e.to_string())?;
+    let url = format!("{}/releases/tag/v{version}", env!("CARGO_PKG_REPOSITORY"));
+    Ok(Release { version, url })
 }
 
 /// Wie [`apply_webview_proxy`], im Hintergrund; Fehler landen im Protokoll.

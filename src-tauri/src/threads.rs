@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 
+use rostfrei_core::http::ThreadFilter;
 use rostfrei_core::i18n::tr;
 use rostfrei_core::session::{Change, ChannelView};
 use serde::Serialize;
@@ -10,6 +11,7 @@ use tauri::{AppHandle, State};
 
 use crate::events::handle_changes;
 use crate::features::decorate_messages;
+use crate::files::{take, FileArg, Files};
 use crate::state::{lock, AppState};
 
 type CmdResult<T> = Result<T, String>;
@@ -57,9 +59,10 @@ pub async fn search_threads(
     channel_id: String,
     archived: bool,
     offset: u32,
+    filter: Option<ThreadFilter>,
 ) -> CmdResult<ThreadPage> {
     let guild_id = guild_of(&state, &channel_id)?;
-    let v = state.http.search_threads(&channel_id, archived, offset).await.map_err(err)?;
+    let v = state.http.search_threads(&channel_id, archived, offset, &filter.unwrap_or_default()).await.map_err(err)?;
     let threads = {
         let mut guard = lock(&state.session);
         let session = guard.as_mut().ok_or_else(|| tr("core.error.unauthorized"))?;
@@ -142,15 +145,19 @@ pub async fn create_thread(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn create_forum_post(
     app: AppHandle,
     state: State<'_, AppState>,
+    transfers: State<'_, Files>,
     channel_id: String,
     name: String,
     content: String,
     tags: Vec<String>,
+    files: Option<Vec<FileArg>>,
 ) -> CmdResult<ChannelView> {
     let guild_id = guild_of(&state, &channel_id)?;
-    let v = state.http.create_forum_post(&channel_id, &name, &content, &tags).await.map_err(err)?;
+    let uploads = take(&transfers, files.unwrap_or_default())?;
+    let v = state.http.create_forum_post(&channel_id, &name, &content, &tags, &uploads).await.map_err(err)?;
     store(&app, &state, &guild_id, &v, true)
 }

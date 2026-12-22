@@ -4,17 +4,18 @@ use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 
 use base64::Engine as _;
-use rostfrei_core::i18n::{tr, trf};
+use rostfrei_core::i18n::tr;
 use rostfrei_core::session::{ChannelView, Snapshot, SwitchChannel};
-use rostfrei_core::http::Page;
+use rostfrei_core::http::{Page, VoiceNote};
 use rostfrei_core::manage::{self, PollDraft};
-use rostfrei_core::{OutgoingMessage, UploadFile};
+use rostfrei_core::OutgoingMessage;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 
-use crate::events::{emit, request_members};
+use crate::events::{self, request_members};
+use crate::files::{self, FileArg, Files};
 use crate::state::{lock, AppState, Settings, Status, TokenOrigin};
 use crate::{auth, storage, web_login};
 
@@ -39,6 +40,9 @@ pub struct Bootstrap {
 
 #[tauri::command]
 pub fn bootstrap(window: tauri::WebviewWindow, state: State<'_, AppState>) -> Bootstrap {
+    // Neu geladene Oberfläche: angefangene Uploads und Aufnahmen gehören niemandem mehr
+    window.state::<Files>().reset();
+    crate::recording::discard(window.app_handle());
     // Auf Android lief eine eventuelle Loginseite im Hauptfenster; man kann auch
     // per Zurück-Geste von dort zurückkehren.
     #[cfg(mobile)]
@@ -140,6 +144,7 @@ fn subscribe_guild(state: &AppState, guild_id: &str) {
     }
     if let Some(gw) = lock(&state.gateway).as_ref() {
         gw.subscribe_guild(guild_id);
+        gw.request_channel_info(guild_id);
     }
 }
 
@@ -171,47 +176,41 @@ pub async fn fetch_messages(
     Ok(messages)
 }
 
-#[derive(Deserialize)]
-pub struct FileArg {
-    name: String,
-    mime: String,
-    /// Base64-kodierter Inhalt
-    data: String,
-    /// Bildbeschreibung (Alt-Text)
-    #[serde(default)]
-    description: Option<String>,
-    #[serde(default)]
-    spoiler: bool,
+/// Zusätze beim Senden.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub struct SendOptions {
+    /// Ohne Mitteilung („@silent“)
+    silent: bool,
+    /// Antwort erwähnt die andere Person (Vorgabe)
+    ping: Option<bool>,
+    /// Die eine Datei ist eine Sprachnachricht
+    voice: Option<VoiceArg>,
 }
 
-/// Dateien aus der Oberfläche (Base64) für den Upload vorbereiten.
-pub fn decode_files(files: Vec<FileArg>) -> CmdResult<Vec<UploadFile>> {
-    let mut uploads = Vec::new();
-    for f in files {
-        let data = base64::engine::general_purpose::STANDARD
-            .decode(f.data.as_bytes())
-            .map_err(|_| trf("core.error.fileRead", &[("name", &f.name)]))?;
-        let name: String = f
-            .name
-            .chars()
-            .filter(|c| !matches!(c, '/' | '\\' | '\0'))
-            .take(120)
-            .collect();
-        uploads.push(UploadFile {
-            name: if name.is_empty() { "datei".into() } else { name },
-            mime: f.mime,
-            data,
-            description: f.description,
-            spoiler: f.spoiler,
-        });
+#[derive(Deserialize)]
+struct VoiceArg {
+    duration: f32,
+    /// Base64, höchstens 256 Werte
+    waveform: String,
+}
+
+impl VoiceArg {
+    fn note(self) -> CmdResult<VoiceNote> {
+        let points = base64::engine::general_purpose::STANDARD.decode(&self.waveform).unwrap_or_default().len();
+        if !(1..=256).contains(&points) || !(0.0..=1200.5).contains(&self.duration) {
+            return Err(tr("core.error.badInput"));
+        }
+        Ok(VoiceNote { seconds: self.duration, waveform: self.waveform })
     }
-    Ok(uploads)
 }
 
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn send_message(
+    app: AppHandle,
     state: State<'_, AppState>,
+    transfers: State<'_, Files>,
     channel_id: String,
     content: String,
     nonce: Option<String>,
@@ -219,28 +218,32 @@ pub async fn send_message(
     files: Option<Vec<FileArg>>,
     sticker_ids: Option<Vec<String>>,
     poll: Option<PollDraft>,
+    options: Option<SendOptions>,
 ) -> CmdResult<Value> {
-    let uploads = decode_files(files.unwrap_or_default())?;
+    let uploads = files::take(&transfers, files.unwrap_or_default())?;
+    let options = options.unwrap_or_default();
+    let voice = options.voice.map(VoiceArg::note).transpose()?;
     let poll = poll.as_ref().map(manage::poll_body).transpose().map_err(err)?;
     let guild_id = lock(&state.session)
         .as_ref()
         .and_then(|s| s.guild_of_channel(&channel_id));
-    let mut msg = state
-        .http
-        .send_message(
-            &channel_id,
-            OutgoingMessage {
-                content,
-                nonce,
-                reply_to,
-                guild_id,
-                files: uploads,
-                sticker_ids: sticker_ids.unwrap_or_default(),
-                poll,
-            },
-        )
-        .await
-        .map_err(err)?;
+    let id = nonce.clone().unwrap_or_default();
+    let progress = (!uploads.is_empty()).then(|| files::upload_progress(&app, &id, &uploads));
+    let out = OutgoingMessage {
+        content,
+        nonce,
+        reply_to,
+        guild_id,
+        files: uploads,
+        sticker_ids: sticker_ids.unwrap_or_default(),
+        poll,
+        silent: options.silent,
+        quiet_reply: options.ping == Some(false),
+        voice,
+        progress,
+    };
+    let send = async { state.http.send_message(&channel_id, out).await.map_err(err) };
+    let mut msg = transfers.cancellable(&id, send).await?;
     if let Some(session) = lock(&state.session).as_mut() {
         session.decorate_message(&mut msg);
     }
@@ -285,7 +288,7 @@ pub async fn ack_message(
         .as_mut()
         .and_then(|s| s.mark_read(&channel_id, &message_id, 0));
     if let Some(change) = change {
-        emit(&app, "rf:unread", change);
+        events::unread(&app, change);
     }
     state.http.ack(&channel_id, &message_id).await.map_err(err)
 }
@@ -316,7 +319,7 @@ pub async fn mark_unread(
         .as_mut()
         .and_then(|s| s.mark_unread(&channel_id, &before, mentions));
     if let Some(change) = change {
-        emit(&app, "rf:unread", change);
+        events::unread(&app, change);
     }
     Ok(())
 }
@@ -410,6 +413,9 @@ pub fn save_settings(app: AppHandle, state: State<'_, AppState>, settings: Setti
     if background_changed {
         crate::background::sync(&app);
     }
+    crate::voice::settings_changed(&app);
+    #[cfg(desktop)]
+    crate::desktop::refresh(&app);
     if proxy != state.proxy() {
         crate::network::switch_proxy(&app, proxy)?;
     }
@@ -418,8 +424,13 @@ pub fn save_settings(app: AppHandle, state: State<'_, AppState>, settings: Setti
 
 /// Texte für die Meldungen des Kerns in der gewählten Sprache (Schlüssel `core.*`).
 #[tauri::command]
-pub fn set_language(strings: HashMap<String, String>) {
+pub fn set_language(app: AppHandle, strings: HashMap<String, String>) {
     rostfrei_core::i18n::set_catalog(strings);
+    // Das Menü am Symbol in der Leiste soll die neue Sprache auch sprechen
+    #[cfg(desktop)]
+    crate::desktop::refresh(&app);
+    #[cfg(not(desktop))]
+    let _ = app;
 }
 
 #[tauri::command]

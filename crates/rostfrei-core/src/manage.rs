@@ -391,107 +391,6 @@ fn url_encode(s: &str) -> String {
     out
 }
 
-// ------------------------------------------------------ Kanäle und Server
-
-#[derive(Debug, Clone, Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
-pub struct ChannelChange {
-    pub name: Option<String>,
-    pub topic: Option<String>,
-    pub slowmode: Option<u32>,
-    pub nsfw: Option<bool>,
-}
-
-/// Langsamer Modus: aus, 5 s, 10 s, 15 s, 30 s, 1 min, 2 min, 5 min, 10 min, 15 min, 30 min, 1 h, 2 h, 6 h.
-pub const SLOWMODES: [u32; 14] = [0, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 21_600];
-
-/// Kanalname wie Discord: Text- und Forenkanäle klein, Leerzeichen → `-`.
-pub fn channel_name(name: &str, kind: u8) -> Result<String> {
-    let n = name.trim();
-    let n = if matches!(kind, 0 | 5 | 15 | 16) {
-        n.to_lowercase().split_whitespace().collect::<Vec<_>>().join("-")
-    } else {
-        n.to_string()
-    };
-    let len = n.chars().count();
-    if !(1..=100).contains(&len) {
-        return Err(Error::Invalid(tr("core.error.channelName")));
-    }
-    Ok(n)
-}
-
-impl ChannelChange {
-    pub fn body(&self, kind: u8) -> Result<Value> {
-        let mut b = json!({});
-        if let Some(n) = &self.name {
-            b["name"] = json!(channel_name(n, kind)?);
-        }
-        if let Some(t) = &self.topic {
-            b["topic"] = json!(clean_text(t, if kind == 15 { 4096 } else { 1024 }, || tr("core.error.topicTooLong"))?);
-        }
-        if let Some(s) = self.slowmode {
-            if !SLOWMODES.contains(&s) {
-                return Err(Error::Invalid(tr("core.error.badInput")));
-            }
-            b["rate_limit_per_user"] = json!(s);
-        }
-        if let Some(v) = self.nsfw {
-            b["nsfw"] = json!(v);
-        }
-        if b.as_object().is_some_and(|o| o.is_empty()) {
-            return Err(Error::Invalid(tr("core.error.badInput")));
-        }
-        Ok(b)
-    }
-}
-
-/// Neuer Kanal: Text (0), Sprache (2), Kategorie (4), Ankündigung (5) oder Forum (15).
-pub fn create_channel_body(name: &str, kind: u8, parent_id: Option<&str>) -> Result<Value> {
-    if !matches!(kind, 0 | 2 | 4 | 5 | 15) {
-        return Err(Error::Invalid(tr("core.error.badInput")));
-    }
-    let mut b = json!({ "name": channel_name(name, kind)?, "type": kind });
-    if let Some(p) = parent_id {
-        if kind == 4 || !snowflake::is_valid(p) {
-            return Err(Error::Invalid(tr("core.error.badInput")));
-        }
-        b["parent_id"] = json!(p);
-    }
-    Ok(b)
-}
-
-#[derive(Debug, Clone, Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
-pub struct GuildChange {
-    pub name: Option<String>,
-    pub icon: Option<String>,
-    #[serde(default)]
-    pub remove_icon: bool,
-}
-
-impl GuildChange {
-    pub fn body(&self) -> Result<Value> {
-        let mut b = json!({});
-        if let Some(n) = &self.name {
-            let n = n.trim();
-            if !(2..=100).contains(&n.chars().count()) {
-                return Err(Error::Invalid(tr("core.error.guildName")));
-            }
-            b["name"] = json!(n);
-        }
-        if self.remove_icon {
-            b["icon"] = Value::Null;
-        } else if let Some(i) = &self.icon {
-            check_image_data_url(i)?;
-            b["icon"] = json!(i);
-        }
-        if b.as_object().is_some_and(|o| o.is_empty()) {
-            return Err(Error::Invalid(tr("core.error.badInput")));
-        }
-        Ok(b)
-    }
-}
-
 // --------------------------------------------------------- Gruppen-DMs
 
 /// Neue Gruppe: 2–9 andere Personen (Discord: höchstens 10 mit dir).
@@ -1007,18 +906,7 @@ mod tests {
     }
 
     #[test]
-    fn channel_guild_group_bodies() {
-        assert_eq!(channel_name(" Neue Ideen ", 0).expect("ok"), "neue-ideen");
-        assert_eq!(channel_name("Lounge 1", 2).expect("ok"), "Lounge 1");
-        assert!(channel_name("  ", 0).is_err());
-        let c = ChannelChange { topic: Some("".into()), slowmode: Some(30), ..Default::default() }.body(0).expect("ok");
-        assert_eq!(c, json!({"topic": null, "rate_limit_per_user": 30}));
-        assert!(ChannelChange { slowmode: Some(31), ..Default::default() }.body(0).is_err());
-        assert_eq!(create_channel_body("Info", 4, None).expect("ok"), json!({"name": "Info", "type": 4}));
-        assert!(create_channel_body("x", 4, Some("1")).is_err());
-        assert!(create_channel_body("x", 3, None).is_err());
-        assert!(GuildChange { name: Some("x".into()), ..Default::default() }.body().is_err());
-        assert_eq!(GuildChange { remove_icon: true, ..Default::default() }.body().expect("ok"), json!({"icon": null}));
+    fn group_bodies() {
         assert!(group_body(&["1".into()]).is_err());
         assert_eq!(group_body(&["1".into(), "2".into(), "1".into()]).expect("ok"), json!({"recipients": ["1", "2"]}));
     }

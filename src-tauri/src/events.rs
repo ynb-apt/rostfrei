@@ -1,15 +1,14 @@
 //! Verarbeitet Gateway-Ereignisse und leitet sie an die Oberfläche weiter.
 
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use rostfrei_core::gateway::{self, GatewayEvent, IdentifyOptions};
-use rostfrei_core::session::{Change, NotifyInfo};
+use rostfrei_core::session::{Change, UnreadChange};
 use rostfrei_core::i18n::{tr, trf};
-use rostfrei_core::Session;
+use rostfrei_core::{snowflake, Session};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager};
-use tauri_plugin_notification::NotificationExt;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::state::{lock, AppState, Status};
@@ -27,6 +26,16 @@ pub fn set_status(app: &AppHandle, state: &str, detail: Option<String>) {
     };
     *lock(&app.state::<AppState>().status) = status.clone();
     emit(app, "rf:status", status);
+}
+
+/// Der Lesestatus eines Kanals hat sich geändert.
+pub fn unread(app: &AppHandle, change: UnreadChange) {
+    if !change.unread {
+        crate::notify::read(app, &change.channel_id);
+    }
+    emit(app, "rf:unread", change);
+    #[cfg(desktop)]
+    crate::desktop::refresh(app);
 }
 
 /// Startet (oder ersetzt) die Gateway-Verbindung mit diesem Token.
@@ -94,6 +103,7 @@ fn on_ready(app: &AppHandle, data: Value) {
         return;
     };
     let snapshot = session.snapshot();
+    schedule_mute_end(app, &session);
     *lock(&state.session) = Some(session);
     lock(&state.subscribed_guilds).clear();
     set_status(app, "connected", None);
@@ -101,6 +111,9 @@ fn on_ready(app: &AppHandle, data: Value) {
     // Neue Sitzung: Abos (z. B. die Mitgliederliste) sind weg
     emit(app, "rf:ready", ());
     crate::presence::after_ready(app);
+    crate::voice::on_ready(app);
+    #[cfg(desktop)]
+    crate::desktop::refresh(app);
 }
 
 fn on_dispatch(app: &AppHandle, name: &str, data: Value) {
@@ -108,7 +121,8 @@ fn on_dispatch(app: &AppHandle, name: &str, data: Value) {
     match name {
         "MESSAGE_CREATE" => {
             let mut msg = data;
-            let (unread, notify, requests) = {
+            lift_mutes(app);
+            let (change, notify, requests) = {
                 let mut guard = lock(&state.session);
                 let Some(session) = guard.as_mut() else { return };
                 let missing = session.decorate_message(&mut msg);
@@ -119,18 +133,18 @@ fn on_dispatch(app: &AppHandle, name: &str, data: Value) {
                         let ids = session.take_member_requests(&g, missing);
                         (g, ids)
                     });
-                let (unread, notify) = session.on_message_create(&msg);
-                (unread, notify, requests)
+                let (change, notify) = session.on_message_create(&msg);
+                (change, notify, requests)
             };
             emit(app, "rf:message_create", &msg);
-            if let Some(u) = unread {
-                emit(app, "rf:unread", u);
+            if let Some(change) = change {
+                unread(app, change);
             }
             if let Some((guild_id, ids)) = requests {
                 request_members(app, &guild_id, &ids);
             }
             if let Some(info) = notify {
-                maybe_notify(app, &msg, info);
+                crate::notify::message(app, info);
             }
         }
         "MESSAGE_UPDATE" => {
@@ -212,7 +226,7 @@ fn on_dispatch(app: &AppHandle, name: &str, data: Value) {
             let name = {
                 let guard = lock(&state.session);
                 let Some(session) = guard.as_ref() else { return };
-                if session.me.id == user_id {
+                if session.me.id == user_id || session.hides(&user_id) {
                     return;
                 }
                 data["member"]["nick"]
@@ -238,6 +252,7 @@ fn on_dispatch(app: &AppHandle, name: &str, data: Value) {
                 session.apply(name, &data)
             };
             handle_changes(app, changes);
+            crate::voice::on_gateway(app, name, &data);
         }
     }
 }
@@ -249,6 +264,8 @@ pub fn handle_changes(app: &AppHandle, changes: Vec<Change>) {
     let state = app.state::<AppState>();
     let mut schedule = false;
     let mut presence = false;
+    let mut calls = false;
+    let mut channels = false;
     {
         let mut dirty = lock(&state.dirty);
         for change in changes {
@@ -256,14 +273,16 @@ pub fn handle_changes(app: &AppHandle, changes: Vec<Change>) {
                 Change::Structure | Change::Me => dirty.structure = true,
                 Change::Channels(gid) => {
                     dirty.guilds.insert(gid);
+                    channels = true;
                 }
-                Change::Unread(u) => emit(app, "rf:unread", u),
+                Change::Unread(change) => unread(app, change),
                 Change::Members { guild_id, members } => {
                     emit(app, "rf:members", json!({"guild_id": guild_id, "members": members}))
                 }
                 Change::Friends => dirty.friends = true,
                 Change::MemberList => dirty.member_list = true,
                 Change::Presence => presence = true,
+                Change::Calls => calls = true,
             }
         }
         if (dirty.structure || dirty.friends || dirty.member_list || !dirty.guilds.is_empty()) && !dirty.scheduled {
@@ -274,6 +293,11 @@ pub fn handle_changes(app: &AppHandle, changes: Vec<Change>) {
     if presence {
         crate::presence::changed_elsewhere(app);
     }
+    if calls {
+        crate::voice::calls_changed(app);
+    } else if channels {
+        crate::voice::refresh(app);
+    }
     if schedule {
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
@@ -283,6 +307,31 @@ pub fn handle_changes(app: &AppHandle, changes: Vec<Change>) {
     }
 }
 
+/// Hebt abgelaufene Stummschaltungen auf.
+fn lift_mutes(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let changes = lock(&state.session).as_mut().map(|s| s.lift_mutes(snowflake::now_ms())).unwrap_or_default();
+    if !changes.is_empty() {
+        handle_changes(app, changes);
+    }
+}
+
+/// Plant das Ende der nächsten zeitlich begrenzten Stummschaltung ein.
+fn schedule_mute_end(app: &AppHandle, session: &Session) {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let Some(at) = session.next_mute_end() else { return };
+    if NEXT.swap(at, Ordering::SeqCst) == at {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(at.saturating_sub(snowflake::now_ms()) + 500)).await;
+        if NEXT.compare_exchange(at, 0, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
+            lift_mutes(&app);
+        }
+    });
+}
+
 /// Bündelt strukturelle Änderungen (z. B. viele CHANNEL_UPDATEs) zu einem Update.
 fn flush_dirty(app: &AppHandle) {
     let state = app.state::<AppState>();
@@ -290,6 +339,7 @@ fn flush_dirty(app: &AppHandle) {
     let guard = lock(&state.session);
     let Some(session) = guard.as_ref() else { return };
     if dirty.structure {
+        schedule_mute_end(app, session);
         emit(app, "rf:snapshot", session.snapshot());
     }
     for gid in dirty.guilds {
@@ -298,6 +348,8 @@ fn flush_dirty(app: &AppHandle) {
     if dirty.friends {
         emit(app, "rf:friends", session.friends());
     }
+    #[cfg(desktop)]
+    crate::desktop::refresh(app);
     if dirty.member_list {
         if let Some(view) = session.member_list_view() {
             emit(app, "rf:member_list", view);
@@ -311,27 +363,5 @@ pub fn request_members(app: &AppHandle, guild_id: &str, ids: &[String]) {
     }
     if let Some(gw) = lock(&app.state::<AppState>().gateway).as_ref() {
         gw.request_members(guild_id, ids);
-    }
-}
-
-fn maybe_notify(app: &AppHandle, msg: &Value, info: NotifyInfo) {
-    let state = app.state::<AppState>();
-    let settings = lock(&state.settings).clone();
-    if !settings.notifications || info.muted {
-        return;
-    }
-    let channel_id = msg["channel_id"].as_str().unwrap_or_default();
-    let focused = state.focused.load(Ordering::SeqCst);
-    let active = lock(&state.active_channel).as_deref() == Some(channel_id);
-    if focused && active {
-        return;
-    }
-    let body = if settings.notification_content {
-        info.body
-    } else {
-        tr("core.notify.newMessage")
-    };
-    if let Err(e) = app.notification().builder().title(info.title).body(body).show() {
-        log::warn!("Benachrichtigung fehlgeschlagen: {e}");
     }
 }

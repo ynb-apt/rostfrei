@@ -2,37 +2,55 @@
 
 import {
   h, clear, avatarEl, userAvatarUrl, groupIconUrl, makeNonce, compareIds, formatDay, isSameDay,
-  isTouch, debounce, copyText, fileToBase64, formatBytes, colorHex, emojiUrl, appIconUrl,
+  isTouch, debounce, copyText, formatBytes, colorHex, emojiUrl, appIconUrl,
   snowflakeDate, formatClock, formatTimestamp,
 } from '../util.js';
 import { logoUrl } from '../appearance.js';
 import { icon, channelIcon } from '../icons.js';
 import { api, errorText } from '../api.js';
-import { store, MAX_MESSAGES } from '../store.js';
+import { emit, store, MAX_MESSAGES } from '../store.js';
 import { renderMessage, messageDate, canGroup, isSystem, authorName, markdownContext } from './messages.js';
 import { renderMarkdown, plainPreview } from '../markdown.js';
-import { menu, modal, confirmDialog, lightbox, toast, popover } from './overlay.js';
+import { menu, modal, confirmDialog, copyIdItem, toast, popover } from './overlay.js';
 import { openProfile } from './profile.js';
-import { showPins, showSearch } from './panels.js';
+import { showPins } from './panels.js';
+import { showSearch } from './search.js';
+import { openViewer } from './viewer.js';
+import { saveFile } from './download.js';
+import { stopPlayback } from './player.js';
+import { createRecorder } from './recorder.js';
+import { isSaved, toggleSaved } from './inbox.js';
+import { reportDialog } from './report.js';
+import { followDialog } from './follow.js';
 import { openEmojiPicker } from './emojipicker.js';
 import { createAutocomplete } from './autocomplete.js';
 import { openAppModal } from './components.js';
 import { flattenCommands, searchCommands, contextCommands, createCommandForm } from './commands.js';
 import * as interactions from '../interactions.js';
-import { forwardDialog, openStickerPicker, formDialog, field } from './manage.js';
+import { blockUser, channelMenu, forwardDialog, openStickerPicker } from './manage.js';
+import { formDialog, field } from './form.js';
 import { pollDialog } from './poll.js';
 import { showReactions } from './reactions.js';
 import { requestBar } from './requests.js';
 import { pendingBar } from './rules.js';
+import { createCallView, createCallStrip, hasIncoming, startCall } from './call.js';
+import { inCall, isIn } from '../voice.js';
+import { canSendCamera } from '../video.js';
 import { loadEmoji, searchEmoji, searchCustom, serverEmoji, exactEmoji, emojiKey, rememberEmoji, toned } from '../emoji.js';
 import { t, tn, tNodes } from '../i18n.js';
 
 const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🎉'];
-const MAX_UPLOAD_TOTAL = 10 * 1024 * 1024;
+const MB = 1024 * 1024;
 const MAX_FILES = 10;
+/** Höchstgröße je Datei in MB: nach Nitro-Stufe bzw. Boost-Stufe des Servers */
 const TYPING_MS = 10_000;
 const PAGE = 50;
 const EPHEMERAL = 1 << 6;
+const CROSSPOSTED = 1 << 0;
+const NO_EMBEDS = 1 << 2;
+const VOICE_MESSAGE = 1 << 13;
+/** „@silent“ am Anfang: senden, ohne jemanden zu benachrichtigen */
+const SILENT = /^@silent\s+/i;
 
 /** Vereinigt zwei Nachrichtenlisten (b gewinnt), sortiert nach ID. */
 function mergeLists(a, b) {
@@ -56,11 +74,16 @@ function insertSorted(list, m) {
 
 export function createChat(app) {
   // app: { onBack(), openChannel(id), openLink(url), openDm(userId), isFocused() }
+  /** Text neben dem Anruf zeigen? In Direktnachrichten ja, in Sprachkanälen erst auf Wunsch. */
+  const callChat = { dm: true, voice: false };
   let channelId = null;
   let channel = null;
   let stick = true;
   let mode = null; // {type: 'reply'|'edit', message, draft?}
   let files = [];
+  let recorder = null;
+  /** Aufgeklappte Nachrichten blockierter Personen */
+  let revealed = new Set();
   let lastTypingSent = 0;
   let typingTimer = null;
   let status = store.status;
@@ -104,7 +127,16 @@ export function createChat(app) {
     hidden: true,
     onClick: () => app.toggleMembers && app.toggleMembers(),
   }, icon('people'));
-  const head = h('header.chat-head', null, backBtn, titleEl, topicEl, h('div.head-actions', null, joinBtn, threadsBtn, searchBtn, pinsBtn, membersBtn));
+  const moreBtn = h('button.icon-btn.thread-more', {
+    type: 'button', title: t('chat.moreActions'), 'aria-label': t('chat.moreActions'), hidden: true, onClick: () => channel && channelMenu(channel, moreBtn),
+  }, icon('dots'));
+  const callBtn = h('button.icon-btn.start-call', {
+    type: 'button', title: t('voice.startCall'), 'aria-label': t('voice.startCall'), hidden: true, onClick: () => channel && startCall(channel.id),
+  }, icon('phone'));
+  const videoBtn = h('button.icon-btn.start-video', {
+    type: 'button', title: t('voice.startVideo'), 'aria-label': t('voice.startVideo'), hidden: true, onClick: () => channel && startCall(channel.id, { video: true }),
+  }, icon('video'));
+  const head = h('header.chat-head', null, backBtn, titleEl, topicEl, h('div.head-actions', null, joinBtn, callBtn, videoBtn, threadsBtn, searchBtn, pinsBtn, membersBtn, moreBtn));
   const banner = h('div.conn-banner', { hidden: true, role: 'status' });
   const inner = h('div.messages-inner');
   const scroller = h('div.messages', { tabindex: '-1' }, inner);
@@ -129,7 +161,25 @@ export function createChat(app) {
   const composerEl = h('div.composer');
   const emptyText = h('p', { text: t('chat.pickChannel') });
   const emptyEl = h('div.empty-chat', null, h('div', null, h('img.app-logo', { src: logoUrl(), alt: '' }), emptyText));
-  const el = h('section.chat', null, head, banner, listWrap, composerEl, emptyEl);
+  // Anruf im offenen Kanal (oben bzw. links) und Hinweis auf einen Anruf anderswo
+  const callView = createCallView({
+    showProfile: (user, anchor, gid) => showProfile(user, anchor, gid),
+    chatVisible: () => callChat[channel && channel.isDm ? 'dm' : 'voice'],
+    toggleChat: () => {
+      const key = channel && channel.isDm ? 'dm' : 'voice';
+      callChat[key] = !callChat[key];
+      renderCall();
+      if (callChat[key]) {
+        scrollToBottom();
+        maybeAck();
+        if (!isTouch()) focusComposer();
+      }
+    },
+  });
+  const callStrip = createCallStrip({ openChannel: (id, gid) => app.openCall(id, gid) });
+  const gateEl = h('div.nsfw-gate', { hidden: true });
+  const mainEl = h('div.chat-main', null, callView.el, h('div.chat-text', null, listWrap, composerEl, gateEl));
+  const el = h('section.chat', null, head, banner, callStrip.el, mainEl, emptyEl);
 
   // Eingabe
   const textarea = h('textarea', { rows: 1, 'aria-label': t('chat.messageLabel'), spellcheck: 'true', autocapitalize: 'sentences' });
@@ -142,10 +192,12 @@ export function createChat(app) {
     onClick: () => openStickerPicker({ anchor: stickerBtn, channelId, onPick: (s) => sendSticker(s) }),
   }, icon('sticker'));
   const sendBtn = h('button.icon-btn.send', { type: 'button', title: t('chat.send'), 'aria-label': t('chat.send'), disabled: true, onClick: () => (cmdForm ? cmdForm.run() : submit()) }, icon('send'));
+  const micBtn = h('button.icon-btn.mic-btn', { type: 'button', title: t('recorder.start'), 'aria-label': t('recorder.start'), hidden: true, onClick: () => startRecording() }, icon('mic'));
   const barEl = h('div.composer-bar', { hidden: true });
   const filesEl = h('div.composer-files', { hidden: true });
   const counterEl = h('div.composer-hint', { hidden: true });
-  const box = h('div.composer-box', null, barEl, filesEl, h('div.composer-row', null, attachBtn, textarea, stickerBtn, emojiBtn, sendBtn), fileInput);
+  const rowEl = h('div.composer-row', null, attachBtn, textarea, stickerBtn, emojiBtn, micBtn, sendBtn);
+  const box = h('div.composer-box', null, barEl, filesEl, rowEl, fileInput);
   const toolbar = h('div.msg-actions');
 
   showEmpty();
@@ -154,11 +206,16 @@ export function createChat(app) {
   const guildId = () => (channel && !channel.isDm ? channel.guildId : null);
   const canSend = () => !!channel && (channel.isDm ? !channel.request : channel.can_send);
   const canAttach = () => !!channel && (channel.isDm || channel.can_attach);
+  const canRecord = () => canSend() && canAttach() && (channel.isDm || channel.can_voice_message !== false);
+  const uploadLimit = () => store.uploadLimit(guildId());
+  const textLimit = () => (store.account.premium_type === 2 ? 4000 : 2000);
   const canPoll = () => canSend() && (channel.isDm || !!channel.can_poll);
   const canReact = () => !!channel && (channel.isDm ? !channel.request : channel.can_react);
   const canManage = () => !!channel && !channel.isDm && channel.can_manage_messages;
   const canPin = () => !!channel && (channel.isDm || !!channel.can_pin);
-  const TEXT_KINDS = [0, 1, 3, 5, 10, 11, 12];
+  const TEXT_KINDS = [0, 1, 2, 3, 5, 10, 11, 12, 13];
+  /** Steht der Text gerade hinter dem Anruf? Dann nichts als gelesen markieren. */
+  const textHidden = () => el.classList.contains('call-only');
   let pinsPanel = null;
   let holdNewerUntil = 0;
   let lastScrollTop = 0;
@@ -170,6 +227,8 @@ export function createChat(app) {
     saveDraft();
     channelId = null;
     channel = null;
+    mainEl.hidden = true;
+    renderCall();
     head.hidden = true;
     listWrap.hidden = true;
     composerEl.hidden = true;
@@ -188,6 +247,8 @@ export function createChat(app) {
       return Promise.resolve();
     }
     saveDraft();
+    stopRecording();
+    stopPlayback();
     trimPrevious();
     ac.close();
     exitCommand();
@@ -196,6 +257,7 @@ export function createChat(app) {
     mode = null;
     files = [];
     stick = true;
+    revealed = new Set();
     nodeCache = new WeakMap();
     nodes.clear();
     newPill.hidden = true;
@@ -216,13 +278,19 @@ export function createChat(app) {
     head.hidden = false;
     listWrap.hidden = false;
     composerEl.hidden = false;
+    mainEl.hidden = false;
     emptyEl.hidden = true;
+    callView.show(channel);
+    renderCall();
     renderHeader();
     textarea.value = drafts.get(cid) || '';
     renderComposer();
     renderTyping();
-
-    if (!isTouch()) focusComposer();
+    if (renderGate()) {
+      clear(inner);
+      return Promise.resolve();
+    }
+    if (!isTouch() && !textHidden()) focusComposer();
     const st = store.channelState(cid);
     if (st.hasNewer) resetState(st);
     presentPill.hidden = true;
@@ -234,6 +302,28 @@ export function createChat(app) {
     }
     inner.replaceChildren(h('div.loading-row', null, h('span.spinner')));
     return loadInitial(cid);
+  }
+
+  // ------------------------------------------------------ Altersabfrage
+  const isAdult = (c) => !c.isDm && (c.nsfw || (!!c.thread && !!(store.channel(c.parent_id) || {}).nsfw));
+
+  /** Altersbeschränkter Kanal: erst fragen (einmal je Server). true = noch gesperrt */
+  function renderGate() {
+    const closed = !!channel && isAdult(channel) && !(store.settings.nsfwGuilds || []).includes(channel.guildId);
+    gateEl.hidden = !closed;
+    gateEl.parentElement.classList.toggle('gated', closed);
+    if (!closed) return false;
+    const { guildId: gid, id } = channel;
+    const allowed = store.account.nsfw_allowed !== false;
+    gateEl.replaceChildren(icon('warn'), h('h2', { text: t('nsfw.title') }), h('p', { text: t(allowed ? 'nsfw.text' : 'nsfw.refused') }),
+      h('div.nsfw-actions', null,
+        h('button.btn', { type: 'button', text: t('common.back'), onClick: () => app.leaveChannel() }),
+        allowed ? h('button.btn.primary', { type: 'button', text: t('nsfw.enter'), onClick: () => {
+          emit('patch-settings', { nsfwGuilds: [...new Set([...(store.settings.nsfwGuilds || []), gid])] });
+          renderGate();
+          if (channelId === id) loadInitial(id);
+        } }) : null));
+    return true;
   }
 
   /** Ausschnitt vergessen – der Kanal lädt beim nächsten Öffnen die neuesten Nachrichten. */
@@ -352,6 +442,20 @@ export function createChat(app) {
   }
 
   // ------------------------------------------------------------- Kopfzeile
+  /** Anruf im Kanal: Kacheln zeigen und Platz aufteilen. */
+  function renderCall() {
+    const shown = channel ? callView.update() : (callView.show(null), false);
+    const withText = !shown || callView.chatVisible();
+    el.classList.toggle('has-call', shown);
+    el.classList.toggle('call-only', shown && !withText);
+    el.classList.toggle('call-voice', shown && !!channel && !channel.isDm);
+    callStrip.render(channelId);
+    const first = channel && channel.isDm ? channel.recipients[0] : null;
+    const callable = !!first && !channel.request && !(channel.kind === 1 && first.bot) && !isIn(channel.id);
+    callBtn.hidden = !callable;
+    videoBtn.hidden = !callable || !canSendCamera();
+  }
+
   function renderHeader() {
     clear(titleEl);
     topicEl.textContent = '';
@@ -362,6 +466,7 @@ export function createChat(app) {
     pinsBtn.hidden = !textual;
     threadsBtn.hidden = channel.isDm || !(channel.kind === 0 || channel.kind === 5) || !app.openThreads;
     joinBtn.hidden = !channel.thread;
+    moreBtn.hidden = !channel.thread;
     if (channel.thread) {
       const label = t(channel.thread.joined ? 'threads.leave' : 'threads.join');
       joinBtn.replaceChildren(icon(channel.thread.joined ? 'logout' : 'join'), h('span', { text: label }));
@@ -438,12 +543,19 @@ export function createChat(app) {
     const c = store.channel(channelId);
     if (!c) return;
     const changed = !channel || c.can_send !== channel.can_send || c.can_attach !== channel.can_attach
-      || c.can_react !== channel.can_react || c.can_manage_messages !== channel.can_manage_messages || c.can_poll !== channel.can_poll
+      || c.can_voice_message !== channel.can_voice_message || c.can_react !== channel.can_react || c.can_manage_messages !== channel.can_manage_messages || c.can_poll !== channel.can_poll
       || (!!c.thread && !!channel.thread && c.thread.archived !== channel.thread.archived)
       || !!c.request !== !!channel.request
       || (!c.isDm && !!(store.guild(c.guildId) || {}).pending !== !!composerEl.querySelector('.pending-bar'));
+    const gate = !channel || c.nsfw !== channel.nsfw;
     channel = c;
+    callView.show(channel);
+    renderCall();
     renderHeader();
+    if (gate && !gateEl.hidden !== renderGate()) {
+      if (gateEl.hidden) loadInitial(channelId);
+      else clear(inner);
+    }
     if (changed) {
       renderComposer();
       nodeCache = new WeakMap();
@@ -460,7 +572,8 @@ export function createChat(app) {
       openChannel: (id) => app.openChannel(id),
       onReact: (m, emoji, add) => react(m, emoji, add),
       onVote: (m, answerIds) => vote(m, answerIds),
-      onJumpTo: (id) => jumpTo(id),
+      onJumpTo: (id, cid) => jumpTo(id, cid),
+      onCancelUpload: (m) => { m.cancelled = true; api.cancelUpload(m.nonce).catch(() => {}); },
       onRetry: (m) => retry(m),
       onDiscard: (m) => discard(m),
       onOpenThread: app.openThread ? (id) => app.openThread(id) : null,
@@ -468,7 +581,7 @@ export function createChat(app) {
       componentState: (id) => interactions.messageState(id),
       pickSources,
       onDismiss: (m) => onMessageDelete(m.channel_id, [m.id]),
-      onReactors: (m, emoji) => showReactions(m, { guildId: guildId(), emoji, onOpenDm: (id) => app.openDm(id) }),
+      onReactors: (m, emoji) => showReactions(m, { guildId: guildId(), emoji, onOpenDm: (id) => app.openDm(id), canManage: !!(channel && channel.can_manage_messages) }),
     };
   }
 
@@ -514,14 +627,30 @@ export function createChat(app) {
     let prev = null;
     const mark = unreadMark && unreadMark.cid === channelId ? unreadMark.id : null;
     let marked = false;
+    const hiddenPeople = hiddenAuthors();
+    let run = null;
+    let last = null;
     for (const m of st.list) {
       const date = messageDate(m);
-      if (!prev || !isSameDay(messageDate(prev), date)) frag.append(h('div.day-divider', { text: formatDay(date) }));
+      if (!last || !isSameDay(last, date)) {
+        frag.append(h('div.day-divider', { text: formatDay(date) }));
+        run = null;
+      }
       // Erst ab dem Zuletzt-Gelesenen (fängt der Ausschnitt später an, zeigt die Leiste oben den Weg)
       if (mark && !marked && !m.pending && !m.failed && compareIds(m.id, mark) > 0) {
         marked = true;
-        if (prev || !st.hasMore) frag.append(h('div.unread-divider', { role: 'separator', 'aria-label': t('chat.newMessages') }, h('span', { text: t('chat.unreadDivider') })));
+        run = null;
+        if (last || !st.hasMore) frag.append(h('div.unread-divider', { role: 'separator', 'aria-label': t('chat.newMessages') }, h('span', { text: t('chat.unreadDivider') })));
       }
+      last = date;
+      if (m.author && hiddenPeople.has(m.author.id) && !revealed.has(m.id)) {
+        // Blockiert oder ignoriert: aufeinanderfolgende Nachrichten zu einer Zeile zusammenfassen
+        if (!run) run = hiddenRun(frag);
+        run.add(m.id);
+        prev = null;
+        continue;
+      }
+      run = null;
       const node = buildNode(m, prev);
       nodes.set(m.id, node);
       frag.append(node);
@@ -531,6 +660,22 @@ export function createChat(app) {
     if (stick) scrollToBottom();
     else if (anchor) restoreAnchor(anchor);
     updateUnreadBar();
+  }
+
+  /** Blockierte und ignorierte Personen */
+  const hiddenAuthors = () => new Set(store.friends.filter((f) => f.kind === 2 || f.ignored).map((f) => f.user.id));
+
+  /** Zeile „3 ausgeblendete Nachrichten“; ein Klick zeigt sie. */
+  function hiddenRun(frag) {
+    const ids = [];
+    const btn = h('button.hidden-run', { type: 'button', onClick: () => { ids.forEach((id) => revealed.add(id)); renderAll(); } });
+    frag.append(btn);
+    return {
+      add(id) {
+        ids.push(id);
+        btn.replaceChildren(icon('eyeOff'), h('span', { text: tn('chat.hiddenMessages', ids.length) }), h('b', { text: t('chat.showHidden') }));
+      },
+    };
   }
 
   // ------------------------------------------------------- Neue Nachrichten
@@ -655,6 +800,10 @@ export function createChat(app) {
   }
 
   function appendLast(m) {
+    if (m.author && hiddenAuthors().has(m.author.id)) {
+      renderAll();
+      return;
+    }
     const st = store.channelState(channelId);
     const prev = st.list.length > 1 ? st.list[st.list.length - 2] : null;
     const date = messageDate(m);
@@ -949,7 +1098,7 @@ export function createChat(app) {
   }, 700);
 
   function maybeAck() {
-    if (channelId && stick && !store.channelState(channelId).hasNewer) ackSoon();
+    if (channelId && !textHidden() && stick && !store.channelState(channelId).hasNewer) ackSoon();
   }
 
   // -------------------------------------------------------------- Aktionen
@@ -1014,15 +1163,25 @@ export function createChat(app) {
     } else if (!m.pending) {
       if (canReact() && !isSystem(m)) items.push({ label: t('chat.addReaction'), icon: 'smile', action: () => reactionPicker(m, anchor) });
       if (canSend() && !isSystem(m)) items.push({ label: t('chat.reply'), icon: 'reply', action: () => startReply(m) });
-      if (isOwn(m) && !isSystem(m)) items.push({ label: t('chat.edit'), icon: 'pencil', action: () => startEdit(m) });
-      if ((m.reactions || []).length) items.push({ label: t('reactions.view'), icon: 'people', action: () => showReactions(m, { guildId: guildId(), onOpenDm: (id) => app.openDm(id) }) });
-      if (!(m.flags & EPHEMERAL) && !m.pending && !m.failed) items.push({ label: t('chat.markUnread'), icon: 'eye', action: () => markUnreadFrom(m) });
+      if (canEdit(m)) items.push({ label: t('chat.edit'), icon: 'pencil', action: () => startEdit(m) });
+      if ((m.reactions || []).length) items.push({ label: t('reactions.view'), icon: 'people', action: () => showReactions(m, { guildId: guildId(), onOpenDm: (id) => app.openDm(id), canManage: !!(channel && channel.can_manage_messages) }) });
+      if (!(m.flags & EPHEMERAL)) {
+        items.push({ label: t('chat.markUnread'), icon: 'eye', action: () => markUnreadFrom(m) });
+        if (!isSystem(m)) items.push({ label: t(isSaved(m.id) ? 'saved.remove' : 'saved.add'), icon: 'bookmark', action: () => toggleSaved(m) });
+      }
       if (m.content) items.push({ label: t('chat.copyText'), icon: 'copy', action: async () => { if (await copyText(m.content)) toast(t('chat.textCopied')); } });
       items.push({ label: t('chat.copyLink'), icon: 'external', action: async () => { if (await copyText(messageLink(m))) toast(t('chat.linkCopied')); } });
       if (!isSystem(m) && !(m.flags & EPHEMERAL)) items.push({ label: t('forward.title'), icon: 'forward', action: () => forwardDialog(m) });
       if (canPin() && !isSystem(m)) {
         items.push({ label: t(m.pinned ? 'pins.unpin' : 'pins.pin'), icon: 'pin', action: () => setPinned(m, !m.pinned).catch(() => {}) });
       }
+      if (channel && channel.kind === 5 && m.type === 0 && !(m.flags & CROSSPOSTED) && canSend() && (isOwn(m) || canManage())) {
+        items.push({ label: t('announce.publish'), icon: 'megaphone', action: () => publish(m) });
+      }
+      if ((isOwn(m) || canManage()) && !isSystem(m) && ((m.embeds || []).length || (m.flags & NO_EMBEDS))) {
+        items.push({ label: t(m.flags & NO_EMBEDS ? 'chat.showEmbeds' : 'chat.hideEmbeds'), icon: 'image', action: () => toggleEmbeds(m) });
+      }
+      if (canManage() && (m.reactions || []).length) items.push({ label: t('reactions.clear'), icon: 'x', action: () => clearReactions(m) });
       if (m.thread && m.thread.id && app.openThread) {
         items.push({ label: t('threads.open'), icon: 'thread', action: () => app.openThread(m.thread.id) });
       } else if (channel && channel.can_create_threads && !channel.thread && !isSystem(m) && app.createThread) {
@@ -1033,6 +1192,8 @@ export function createChat(app) {
         const known = interactions.cachedIndex(channel);
         if (!known || contextCommands(known, 3).length) items.push({ label: t('apps.title'), icon: 'bot', action: () => appsMenu(m, anchor) });
       }
+      if (store.settings.developerMode) items.push(copyIdItem(m.id));
+      if (!isOwn(m) && !isSystem(m) && !(m.flags & EPHEMERAL) && !m.webhook_id) items.push({ label: t('report.message'), icon: 'flag', danger: true, action: () => report(m) });
       if ((isOwn(m) || canManage()) && !(m.flags & EPHEMERAL)) items.push({ label: t('common.delete'), icon: 'trash', danger: true, action: () => deleteMsg(m) });
     }
     if (!items.length) return;
@@ -1043,6 +1204,46 @@ export function createChat(app) {
       quick: canReact() && !m.pending && !m.failed && !isSystem(m) ? QUICK_REACTIONS : null,
       onQuick: (em) => react(m, { name: em }, !hasMyReaction(m, { name: em })),
       onClose: () => { if (node) node.classList.remove('menu-open'); },
+    });
+  }
+
+  /** Bearbeiten geht nur bei eigenen Nachrichten mit Text – nicht bei Sprachnachrichten und Umfragen. */
+  const canEdit = (m) => isOwn(m) && !isSystem(m) && !(m.flags & VOICE_MESSAGE) && !m.poll && !(m.message_snapshots || []).length;
+
+  async function attempt(run, okText = null) {
+    try {
+      const r = await run();
+      if (okText) toast(okText);
+      return r;
+    } catch (err) {
+      toast(errorText(err), 'error');
+      return null;
+    }
+  }
+
+  const ids = (m) => ({ channel: m.channel_id, message: m.id });
+
+  /** Ankündigung an alle Server schicken, die dem Kanal folgen. */
+  async function publish(m) {
+    const ok = await confirmDialog({ title: t('announce.publish'), text: t('announce.publishText'), confirmLabel: t('announce.publish') });
+    if (ok) await attempt(() => api.request('crosspost', { ids: ids(m) }), t('announce.published'));
+  }
+
+  async function toggleEmbeds(m) {
+    const updated = await attempt(() => api.request('messageFlags', { ids: ids(m), body: { flags: (m.flags || 0) ^ NO_EMBEDS } }));
+    if (updated && updated.id) onMessageUpdate({ id: updated.id, channel_id: updated.channel_id, flags: updated.flags, embeds: updated.embeds || [] });
+  }
+
+  async function clearReactions(m) {
+    const ok = await confirmDialog({ title: t('reactions.clear'), text: t('reactions.clearText'), confirmLabel: t('common.remove'), danger: true });
+    if (ok) await attempt(() => api.request('clearReactions', { ids: ids(m) }));
+  }
+
+  function report(m) {
+    reportDialog({
+      kind: 'Message', title: t('report.message'), preview: m,
+      ids: { channel_id: m.channel_id, message_id: m.id, ...(guildId() ? { guild_id: guildId() } : {}) },
+      onBlock: () => blockUser(m.author),
     });
   }
 
@@ -1072,6 +1273,8 @@ export function createChat(app) {
     }
     const cid = channelId;
     if (!cid) return;
+    revealed.add(id);
+    if (!nodes.get(id) && store.channelState(cid).list.some((m) => m.id === id)) renderAll();
     if (!nodes.get(id)) {
       const st = store.channelState(cid);
       let batch;
@@ -1238,8 +1441,10 @@ export function createChat(app) {
     if (!canSend()) {
       exitCommand();
       const locked = channel.thread && channel.thread.locked;
-      composerEl.append(h('div.composer-locked', null, icon('lock'),
-        h('span', { text: t(locked ? 'threads.locked' : channel.isDm ? 'chat.cannotSendDm' : 'chat.cannotSend') })));
+      const news = channel.kind === 5;
+      composerEl.append(h('div.composer-locked', null, icon(news ? 'megaphone' : 'lock'),
+        h('span', { text: t(news ? 'announce.hint' : locked ? 'threads.locked' : channel.isDm ? 'chat.cannotSendDm' : 'chat.cannotSend') }),
+        news ? h('button.btn.small', { type: 'button', text: t('announce.follow'), onClick: () => followDialog(channel) }) : null));
       return;
     }
     textarea.placeholder = channel.thread && channel.thread.archived
@@ -1262,7 +1467,12 @@ export function createChat(app) {
     barEl.hidden = false;
     const close = h('button.icon-btn', { type: 'button', title: t('common.cancel'), 'aria-label': t('common.cancel'), onClick: () => cancelMode() }, icon('x'));
     if (mode.type === 'reply') {
-      barEl.replaceChildren(icon('reply'), h('span', null, tNodes('chat.replyingTo', { name: h('b', { text: authorName(mode.message, guildId()) }) })), close);
+      const target = mode;
+      const ping = isOwn(target.message) ? null : h(`button.ping-toggle${target.ping ? '.on' : ''}`, {
+        type: 'button', 'aria-pressed': String(target.ping), title: t(target.ping ? 'chat.pingOff' : 'chat.pingOn'), 'aria-label': t(target.ping ? 'chat.pingOff' : 'chat.pingOn'),
+        onClick: () => { target.ping = !target.ping; renderBar(); focusComposer(); },
+      }, icon(target.ping ? 'bell' : 'bellOff'));
+      barEl.replaceChildren(...[icon('reply'), h('span', null, tNodes('chat.replyingTo', { name: h('b', { text: authorName(mode.message, guildId()) }) })), ping, close].filter(Boolean));
     } else {
       barEl.replaceChildren(icon('pencil'), h('span', { text: t(isTouch() ? 'chat.editing' : 'chat.editingEsc') }), close);
     }
@@ -1286,7 +1496,7 @@ export function createChat(app) {
   function renderFiles() {
     filesEl.hidden = !files.length;
     filesEl.replaceChildren(...files.map((f, i) => h(`div.file-chip${f.spoiler ? '.spoiler-on' : ''}`, { title: `${f.name} (${formatBytes(f.size)})` },
-      icon('file'),
+      f.preview ? h('img.chip-pic', { src: f.preview, alt: '' }) : icon('file'),
       h('span', { text: f.name }),
       f.spoiler ? h('small.chip-tag', { text: t('upload.spoilerTag') }) : null,
       /^(image|video)\//.test(f.mime) ? h(`button.chip-btn.alt-btn${f.description ? '.on' : ''}`, {
@@ -1307,7 +1517,7 @@ export function createChat(app) {
         type: 'button',
         title: t('common.remove'),
         'aria-label': t('chat.removeFile', { name: f.name }),
-        onClick: () => { files.splice(i, 1); renderFiles(); updateSendState(); },
+        onClick: () => { URL.revokeObjectURL(f.preview); files.splice(i, 1); renderFiles(); updateSendState(); },
       }, icon('x')))));
   }
 
@@ -1323,11 +1533,12 @@ export function createChat(app) {
         break;
       }
       const total = files.reduce((n, f) => n + f.size, 0) + file.size;
-      if (total > MAX_UPLOAD_TOTAL) {
-        toast(t('chat.fileTooLarge', { name: file.name }), 'error');
+      if (file.size > uploadLimit() || total > 500 * MB) {
+        toast(t('chat.fileTooBig', { name: file.name, max: formatBytes(uploadLimit()) }), 'error');
         continue;
       }
-      files.push({ file, name: file.name || 'datei', size: file.size, mime: file.type || 'application/octet-stream' });
+      const mime = file.type || 'application/octet-stream';
+      files.push({ file, name: file.name || 'datei', size: file.size, mime, preview: /^image\/(png|jpeg|gif|webp|avif)$/.test(mime) ? URL.createObjectURL(file) : null });
     }
     renderFiles();
     updateSendState();
@@ -1341,9 +1552,14 @@ export function createChat(app) {
       return;
     }
     const len = textarea.value.length;
-    sendBtn.disabled = !(textarea.value.trim() || files.length || (mode && mode.type === 'edit'));
-    counterEl.hidden = len < 1900;
-    if (len >= 1900) counterEl.textContent = t(len > 2000 ? 'chat.charCountNitro' : 'chat.charCount', { count: len });
+    const empty = !(textarea.value.trim() || files.length || (mode && mode.type === 'edit'));
+    sendBtn.disabled = empty;
+    // Leeres Feld: Aufnahmeknopf statt eines toten Senden-Knopfs
+    micBtn.hidden = !empty || !canRecord();
+    sendBtn.hidden = !micBtn.hidden;
+    const max = textLimit();
+    counterEl.hidden = len < max - 100;
+    if (len >= max - 100) counterEl.textContent = t(len > max ? 'chat.charCountFile' : 'chat.charCountOf', { count: len, max });
   }
 
   function autosize() {
@@ -1366,7 +1582,7 @@ export function createChat(app) {
 
   function startReply(m) {
     if (mode && mode.type === 'edit') textarea.value = mode.draft || '';
-    mode = { type: 'reply', message: m };
+    mode = { type: 'reply', message: m, ping: !isOwn(m) };
     renderBar();
     updateSendState();
     focusComposer();
@@ -1753,6 +1969,18 @@ export function createChat(app) {
     return true;
   }
 
+  /** Profilkarte für jemanden öffnen (z. B. aus der Mitgliederliste) */
+  function showProfile(user, anchor, gid = null) {
+    openProfile({
+      user,
+      guildId: gid,
+      anchor,
+      onOpenDm: (id) => app.openDm(id),
+      onMention: canSend() && (!gid || gid === guildId()) ? (u) => insertMention(u) : null,
+      openChannel: (id) => app.openChannel(id),
+    });
+  }
+
   async function submit() {
     if (!channelId || !canSend()) return;
     ac.close();
@@ -1774,11 +2002,26 @@ export function createChat(app) {
       return;
     }
     if (!text && !files.length) return;
+    const silent = SILENT.test(`${text} `);
+    const encoded = encodeTokens(channelId, silent ? `${text} `.replace(SILENT, '').trim() : text);
+    if (!encoded.text && !files.length) return;
+    let attachments = files;
+    if (encoded.text.length > textLimit()) {
+      // Zu lang für eine Nachricht: als Textdatei anbieten (wie im offiziellen Client)
+      if (!canAttach() || files.length >= MAX_FILES) {
+        toast(t('core.error.messageTooLong'), 'error');
+        return;
+      }
+      const ok = await confirmDialog({ title: t('chat.longTitle'), text: t('chat.longText', { max: textLimit() }), confirmLabel: t('chat.longSend') });
+      if (!ok || !channelId) return;
+      const file = new File([encoded.text], 'message.txt', { type: 'text/plain' });
+      attachments = [...files, { file, name: file.name, size: file.size, mime: file.type }];
+      encoded.text = '';
+    }
     if (store.channelState(channelId).hasNewer) await jumpToPresent();
     if (!channelId) return;
     const reply = mode && mode.type === 'reply' ? mode.message : null;
-    const attachments = files;
-    const encoded = encodeTokens(channelId, text);
+    const extra = { silent, ping: !reply || mode.ping };
     files = [];
     mode = null;
     textarea.value = '';
@@ -1789,7 +2032,7 @@ export function createChat(app) {
     renderFiles();
     autosize();
     updateSendState();
-    send(channelId, encoded.text, reply, attachments, encoded.names);
+    send(channelId, encoded.text, reply, attachments, encoded.names, [], extra);
   }
 
   /** Sticker sofort senden (als Antwort, wenn gerade geantwortet wird). */
@@ -1837,16 +2080,53 @@ export function createChat(app) {
     if (!channelId || !canSend() || (mode && mode.type === 'edit')) return;
     if (store.channelState(channelId).hasNewer) await jumpToPresent();
     if (!channelId) return;
-    const reply = mode && mode.type === 'reply' ? mode.message : null;
-    if (reply) {
-      mode = null;
-      renderBar();
-    }
-    send(channelId, '', reply, [], {}, [sticker]);
+    const { reply, ping } = takeReply();
+    send(channelId, '', reply, [], {}, [sticker], { ping });
   }
 
-  async function send(cid, content, reply, attachments, mentionNames = {}, stickers = []) {
+  /** Antwort-Modus beenden und mitnehmen. */
+  function takeReply() {
+    if (!mode || mode.type !== 'reply') return { reply: null, ping: true };
+    const { message: reply, ping } = mode;
+    mode = null;
+    renderBar();
+    return { reply, ping };
+  }
+
+  // ----------------------------------------------------- Sprachnachricht
+  function startRecording() {
+    if (recorder || !canRecord()) return;
+    if (inCall()) {
+      toast(t('recorder.inCall'));
+      return;
+    }
+    stopPlayback();
+    const cid = channelId;
+    recorder = createRecorder({
+      closed: () => {
+        if (!recorder) return;
+        recorder.el.replaceWith(rowEl);
+        recorder = null;
+        updateSendState();
+        if (!isTouch()) focusComposer();
+      },
+      send: async (rec) => {
+        if (store.channelState(cid).hasNewer && cid === channelId) await jumpToPresent();
+        const { reply, ping } = takeReply();
+        const file = { name: 'voice-message.ogg', mime: 'audio/ogg', data: rec.data, size: Math.round(rec.data.length * 0.75) };
+        send(cid, '', reply, [file], {}, [], { ping, voice: { duration: rec.duration, waveform: rec.waveform } });
+      },
+    });
+    ac.close();
+    rowEl.replaceWith(recorder.el);
+  }
+
+  const stopRecording = () => { if (recorder) recorder.cancel(); };
+
+  /** extra: { silent, ping, voice: { duration, waveform } } */
+  async function send(cid, content, reply, attachments, mentionNames = {}, stickers = [], extra = {}) {
     const nonce = makeNonce();
+    const note = extra.voice;
     const local = {
       id: nonce,
       nonce,
@@ -1855,7 +2135,11 @@ export function createChat(app) {
       author: store.me,
       content,
       timestamp: new Date().toISOString(),
-      attachments: attachments.map((f) => ({ id: f.name, filename: f.spoiler ? `SPOILER_${f.name}` : f.name, size: f.size, local: true })),
+      flags: note ? VOICE_MESSAGE : 0,
+      attachments: attachments.map((f) => ({
+        id: f.name, filename: f.spoiler ? `SPOILER_${f.name}` : f.name, size: f.size, local: true, content_type: f.mime,
+        local_url: note ? `data:audio/ogg;base64,${f.data}` : f.preview || null, ...(note ? { duration_secs: note.duration, waveform: note.waveform } : {}),
+      })),
       embeds: [],
       mentions: [],
       reactions: [],
@@ -1867,7 +2151,7 @@ export function createChat(app) {
       rf_mentions_me: false,
       sticker_items: stickers.map((x) => ({ id: x.id, name: x.name, format_type: x.format_type })),
       pending: true,
-      _send: { content, reply, attachments, mentionNames, stickers },
+      _send: { content, reply, attachments, mentionNames, stickers, extra },
     };
     const st = store.channelState(cid);
     insertSorted(st.list, local);
@@ -1886,16 +2170,25 @@ export function createChat(app) {
       scrollToBottom();
     }
     try {
-      const payload = attachments.length
-        ? await Promise.all(attachments.map(async (f) => ({
-          name: f.name, mime: f.mime, data: await fileToBase64(f.file), description: f.description || null, spoiler: !!f.spoiler,
-        })))
-        : null;
-      const msg = await api.sendMessage(cid, content, nonce, reply ? reply.id : null, payload, stickers.length ? stickers.map((x) => x.id) : null);
+      const payload = [];
+      for (const f of attachments) {
+        if (local.cancelled) throw 'cancelled'; // eslint-disable-line no-throw-literal
+        payload.push({
+          name: f.name, mime: f.mime, description: f.description || null, spoiler: !!f.spoiler,
+          ...(f.data ? { data: f.data } : { upload: await api.stageFile(f.file) }),
+        });
+      }
+      const msg = await api.sendMessage(cid, content, nonce, reply ? reply.id : null, payload.length ? payload : null, stickers.length ? stickers.map((x) => x.id) : null, null,
+        { silent: !!extra.silent, ping: extra.ping !== false, voice: note || null });
       const still = st.list.includes(local);
       if (still) replaceLocal(cid, local, msg);
       else if (!st.list.some((x) => x.id === msg.id)) onMessageCreate(msg);
     } catch (err) {
+      if (err === 'cancelled') {
+        discard(local);
+        takeBack(cid, local._send);
+        return;
+      }
       local.pending = false;
       local.failed = true;
       local.error = errorText(err);
@@ -1904,10 +2197,28 @@ export function createChat(app) {
     }
   }
 
+  /** Abgebrochener Upload: Text und Dateien zurück ins (leere) Eingabefeld */
+  function takeBack(cid, { content, reply, attachments, mentionNames, extra }) {
+    if (cid !== channelId || extra.voice || files.length || textarea.value || mode) return;
+    const names = Object.entries(mentionNames);
+    textarea.value = content.replace(/<@(\d+)>/g, (raw, id) => {
+      const known = names.find(([key]) => key === id);
+      if (!known) return raw;
+      const token = `@${known[1]}`;
+      addToken(token, { wire: raw, id, name: known[1] });
+      return token;
+    });
+    files.push(...attachments);
+    if (reply) startReply(reply);
+    renderFiles();
+    autosize();
+    updateSendState();
+  }
+
   function retry(m) {
-    const { content, reply, attachments, mentionNames, stickers } = m._send || {};
+    const { content, reply, attachments, mentionNames, stickers, extra } = m._send || {};
     discard(m);
-    send(m.channel_id, content || '', reply || null, attachments || [], mentionNames || {}, stickers || []);
+    send(m.channel_id, content || '', reply || null, attachments || [], mentionNames || {}, stickers || [], extra);
   }
 
   function discard(m) {
@@ -1916,27 +2227,61 @@ export function createChat(app) {
     if (m.channel_id === channelId) renderAll();
   }
 
+  /** Fortschritt eines Uploads (rf:upload) in der wartenden Nachricht zeigen. */
+  function onUpload({ nonce, sent, total }) {
+    const node = nodes.get(nonce);
+    const bar = node && node.querySelector('.upload-progress progress');
+    if (!bar) return;
+    bar.max = total;
+    bar.value = sent;
+    bar.nextElementSibling.textContent = `${formatBytes(sent)} / ${formatBytes(total)}`;
+  }
+
   function lastOwnMessage() {
     if (!channelId) return null;
     const list = store.channelState(channelId).list;
     for (let i = list.length - 1; i >= 0; i--) {
       const m = list[i];
-      if (isOwn(m) && !m.pending && !m.failed && !isSystem(m)) return m;
+      if (!m.pending && !m.failed && canEdit(m)) return m;
     }
     return null;
   }
 
   // ------------------------------------------------------------ Ereignisse
+  /** Markierten Text einrahmen bzw. den Rahmen wieder entfernen (Strg+B, I, U …). */
+  function wrap(mark) {
+    const { selectionStart: a, selectionEnd: b, value } = textarea;
+    const inner_ = value.slice(a, b);
+    const n = mark.length;
+    if (value.slice(a - n, a) === mark && value.slice(b, b + n) === mark) {
+      textarea.setRangeText(inner_, a - n, b + n, 'select');
+    } else {
+      textarea.setRangeText(`${mark}${inner_}${mark}`, a, b, 'end');
+      textarea.setSelectionRange(a + n, b + n);
+    }
+    textarea.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+  const FORMAT_KEYS = { b: '**', i: '*', u: '__' };
+
   textarea.addEventListener('keydown', (e) => {
     if (ac.handleKey(e)) return;
+    const mark = (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey ? FORMAT_KEYS[(e.key || '').toLowerCase()] : null;
+    // Strg+I und Strg+U haben ohne markierten Text eine andere Aufgabe (shortcuts.js)
+    if (mark && (mark === '**' || textarea.selectionStart !== textarea.selectionEnd)) {
+      e.preventDefault();
+      wrap(mark);
+      return;
+    }
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !isTouch()) {
+      // Strg+Eingabe nimmt einen eingehenden Anruf an (shortcuts.js)
+      if ((e.ctrlKey || e.metaKey) && hasIncoming()) return;
       e.preventDefault();
       submit();
     } else if (e.key === 'Escape' && mode) {
       e.preventDefault();
       e.stopPropagation();
       cancelMode();
-    } else if (e.key === 'ArrowUp' && !textarea.value && !mode) {
+    } else if (e.key === 'ArrowUp' && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && !textarea.value && !mode) {
       const own = lastOwnMessage();
       if (own) {
         e.preventDefault();
@@ -1945,6 +2290,7 @@ export function createChat(app) {
     }
   });
 
+  textarea.addEventListener('focus', () => { textarea.spellcheck = store.settings.spellCheck !== false; });
   textarea.addEventListener('input', () => {
     autosize();
     updateSendState();
@@ -1999,7 +2345,18 @@ export function createChat(app) {
   ro.observe(inner);
   ro.observe(scroller);
 
-  // Klicks in Nachrichten: Spoiler, Bilder, Code kopieren
+  function viewerItem(el) {
+    const node = el.closest('.msg[data-id]');
+    const m = node && findMessage(node.dataset.id);
+    const { full, original, name, thumb } = el.dataset;
+    const img = el.querySelector('img');
+    return {
+      src: full, thumb, original: original || (full.startsWith('https:') ? full : null), name,
+      alt: img && img.alt !== name ? img.alt : '', author: m ? authorName(m, guildId()) : null, date: m ? messageDate(m) : null,
+    };
+  }
+
+  // Klicks in Nachrichten: Spoiler, Bilder, Downloads, Code kopieren
   inner.addEventListener('click', (e) => {
     // Alt+Klick: ab hier ungelesen (wie im offiziellen Client)
     if (e.altKey && !e.target.closest('a, button, input, textarea')) {
@@ -2034,12 +2391,20 @@ export function createChat(app) {
         return;
       }
       if (media.dataset.full) {
-        lightbox(media.dataset.full, {
-          originalUrl: media.dataset.original || (media.dataset.full.startsWith('https:') ? media.dataset.full : null),
+        // Alle geladenen Bilder des Kanals lassen sich durchblättern
+        const all = [...inner.querySelectorAll('button.media[data-full]:not(.spoilered)')];
+        openViewer(all.map(viewerItem), all.indexOf(media), {
           // über main.js: fragt mit Tor nach, weil der Browser außerhalb von Tor lädt
           onOpenExternal: (url) => app.openLink(url),
         });
       }
+      return;
+    }
+    const save = e.target.closest('a[data-download]');
+    if (save) {
+      e.preventDefault();
+      e.stopPropagation();
+      saveFile(save.getAttribute('href'), save.dataset.download);
     }
   });
 
@@ -2060,7 +2425,7 @@ export function createChat(app) {
     toolbar.replaceChildren(...[
       !m.failed && canReact() ? btn('smile', t('chat.addReaction'), (b) => reactionPicker(m, b)) : null,
       !m.failed && canSend() ? btn('reply', t('chat.reply'), () => startReply(m)) : null,
-      !m.failed && isOwn(m) ? btn('pencil', t('chat.edit'), () => startEdit(m)) : null,
+      !m.failed && canEdit(m) ? btn('pencil', t('chat.edit'), () => startEdit(m)) : null,
       btn('dots', t('chat.moreActions'), (b) => openMenu(m, b)),
     ].filter(Boolean));
     node.append(toolbar);
@@ -2138,6 +2503,7 @@ export function createChat(app) {
     onReactionClear,
     onPollVote,
     onPinsUpdate,
+    onUpload,
     onMembers,
     onTyping,
     maybeAck,
@@ -2148,17 +2514,21 @@ export function createChat(app) {
       membersBtn.setAttribute('aria-pressed', String(!!pressed));
       membersBtn.classList.toggle('on', !!pressed);
     },
-    /** Profilkarte für jemanden öffnen (z. B. aus der Mitgliederliste) */
-    showProfile(user, anchor, gid = null) {
-      openProfile({
-        user,
-        guildId: gid,
-        anchor,
-        onOpenDm: (id) => app.openDm(id),
-        onMention: canSend() && (!gid || gid === guildId()) ? (u) => insertMention(u) : null,
-        openChannel: (id) => app.openChannel(id),
-      });
+    showProfile,
+    /** Aktion über ein Tastenkürzel, soweit hier möglich */
+    command(id) {
+      if (!channel || !gateEl.hidden) return;
+      if (id === 'read' && !textHidden()) {
+        markChannelRead();
+        jumpToPresent();
+      } else if (id === 'search') openSearch();
+      else if (id === 'pins' && !pinsBtn.hidden) openPins();
+      else if (id === 'members' && !membersBtn.hidden) app.toggleMembers();
+      else if (id === 'emoji' && canSend()) emojiBtn.click();
+      else if (id === 'upload' && canSend() && canAttach()) fileInput.click();
     },
+    /** Anruf oder Klingeln hat sich geändert */
+    onVoice: renderCall,
     rerenderAll() {
       nodeCache = new WeakMap();
       renderHeader();

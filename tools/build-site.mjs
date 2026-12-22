@@ -98,6 +98,7 @@ function page({ code, name }) {
     langmenu: LANGUAGES.map((l) => `<li>${link(l)}</li>`).join(''),
     langchips: LANGUAGES.map((l) => `<li>${link(l)}</li>`).join(''),
     shot,
+    themeshot: themeShot,
     demo: `${rootPath}demo/?lang=${encodeURIComponent(code)}`,
     repo: REPO,
     buildlink: code === 'de' ? `${REPO}/blob/main/README.de.md#bauen` : `${REPO}#building`,

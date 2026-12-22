@@ -2,11 +2,19 @@
 // Benachrichtigungen, Erwähnungen, Gruppen, eigenes Profil, Weiterleiten,
 // Sticker, Moderation sowie Kanal- und Server-Einstellungen.
 
-import { h, avatarEl, userAvatarUrl, guildIconUrl, stickerUrl, copyText, colorHex, fileToBase64, formatFull } from '../util.js';
+import { h, avatarEl, groupIconUrl, userAvatarUrl, guildIconUrl, stickerUrl, copyText, colorHex, formatFull } from '../util.js';
 import { icon, channelIcon } from '../icons.js';
-import { modal, confirmDialog, menu, toast, popover } from './overlay.js';
+import { modal, confirmDialog, copyIdItem, menu, toast, popover } from './overlay.js';
+import { formDialog, field, textInput, selectInput, checkRow, reasonField, guard, durationText, imageDataUrl, imageField, pickImage } from './form.js';
 import { renderPreview } from './messages.js';
 import { joinDialog } from './invites.js';
+import { openServerSettings } from './serveradmin.js';
+import { eventsDialog } from './events.js';
+import { onboardingDialog } from './onboarding.js';
+import { openChannelSettings, createChannelDialog, cloneChannel, deleteChannel, stepChannel } from './channeladmin.js';
+import { threadItems } from './threadadmin.js';
+import { followDialog } from './follow.js';
+import { reportDialog } from './report.js';
 import { store } from '../store.js';
 import { api, errorText } from '../api.js';
 import { t, tn } from '../i18n.js';
@@ -16,7 +24,6 @@ const INVITE_AGES = [1800, 3600, 21600, 43200, 86400, 604800, 0];
 const INVITE_USES = [0, 1, 5, 10, 25, 50, 100];
 const TIMEOUTS = [60, 300, 600, 3600, 86400, 604800];
 const BAN_DELETE = [0, 3600, 21600, 43200, 86400, 259200, 604800];
-const SLOWMODES = [0, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 21600];
 const FOLDER_COLORS = [null, 0x5865f2, 0x3ba55c, 0xfaa61a, 0xed4245, 0xeb459e, 0x9b59b6, 0x1abc9c, 0xe67e22, 0x95a5a6];
 const TEXT_KINDS = new Set([0, 5]);
 const MAX_GROUP = 9;
@@ -36,141 +43,12 @@ export function initManage(next) {
 
 // ------------------------------------------------------------- Bausteine
 
-/** Dauer in Sekunden als kurzer Text („15 Minuten“, „1 Woche“). */
-function durationText(s) {
-  if (s < 0) return t('time.forever');
-  if (s === 0) return t('time.never');
-  if (s < 60) return tn('time.seconds', s);
-  if (s < 3600) return tn('time.minutes', s / 60);
-  if (s < 86400) return tn('time.hours', s / 3600);
-  if (s % 604800 === 0) return tn('time.weeks', s / 604800);
-  return tn('time.days', s / 86400);
-}
-
 function endText(iso) {
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? '' : formatFull(d);
 }
 
-let formSeq = 0;
-
-/**
- * Dialog mit Formular; onSubmit() darf werfen (Meldung erscheint im Dialog)
- * und false liefern, damit der Dialog offen bleibt.
- */
-export function formDialog({ title, intro = null, fields, submitLabel = t('common.save'), danger = false, wide = false, onSubmit }) {
-  const id = `rf-form-${++formSeq}`;
-  const error = h('p.form-error', { role: 'alert', hidden: true });
-  const form = h('form.form-dialog', { id, onSubmit: (e) => { e.preventDefault(); run(); } },
-    intro ? h('p', { text: intro }) : null, fields, error);
-  let submitBtn;
-  const dlg = modal({
-    title,
-    wide,
-    body: form,
-    footer: ({ close }) => [
-      h('button.btn.ghost', { type: 'button', text: t('common.cancel'), onClick: () => close() }),
-      submitBtn = h(`button.btn.${danger ? 'danger' : 'primary'}`, { type: 'submit', form: id, text: submitLabel }),
-    ],
-  });
-  async function run() {
-    if (submitBtn.disabled) return;
-    submitBtn.disabled = true;
-    error.hidden = true;
-    try {
-      const keep = await onSubmit();
-      if (keep !== false) dlg.close();
-    } catch (err) {
-      error.textContent = errorText(err);
-      error.hidden = false;
-    } finally {
-      submitBtn.disabled = false;
-    }
-  }
-  setTimeout(() => form.querySelector('input:not([type=hidden]):not([type=checkbox]):not([type=radio]), textarea, select')?.focus(), 30);
-  return dlg;
-}
-
-export function field(label, control, hint = null) {
-  return h('label.form-label', null, h('span', { text: label }), control, hint ? h('small.hint', { text: hint }) : null);
-}
-
-function textInput(value, { max = 100, placeholder = '' } = {}) {
-  return h('input.field', { type: 'text', value: value || '', maxlength: String(max), placeholder, autocomplete: 'off' });
-}
-
-function selectInput(options, value) {
-  return h('select.field', null, options.map(([v, text]) => h('option', { value: String(v), text, selected: String(v) === String(value) })));
-}
-
-export function checkRow(label, checked, hint = null) {
-  const input = h('input', { type: 'checkbox', checked: !!checked });
-  const row = h('label.check-row', null, input, h('span', null, h('b', { text: label }), hint ? h('small', { text: hint }) : null));
-  return { row, input };
-}
-
-function reasonField() {
-  const input = h('textarea.field', { rows: '2', maxlength: '512', placeholder: t('mod.reasonPlaceholder') });
-  return { el: field(t('mod.reason'), input), value: () => input.value.trim() || null };
-}
-
-async function guard(fn, okText = null) {
-  try {
-    const r = await fn();
-    if (okText) toast(okText);
-    return r;
-  } catch (err) {
-    toast(errorText(err), 'error', 6000);
-    return undefined;
-  }
-}
-
 const guildName = (gid) => (store.guild(gid) || {}).name || '';
-
-/** Bild aus einer Datei: quadratisch zuschneiden, höchstens 512 px (GIFs bleiben, wie sie sind). */
-async function imageDataUrl(file) {
-  if (!/^image\/(png|jpeg|gif|webp)$/.test(file.type)) throw new Error(t('editprofile.badImage'));
-  if (file.type === 'image/gif') {
-    if (file.size > 8 * 1024 * 1024) throw new Error(t('editprofile.tooLarge'));
-    return `data:image/gif;base64,${await fileToBase64(file)}`;
-  }
-  const url = URL.createObjectURL(file);
-  try {
-    const img = await new Promise((resolve, reject) => {
-      const i = new Image();
-      i.onload = () => resolve(i);
-      i.onerror = () => reject(new Error(t('editprofile.badImage')));
-      i.src = url;
-    });
-    const side = Math.min(img.naturalWidth, img.naturalHeight);
-    if (!side) throw new Error(t('editprofile.badImage'));
-    const size = Math.min(512, side);
-    const canvas = document.createElement('canvas');
-    canvas.width = size;
-    canvas.height = size;
-    canvas.getContext('2d').drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, size, size);
-    return canvas.toDataURL('image/png');
-  } finally {
-    URL.revokeObjectURL(url);
-  }
-}
-
-function pickImage() {
-  return new Promise((resolve) => {
-    const input = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/gif,image/webp', hidden: true });
-    input.addEventListener('change', () => {
-      resolve(input.files && input.files[0] ? input.files[0] : null);
-      input.remove();
-    });
-    // Abbrechen im Dateidialog
-    input.addEventListener('cancel', () => {
-      resolve(null);
-      input.remove();
-    });
-    document.body.append(input);
-    input.click();
-  });
-}
 
 // ------------------------------------------------------------- Einladungen
 
@@ -529,6 +407,8 @@ async function markFolderRead(guilds, label) {
   }
 }
 
+export const showEvents = (guild) => eventsDialog(guild, ctx.openChannel);
+
 export function guildMenu(guild, anchor) {
   const can = guild.can || {};
   const inFolder = store.folders.some((f) => f.guild_ids.includes(guild.id));
@@ -543,14 +423,16 @@ export function guildMenu(guild, anchor) {
       { icon: 'bell', label: t('notify.settings'), action: () => notifyDialog(guild.id) },
       can.invite ? { icon: 'userPlus', label: t('invite.invite'), action: () => inviteDialog(guild.id, store.view.guildId === guild.id ? store.view.channelId : null) } : null,
       can.change_nickname ? { icon: 'user', label: t('manage.nickname'), action: () => guildNickDialog(guild) } : null,
-      can.manage_guild ? { icon: 'sliders', label: t('server.title'), action: () => guildSettingsDialog(guild) } : null,
-      can.manage_channels ? { icon: 'plus', label: t('channel.create'), action: () => createChannelDialog(guild) } : null,
-      can.ban ? { icon: 'gavel', label: t('bans.title'), action: () => bansDialog(guild) } : null,
+      can.administrate ? { icon: 'sliders', label: t('server.title'), action: () => openServerSettings(guild) } : null,
+      can.manage_channels ? { icon: 'plus', label: t('channel.create'), action: () => createChannelDialog(guild, null, ctx.openChannel) } : null,
+      guild.events || can.events ? { icon: 'calendar', label: t('events.title'), action: () => showEvents(guild) } : null,
+      guild.onboarding ? { icon: 'check', label: t('onboarding.title'), action: () => onboardingDialog(guild) } : null,
       { icon: 'folder', label: t('folder.moveTo'), action: () => moveToFolderMenu(guild.id, anchor) },
       inFolder ? { icon: 'x', label: t('folder.removeFrom'), action: () => removeFromFolder(guild.id) } : null,
       canStep('guild', guild.id, -1) ? { icon: 'up', label: t('folder.moveUp'), action: () => moveStep('guild', guild.id, -1) } : null,
       canStep('guild', guild.id, 1) ? { icon: 'down', label: t('folder.moveDown'), action: () => moveStep('guild', guild.id, 1) } : null,
-      { icon: 'copy', label: t('manage.copyId'), action: async () => { if (await copyText(guild.id)) toast(t('manage.idCopied')); } },
+      copyIdItem(guild.id),
+      !guild.owner ? { icon: 'flag', label: t('report.server'), danger: true, action: () => reportDialog({ kind: 'Guild', title: t('report.server'), ids: { guild_id: guild.id } }) } : null,
       !guild.owner ? { icon: 'door', label: t('manage.leave'), danger: true, action: () => leaveGuild(guild) } : null,
     ],
   });
@@ -577,10 +459,16 @@ export function channelMenu(c, anchor) {
   const guild = store.guild(c.guildId);
   if (!guild) return;
   const can = guild.can || {};
+  const step = (by, name, label) => {
+    const run = can.manage_channels && !c.thread && stepChannel(guild.id, store.channels.get(guild.id) || [], c.id, by);
+    return run ? { icon: name, label, action: run } : null;
+  };
+  const steps = [step(-1, 'up', t('folder.moveUp')), step(1, 'down', t('folder.moveDown'))];
   if (c.kind === 4) {
     const items = [
-      can.manage_channels ? { icon: 'plus', label: t('channel.create'), action: () => createChannelDialog(guild, c.id) } : null,
-      c.can_manage ? { icon: 'pencil', label: t('channel.editCategory'), action: () => editChannelDialog(c) } : null,
+      can.manage_channels ? { icon: 'plus', label: t('channel.create'), action: () => createChannelDialog(guild, c.id, ctx.openChannel) } : null,
+      c.can_manage ? { icon: 'pencil', label: t('channel.editCategory'), action: () => openChannelSettings(c) } : null,
+      ...steps,
       c.can_manage ? { icon: 'trash', label: t('channel.deleteCategory'), danger: true, action: () => deleteChannel(c) } : null,
     ].filter(Boolean);
     // Ohne Rechte gibt es bei Kategorien nichts zu tun – dann kein leeres Menü
@@ -599,114 +487,26 @@ export function channelMenu(c, anchor) {
         : { icon: 'bellOff', label: t('notify.muteChannel'), action: () => muteMenu(anchor, guild.id, c.id, `#${c.name}`) },
       c.thread ? null : { icon: 'bell', label: t('notify.settings'), action: () => notifyDialog(guild.id, c) },
       c.can_invite ? { icon: 'userPlus', label: t('invite.invite'), action: () => inviteDialog(guild.id, c.id) } : null,
-      c.can_manage && !c.thread ? { icon: 'pencil', label: t('channel.edit'), action: () => editChannelDialog(c) } : null,
-      { icon: 'external', label: t('chat.copyLink'), action: async () => { if (await copyText(channelLink(c))) toast(t('chat.linkCopied')); } },
+      c.voice_info && c.voice_info.can_set_status ? { icon: 'message', label: t('voice.setStatus'), action: () => voiceStatusDialog(c) } : null,
+      c.can_manage && !c.thread ? { icon: 'pencil', label: t('channel.edit'), action: () => openChannelSettings(c) } : null,
+      c.can_manage && !c.thread && can.manage_channels ? { icon: 'copy', label: t('channel.clone'), action: () => cloneChannel(c) } : null,
+      ...steps,
+      ...(c.thread ? threadItems(c) : []),
+      c.kind === 5 ? { icon: 'megaphone', label: t('announce.follow'), action: () => followDialog(c) } : null,
+      { icon: 'external', label: t('common.copyLink'), action: async () => { if (await copyText(channelLink(c))) toast(t('chat.linkCopied')); } },
+      store.settings.developerMode ? copyIdItem(c.id) : null,
       c.can_manage && !c.thread ? { icon: 'trash', label: t('channel.delete'), danger: true, action: () => deleteChannel(c) } : null,
     ],
   });
 }
 
-function editChannelDialog(c) {
-  const name = textInput(c.name, { max: 100 });
-  const fields = [field(t('channel.name'), name)];
-  const hasTopic = [0, 5, 15].includes(c.kind);
-  const topic = hasTopic ? h('textarea.field', { rows: '3', maxlength: c.kind === 15 ? '4096' : '1024' }) : null;
-  if (topic) {
-    topic.value = c.topic || '';
-    fields.push(field(t('channel.topic'), topic));
-  }
-  const slow = [0, 15].includes(c.kind) ? selectInput(SLOWMODES.map((s) => [s, s ? durationText(s) : t('channel.slowOff')]), c.slowmode || 0) : null;
-  if (slow) fields.push(field(t('channel.slowmode'), slow, t('channel.slowHint')));
-  const nsfw = c.kind !== 4 ? checkRow(t('channel.nsfw'), c.nsfw, t('channel.nsfwHint')) : null;
-  if (nsfw) fields.push(nsfw.row);
+/** Status-Text unter dem Namen eines Sprachkanals. */
+function voiceStatusDialog(c) {
+  const input = textInput((c.voice_info && c.voice_info.status) || '', { max: 500, placeholder: t('voice.statusPlaceholder') });
   return formDialog({
-    title: c.kind === 4 ? t('channel.editCategory') : t('channel.editTitle', { name: c.name }),
-    fields,
-    onSubmit: async () => {
-      const change = {};
-      if (name.value.trim() !== c.name) change.name = name.value;
-      if (topic && topic.value.trim() !== (c.topic || '')) change.topic = topic.value;
-      if (slow && Number(slow.value) !== (c.slowmode || 0)) change.slowmode = Number(slow.value);
-      if (nsfw && nsfw.input.checked !== !!c.nsfw) change.nsfw = nsfw.input.checked;
-      if (!Object.keys(change).length) return true;
-      await api.editChannel(c.id, change);
-      toast(t('channel.saved'));
-      return true;
-    },
-  });
-}
-
-function createChannelDialog(guild, parentId = null) {
-  const name = textInput('', { max: 100, placeholder: t('channel.namePlaceholder') });
-  const kinds = [[0, t('channel.kindText')], [2, t('channel.kindVoice')], [4, t('channel.kindCategory')]];
-  let kind = 0;
-  const radios = h('div.radio-list', { role: 'radiogroup', 'aria-label': t('channel.kind') }, kinds.map(([v, text]) => {
-    const input = h('input', { type: 'radio', name: 'rf-kind', value: String(v), checked: v === 0 });
-    input.addEventListener('change', () => { kind = v; parentRow.hidden = v === 4; });
-    return h('label.check-row', null, input, channelIcon(v === 4 ? 0 : v), h('span', null, h('b', { text })));
-  }));
-  const categories = (store.channels.get(guild.id) || []).filter((c) => c.kind === 4);
-  const parent = selectInput([['', t('channel.noCategory')], ...categories.map((c) => [c.id, c.name])], parentId || '');
-  const parentRow = field(t('channel.category'), parent);
-  return formDialog({
-    title: t('channel.createTitle', { name: guild.name }),
-    fields: [h('div.form-label', null, h('span', { text: t('channel.kind') }), radios), field(t('channel.name'), name), parentRow],
-    submitLabel: t('channel.createButton'),
-    onSubmit: async () => {
-      const id = await api.createChannel(guild.id, name.value, kind, kind === 4 ? null : parent.value || null);
-      toast(t('channel.created'));
-      if (kind === 0 && id) ctx.openChannel(id);
-      return true;
-    },
-  });
-}
-
-async function deleteChannel(c) {
-  const ok = await confirmDialog({
-    title: c.kind === 4 ? t('channel.deleteCategory') : t('channel.deleteTitle', { name: c.name }),
-    text: t(c.kind === 4 ? 'channel.deleteCategoryText' : 'channel.deleteText', { name: c.name }),
-    confirmLabel: t('common.delete'),
-    danger: true,
-  });
-  if (ok) await guard(() => api.deleteChannel(c.id), t('channel.deleted'));
-}
-
-function guildSettingsDialog(guild) {
-  const name = textInput(guild.name, { max: 100 });
-  let iconData = null;
-  let removeIcon = false;
-  const preview = h('div.icon-preview');
-  function renderPreview() {
-    const url = removeIcon ? null : iconData || guildIconUrl(guild, 96);
-    preview.replaceChildren(avatarEl(url, guild.name, guild.id, 'lg'),
-      h('div.icon-actions', null,
-        h('button.btn.small', { type: 'button', onClick: async () => {
-          const file = await pickImage();
-          if (!file) return;
-          try {
-            iconData = await imageDataUrl(file);
-            removeIcon = false;
-            renderPreview();
-          } catch (err) {
-            toast(errorText(err), 'error');
-          }
-        } }, icon('image'), t('server.changeIcon')),
-        (guild.icon && !removeIcon) || iconData ? h('button.btn.ghost.small', { type: 'button', text: t('server.removeIcon'), onClick: () => { iconData = null; removeIcon = !!guild.icon; renderPreview(); } }) : null));
-  }
-  renderPreview();
-  return formDialog({
-    title: t('server.title'),
-    fields: [preview, field(t('server.name'), name)],
-    onSubmit: async () => {
-      const change = {};
-      if (name.value.trim() !== guild.name) change.name = name.value;
-      if (iconData) change.icon = iconData;
-      else if (removeIcon) change.removeIcon = true;
-      if (!Object.keys(change).length) return true;
-      await api.editGuild(guild.id, change);
-      toast(t('server.saved'));
-      return true;
-    },
+    title: t('voice.setStatus'),
+    fields: [field(t('voice.status'), input)],
+    onSubmit: () => api.setVoiceStatus(c.id, input.value.trim()),
   });
 }
 
@@ -722,7 +522,7 @@ export function dmMenu(dm, anchor) {
       dm.muted
         ? { icon: 'bell', label: t('notify.unmuteDm'), action: () => setMuted('@me', dm.id, false, null, dm.name) }
         : { icon: 'bellOff', label: t('notify.muteDm'), action: () => muteMenu(anchor, '@me', dm.id, dm.name) },
-      group ? { icon: 'pencil', label: t('group.rename'), action: () => renameGroupDialog(dm) } : null,
+      group ? { icon: 'pencil', label: t('group.edit'), action: () => editGroupDialog(dm) } : null,
       group && dm.recipients.length < MAX_GROUP ? { icon: 'userPlus', label: t('group.addMembers'), action: () => friendPicker({ dm }) } : null,
       group && dm.owner && dm.recipients.length ? { icon: 'people', label: t('group.removeMember'), action: () => removeMemberDialog(dm) } : null,
       group
@@ -745,13 +545,24 @@ async function closeDm(dm) {
   await guard(() => api.closeDm(dm.id));
 }
 
-function renameGroupDialog(dm) {
+function editGroupDialog(dm) {
   const input = textInput(dm.name, { max: 100 });
+  const picture = imageField({ url: groupIconUrl(dm, 128), name: dm.name, seed: dm.id, options: { width: 512 } });
   return formDialog({
-    title: t('group.renameTitle'),
-    fields: [field(t('group.name'), input)],
-    onSubmit: () => api.renameGroup(dm.id, input.value),
+    title: t('group.edit'),
+    fields: [field(t('group.name'), input), field(t('group.icon'), picture.el)],
+    onSubmit: async () => {
+      if (input.value.trim() !== dm.name) await api.renameGroup(dm.id, input.value);
+      if (picture.value() !== undefined) await api.request('updateGroup', { ids: { channel: dm.id }, body: { icon: picture.value() } });
+    },
   });
+}
+
+async function transferGroup(dm, user, name) {
+  const ok = await confirmDialog({
+    title: t('server.transferTitle', { server: dm.name, name }), text: t('group.transferText', { name }), confirmLabel: t('server.transfer'), danger: true,
+  });
+  return ok && guard(() => api.request('updateGroup', { ids: { channel: dm.id }, body: { owner: user.id } }).then(() => true));
 }
 
 function removeMemberDialog(dm) {
@@ -762,6 +573,9 @@ function removeMemberDialog(dm) {
     list.append(h('div.pick-row', null,
       avatarEl(userAvatarUrl(u, 32), name, u.id, 'xs'),
       h('span.pick-name', { text: name }),
+      h('button.icon-btn', { type: 'button', title: t('server.transfer'), 'aria-label': `${t('server.transfer')}: ${name}`, onClick: async () => {
+        if (await transferGroup(dm, u, name)) dlg.close();
+      } }, icon('crown')),
       h('button.btn.danger.small', { type: 'button', text: t('common.remove'), onClick: async (e) => {
         e.currentTarget.disabled = true;
         if (await guard(() => api.removeGroupMember(dm.id, u.id).then(() => true))) e.target.closest('.pick-row')?.remove();
@@ -861,96 +675,6 @@ export async function blockUser(user) {
     danger: true,
   });
   if (ok) await guard(() => api.blockUser(user.id), t('friends.blockedToast', { name }));
-}
-
-// ------------------------------------------------------------ Erwähnungen
-
-/** Posteingang: Erwähnungen der letzten sieben Tage. */
-export function showMentions(anchor) {
-  const { close, el, reposition } = popover({ anchor, label: t('mentions.title'), className: 'list-card.mentions-card', placement: 'vertical' });
-  const list = h('div.panel-list', { 'aria-live': 'polite' });
-  const opts = { everyone: true, roles: true, guildId: null };
-  const more = h('button.btn.block', { type: 'button', hidden: true, text: t('mentions.more'), onClick: () => load(false) });
-  let last = null;
-  let seq = 0;
-
-  const toggle = (key, label) => {
-    const b = h(`button.chip${opts[key] ? '.on' : ''}`, { type: 'button', 'aria-pressed': String(opts[key]), text: label });
-    b.addEventListener('click', () => {
-      opts[key] = !opts[key];
-      b.classList.toggle('on', opts[key]);
-      b.setAttribute('aria-pressed', String(opts[key]));
-      load(true);
-    });
-    return b;
-  };
-  const scope = h('select.field.narrow', { 'aria-label': t('mentions.scope') },
-    h('option', { value: '', text: t('mentions.allServers') }),
-    store.guilds.map((g) => h('option', { value: g.id, text: g.name })));
-  scope.addEventListener('change', () => { opts.guildId = scope.value || null; load(true); });
-
-  el.append(
-    h('div.panel-head', null, icon('inbox'), h('h3', { text: t('mentions.title') }),
-      h('button.icon-btn', { type: 'button', title: t('common.close'), 'aria-label': t('common.close'), onClick: () => close() }, icon('x'))),
-    h('div.mentions-filters', null, toggle('everyone', t('mentions.everyone')), toggle('roles', t('mentions.roles')), scope),
-    list, more);
-
-  function label(m) {
-    const c = store.channel(m.channel_id);
-    if (!c) return null;
-    if (c.isDm) return c.name;
-    const g = store.guild(c.guildId);
-    return g ? `${c.name} · ${g.name}` : c.name;
-  }
-
-  async function load(fresh) {
-    const mine = ++seq;
-    if (fresh) {
-      last = null;
-      list.replaceChildren(h('div.panel-empty', null, h('span.spinner')));
-      more.hidden = true;
-    }
-    more.disabled = true;
-    let msgs;
-    try {
-      msgs = await api.getMentions(last, opts.guildId, opts.roles, opts.everyone);
-    } catch (err) {
-      if (mine !== seq) return;
-      list.replaceChildren(h('div.panel-empty', null, h('p', { text: errorText(err) }),
-        h('button.btn', { type: 'button', text: t('common.retry'), onClick: () => load(true) })));
-      reposition();
-      return;
-    }
-    if (mine !== seq || !el.isConnected) return;
-    if (fresh) list.replaceChildren();
-    if (!msgs.length && !list.children.length) {
-      list.append(h('div.panel-empty', null, icon('inbox'), h('p', { text: t('mentions.empty') })));
-    }
-    for (const m of msgs) {
-      const c = store.channel(m.channel_id);
-      const row = renderPreview(m, {
-        guildId: c && !c.isDm ? c.guildId : (m.guild_id || null),
-        channelLabel: label(m),
-        onJump: (msg) => { close(); ctx.jumpTo(msg.id, msg.channel_id); },
-        extra: h('button.icon-btn', {
-          type: 'button', title: t('mentions.dismiss'), 'aria-label': t('mentions.dismiss'),
-          onClick: async (e) => {
-            e.currentTarget.disabled = true;
-            if (await guard(() => api.deleteMention(m.id).then(() => true))) row.remove();
-            if (!list.children.length) list.append(h('div.panel-empty', null, icon('inbox'), h('p', { text: t('mentions.empty') })));
-          },
-        }, icon('check')),
-      });
-      list.append(row);
-    }
-    last = msgs.length ? msgs[msgs.length - 1].id : last;
-    more.hidden = msgs.length < 25;
-    more.disabled = false;
-    reposition();
-  }
-
-  load(true);
-  return close;
 }
 
 // ---------------------------------------------------------------- Profil
@@ -1294,7 +1018,7 @@ function banDialog(guildId, user) {
 const banCollator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
 
 /** Gebannte Mitglieder eines Servers: suchen und entbannen. */
-export function bansDialog(guild) {
+export function bansPanel(guild) {
   const filter = h('input.field', { type: 'search', placeholder: t('bans.search'), 'aria-label': t('bans.search'), autocomplete: 'off' });
   const list = h('div.pick-list.ban-list', { 'aria-live': 'polite' }, h('div.panel-empty', null, h('span.spinner')));
   const countEl = h('small.hint.ban-count');
@@ -1337,19 +1061,12 @@ export function bansDialog(guild) {
   }
 
   filter.addEventListener('input', render);
-  const dlg = modal({
-    title: t('bans.titleIn', { server: guild.name }),
-    body: h('div.picker-form', null, filter, list, countEl),
-    footer: ({ close }) => [h('button.btn.ghost', { type: 'button', text: t('common.close'), onClick: () => close() })],
-  });
-  setTimeout(() => filter.focus(), 30);
+  const el = h('div.picker-form', null, filter, list, countEl);
   api.getBans(guild.id).then((list_) => {
     bans = (list_ || []).slice().sort((a, b) => banCollator.compare(nameOf(a.user), nameOf(b.user)));
-    if (dlg.card.isConnected) render();
-  }).catch((err) => {
-    if (dlg.card.isConnected) list.replaceChildren(h('div.list-empty.error', { text: errorText(err) }));
-  });
-  return dlg;
+    render();
+  }).catch((err) => list.replaceChildren(h('div.list-empty.error', { text: errorText(err) })));
+  return el;
 }
 
 export { joinDialog };

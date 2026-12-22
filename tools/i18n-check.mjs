@@ -133,14 +133,19 @@ for (const file of walk(path.join(root, 'ui/js'), ['.js'])) {
     used.add(key);
     if (!exists(key)) errors.push(`${rel(file)}: key “${key}” is missing in ui/locales/en.json`);
   }
-  // Keys built at runtime: t(`theme.${id}`) – all keys with this prefix count as used
-  for (const m of source.matchAll(/`([a-z]+(?:\.[A-Za-z0-9_]+)*)\.\$\{/g)) dynamicPrefixes.add(`${m[1]}.`);
+  // Literal calls are checked even if no key with this prefix exists yet
+  for (const m of source.matchAll(/\btn?\(\s*'([a-z]+(?:\.[A-Za-z0-9_]+)+)'/g)) {
+    if (!prefixes.has(m[1].split('.')[0]) && !exists(m[1])) errors.push(`${rel(file)}: key “${m[1]}” is missing in ui/locales/en.json`);
+  }
+  // Keys built at runtime: t(`theme.${id}`), t(`voice.noise_${v}`) – all keys with this prefix count as used
+  for (const m of source.matchAll(/`([a-z]+\.[A-Za-z0-9_.]*)\$\{/g)) dynamicPrefixes.add(m[1]);
 }
 for (const file of [...walk(path.join(root, 'crates'), ['.rs']), ...walk(path.join(root, 'src-tauri/src'), ['.rs'])]) {
   const source = fs.readFileSync(file, 'utf8');
-  for (const m of source.matchAll(/\btrf?\(\s*"(core\.[A-Za-z0-9_.-]+)"/g)) {
+  // Every literal counts: tr("core.a.b"), tr(if x { "core.a.b" } else { "core.a.c" }), …
+  for (const m of source.matchAll(/"(core\.[A-Za-z0-9_.-]+)"/g)) {
     used.add(m[1]);
-    if (!(m[1] in en) && !m[1].includes('does-not-exist')) errors.push(`${rel(file)}: key “${m[1]}” is missing in ui/locales/en.json`);
+    if (!(m[1] in en) && !/^core\.(does-not-exist|empty)$/.test(m[1])) errors.push(`${rel(file)}: key “${m[1]}” is missing in ui/locales/en.json`);
   }
 }
 const isPluralForm = (k) => PLURAL.test(k) && `${k.replace(PLURAL, '')}.other` in en;

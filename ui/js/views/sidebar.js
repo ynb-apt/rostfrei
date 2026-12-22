@@ -5,18 +5,24 @@
 import { h, clear, avatarEl, userAvatarUrl, guildIconUrl, groupIconUrl, firstGrapheme, isTouch, PRESENCES } from '../util.js';
 import { logoUrl } from '../appearance.js';
 import { icon, channelIcon } from '../icons.js';
+import { showInbox } from './inbox.js';
 import { store } from '../store.js';
 import { plainPreview } from '../markdown.js';
-import { menu } from './overlay.js';
-import { avatarWithStatus, incomingCount } from './friends.js';
-import { guildMenu, folderMenu, channelMenu, dmMenu, joinDialog, moveInRail, showMentions, friendPicker } from './manage.js';
+import { menu, toast } from './overlay.js';
+import { incomingCount } from './friends.js';
+import { avatarWithStatus } from './people.js';
+import { guildMenu, folderMenu, channelMenu, dmMenu, joinDialog, moveInRail, friendPicker, showEvents } from './manage.js';
+import { dropChannel } from './channeladmin.js';
 import { customStatusDialog, clearCustomStatus, statusLineEl } from './status.js';
 import { toggleSwitcher } from './switcher.js';
 import { messageRequests, requestsDialog, requestsCount, requestsLabel } from './requests.js';
+import { createVoicePanel, muteButtons, voiceMemberMenu } from './call.js';
+import { voice, isIn, isVoiceKind, userVolume } from '../voice.js';
+import { errorText } from '../api.js';
 import { t, tn } from '../i18n.js';
 
-// Text, Ankündigungen und Foren lassen sich öffnen (Threads eigens)
-const OPENABLE = new Set([0, 5, 15, 16]);
+// Text, Ankündigungen, Sprache, Bühnen und Foren lassen sich öffnen (Threads eigens)
+const OPENABLE = new Set([0, 2, 5, 13, 15, 16]);
 const topicCtx = { channelName: (id) => (store.channel(id) || {}).name || null };
 
 const OPEN_FOLDERS_KEY = 'rf.openFolders';
@@ -119,7 +125,7 @@ function setBadge(holder, count) {
   badge.textContent = badgeText(count);
 }
 
-export function createSidebar({ onSelectGuild, onSelectChannel, onOpenSettings, onSetStatus, onOpenFriends }) {
+export function createSidebar({ onSelectGuild, onSelectChannel, onOpenSettings, onSetStatus, onOpenFriends, onOpenCall, onSwitchAccount, showProfile }) {
   const rail = h('nav.rail', { 'aria-label': t('sidebar.servers') });
   const titleText = h('span.title-text');
   const title = h('button.title', {
@@ -132,7 +138,8 @@ export function createSidebar({ onSelectGuild, onSelectChannel, onOpenSettings, 
   const headActions = h('div.head-actions');
   const list = h('div.channel-list');
   const userbar = h('div.userbar');
-  const sidebar = h('aside.sidebar', null, h('div.sidebar-head', null, title, headActions), list, userbar);
+  const voicePanel = createVoicePanel({ openChannel: onOpenCall });
+  const sidebar = h('aside.sidebar', null, h('div.sidebar-head', null, title, headActions), list, voicePanel, userbar);
 
   // Kontextmenüs: Server, Ordner, Kanäle, Direktnachrichten
   bindMenus(rail, (el, anchor) => {
@@ -153,8 +160,18 @@ export function createSidebar({ onSelectGuild, onSelectChannel, onOpenSettings, 
     } else if (kind === 'channel') {
       const c = store.channel(id);
       if (c) channelMenu(c, anchor);
+    } else if (kind === 'voice') {
+      openVoiceMember(id, anchor);
     }
   });
+
+  /** Menü einer Person im Sprachkanal; key: „Kanal:Person“ */
+  function openVoiceMember(key, anchor) {
+    const [cid, uid] = key.split(':');
+    const c = store.channel(cid);
+    const m = c && (c.voice || []).find((x) => x.user_id === uid);
+    if (m) voiceMemberMenu(c, m, anchor, { showProfile });
+  }
 
   // Ziehen und Ablegen in der Server-Leiste (Maus)
   let dragSrc = null;
@@ -203,6 +220,41 @@ export function createSidebar({ onSelectGuild, onSelectChannel, onOpenSettings, 
     rail.querySelectorAll('.dragging').forEach((x) => x.classList.remove('dragging'));
     dragSrc = null;
   });
+
+  // Kanäle mit der Maus umsortieren (wer Kanäle verwalten darf)
+  let dragChannel = null;
+  const mayDrag = () => !isTouch() && ((store.guild(store.view.guildId) || {}).can || {}).manage_channels;
+  const clearChannelDrop = () => list.querySelectorAll('.drop-before, .drop-after').forEach((x) => x.classList.remove('drop-before', 'drop-after'));
+  const channelDrop = (e) => {
+    const el = dragChannel && e.target.closest('[data-menu="channel"]:not(.thread-item)');
+    if (!el || el.dataset.id === dragChannel) return null;
+    const r = el.getBoundingClientRect();
+    return { el, zone: e.clientY < r.top + r.height / 2 && !el.matches('.category') ? 'before' : 'after' };
+  };
+  list.addEventListener('dragstart', (e) => {
+    const el = e.target.closest('[data-menu="channel"]:not(.thread-item)');
+    if (!el || !mayDrag()) return;
+    dragChannel = el.dataset.id;
+    e.dataTransfer.effectAllowed = 'move';
+    try { e.dataTransfer.setData('text/plain', ''); } catch { /* egal */ }
+  });
+  list.addEventListener('dragover', (e) => {
+    const d = channelDrop(e);
+    clearChannelDrop();
+    if (!d) return;
+    e.preventDefault();
+    d.el.classList.add(`drop-${d.zone}`);
+  });
+  list.addEventListener('drop', (e) => {
+    const d = channelDrop(e);
+    clearChannelDrop();
+    if (!d) return;
+    e.preventDefault();
+    const src = dragChannel;
+    dragChannel = null;
+    dropChannel(store.view.guildId, src, d.el.dataset.id, d.zone).catch((err) => toast(errorText(err), 'error'));
+  });
+  list.addEventListener('dragend', () => { clearChannelDrop(); dragChannel = null; });
 
   /** id → Element der Server-Leiste ('@me' für Direktnachrichten) */
   const railEls = new Map();
@@ -340,7 +392,7 @@ export function createSidebar({ onSelectGuild, onSelectChannel, onOpenSettings, 
   }
 
   function fillList(gid) {
-    const inbox = h('button.icon-btn', { type: 'button', title: t('mentions.title'), 'aria-label': t('mentions.title'), onClick: (e) => showMentions(e.currentTarget) }, icon('inbox'));
+    const inbox = h('button.icon-btn', { type: 'button', title: t('inbox.title'), 'aria-label': t('inbox.title'), onClick: (e) => showInbox(e.currentTarget) }, icon('inbox'));
     const switchLabel = store.platform === 'android' ? t('switcher.title') : t('switcher.withKey', { key: t('switcher.key') });
     const finder = h('button.icon-btn.switch-btn', { type: 'button', title: switchLabel, 'aria-label': switchLabel, 'aria-keyshortcuts': 'Control+K', onClick: () => toggleSwitcher() }, icon('search'));
     if (gid === '@me') {
@@ -371,6 +423,10 @@ export function createSidebar({ onSelectGuild, onSelectChannel, onOpenSettings, 
       list.append(h('div.list-empty', null, h('span.spinner')));
       return;
     }
+    if (guild && guild.events) {
+      list.append(h(`button.chan.events-item${guild.event_live ? '.live' : ''}`, { type: 'button', onClick: () => showEvents(guild) },
+        icon('calendar'), h('span.name', { text: guild.event_live ? t('events.live') : tn('events.count', guild.events) })));
+    }
     if (!channels.length) {
       list.append(h('div.list-empty', { text: t('sidebar.noChannels') }));
       return;
@@ -383,6 +439,7 @@ export function createSidebar({ onSelectGuild, onSelectChannel, onOpenSettings, 
         collapsed = store.collapsed.has(c.id);
         list.append(h(`button.category${collapsed ? '.collapsed' : ''}`, {
           type: 'button',
+          draggable: mayDrag() ? 'true' : null,
           dataset: { menu: 'channel', id: c.id },
           'aria-expanded': String(!collapsed),
           onClick: () => { store.toggleCollapsed(c.id); renderList(); },
@@ -406,6 +463,7 @@ export function createSidebar({ onSelectGuild, onSelectChannel, onOpenSettings, 
       }
     }
     updateList();
+    updateSpeaking();
   }
 
   function threadItem(c) {
@@ -420,32 +478,50 @@ export function createSidebar({ onSelectGuild, onSelectChannel, onOpenSettings, 
   }
 
   function channelItem(c) {
-    const textual = OPENABLE.has(c.kind);
-    const el = h(`button.chan${textual ? '' : '.disabled'}${c.muted ? '.muted' : ''}`, {
+    const openable = OPENABLE.has(c.kind);
+    const info = isVoiceKind(c) ? c.voice_info || {} : null;
+    const status = info && (info.stage || info.status);
+    const locked = info && !info.can_connect;
+    const el = h(`button.chan${openable ? '' : '.disabled'}${c.muted ? '.muted' : ''}${info ? '.voice' : ''}`, {
       type: 'button',
+      draggable: mayDrag() ? 'true' : null,
       dataset: { menu: 'channel', id: c.id },
-      title: textual ? (c.topic ? `${c.name} – ${plainPreview(c.topic, topicCtx, 200)}` : c.name) : t('sidebar.voiceInfo'),
-      'aria-disabled': textual ? null : 'true',
-      onClick: () => { if (textual) onSelectChannel(c.id); },
+      title: locked ? t('voice.lockedChannel', { name: c.name }) : (status ? `${c.name} – ${status}` : (c.topic ? `${c.name} – ${plainPreview(c.topic, topicCtx, 200)}` : c.name)),
+      'aria-disabled': openable ? null : 'true',
+      onClick: () => { if (openable) onSelectChannel(c.id, { join: true }); },
     },
-      channelIcon(c.kind),
-      h('span.name', { text: c.name }),
+      locked ? icon('lock') : channelIcon(c.kind),
+      h('span.name', null, c.name, status ? h('span.sub', { text: status }) : null),
+      info && info.limit ? h('span.limit', { text: `${(c.voice || []).length}/${info.limit}` }) : null,
       c.nsfw ? h('span.tag', { text: '18+' }) : null);
     listEls.set(c.id, el);
     return el;
   }
 
-  /** Wer im Sprachkanal ist (beitreten kann Rostfrei noch nicht). */
+  /** Wer im Sprachkanal ist; ein Klick öffnet Lautstärke, Profil und Moderation. */
   function voiceMembers(gid, c) {
-    return h('div.voice-members', { role: 'list', 'aria-label': tn('sidebar.voiceConnected', c.voice.length, { name: c.name }) },
-      c.voice.map((v) => h('div.voice-member', { role: 'listitem' },
+    return h('div.voice-members', { role: 'group', 'aria-label': tn('sidebar.voiceConnected', c.voice.length, { name: c.name }) },
+      c.voice.map((v) => h(`button.voice-member${isIn(c.id) && userVolume(v.user_id).muted ? '.silenced' : ''}`, {
+        type: 'button',
+        dataset: { menu: 'voice', id: `${c.id}:${v.user_id}` },
+        onClick: (e) => openVoiceMember(`${c.id}:${v.user_id}`, isTouch() ? null : e.currentTarget),
+      },
         avatarEl(userAvatarUrl({ id: v.user_id, avatar: v.avatar }, 32, gid, v.guild_avatar), v.name, v.user_id, 'xs'),
         h('span.name', { text: v.name }),
         h('span.voice-flags', null,
+          v.hand ? h('span', { title: t('stage.wantsToSpeak'), 'aria-label': t('stage.wantsToSpeak'), role: 'img' }, icon('hand')) : null,
           v.stream ? h('span.live', { text: t('sidebar.live'), title: t('sidebar.streaming') }) : null,
           v.video ? h('span', { title: t('sidebar.camera'), 'aria-label': t('sidebar.camera'), role: 'img' }, icon('video')) : null,
           v.muted ? h('span', { title: t('sidebar.voiceMuted'), 'aria-label': t('sidebar.voiceMuted'), role: 'img' }, icon('micOff')) : null,
           v.deafened ? h('span', { title: t('sidebar.voiceDeafened'), 'aria-label': t('sidebar.voiceDeafened'), role: 'img' }, icon('headOff')) : null))));
+  }
+
+  /** Ring um alle, die im eigenen Kanal gerade zu hören sind. */
+  function updateSpeaking() {
+    list.querySelectorAll('.voice-member').forEach((el) => {
+      const [cid, uid] = el.dataset.id.split(':');
+      el.classList.toggle('speaking', isIn(cid) && voice.speaking.has(uid));
+    });
   }
 
   function friendsItem() {
@@ -473,7 +549,8 @@ export function createSidebar({ onSelectGuild, onSelectChannel, onOpenSettings, 
     const sub = dm.kind === 3 ? tn('sidebar.members', dm.recipients.length + 1) : (first && first.bot ? t('messages.tagBot') : null);
     const el = h(`button.chan.dm-item${dm.muted ? '.muted' : ''}`, { type: 'button', dataset: { menu: 'dm', id: dm.id }, onClick: () => onSelectChannel(dm.id) },
       avatar,
-      h('span.name', null, dm.name, sub ? h('span.sub', { text: sub }) : null));
+      h('span.name', null, dm.name, sub ? h('span.sub', { text: sub }) : null),
+      voice.calls.has(dm.id) ? h('span.in-call', { title: t('voice.running'), role: 'img', 'aria-label': t('voice.running') }, icon('phone')) : null);
     listEls.set(dm.id, el);
     return el;
   }
@@ -515,14 +592,16 @@ export function createSidebar({ onSelectGuild, onSelectChannel, onOpenSettings, 
     const dot = state === 'connected' && presence !== 'auto' ? h(`span.presence.${presence}`) : h(`span.dot.${state}`);
     const line = cs
       ? [dot, statusLineEl(cs)]
-      : state === 'connected' && presence !== 'auto'
-        ? [dot, t(`presence.${presence}`)]
-        : [dot, t(`status.${state}`)];
+      : [dot, h('span.status-text', { text: state === 'connected' && presence !== 'auto' ? t(`presence.${presence}`) : t(`status.${state}`) })];
     const statusItems = state === 'connected' ? [
       { separator: true },
       { icon: 'smile', label: store.customStatus ? t('customstatus.edit') : t('customstatus.set'), action: () => customStatusDialog(() => renderUserbar()) },
       store.customStatus ? { icon: 'x', label: t('customstatus.clear'), action: () => clearCustomStatus(() => renderUserbar()) } : null,
     ] : [];
+    const others = store.accounts.length ? [{ separator: true }, ...store.accounts.map((a) => ({
+      label: [avatarEl(userAvatarUrl(a, 32), a.global_name || a.username, a.id, 'xs'), a.global_name || a.username],
+      action: () => onSwitchAccount(a.id),
+    }))] : [];
     const who = h('button.who', {
       type: 'button',
       title: t('presence.change'),
@@ -535,6 +614,7 @@ export function createSidebar({ onSelectGuild, onSelectChannel, onOpenSettings, 
             action: () => onSetStatus && onSetStatus(p),
           })),
           ...statusItems,
+          ...others,
         ],
       }),
     },
@@ -543,6 +623,7 @@ export function createSidebar({ onSelectGuild, onSelectChannel, onOpenSettings, 
     const viaProxy = store.settings.proxyMode && store.settings.proxyMode !== 'off';
     userbar.replaceChildren(...[
       who,
+      ...(me ? muteButtons(true) : []),
       viaProxy ? h('span.tor-badge', { title: t('presence.viaProxy'), role: 'img', 'aria-label': t('presence.viaProxy') }, icon('shield')) : null,
       h('button.icon-btn', { type: 'button', title: t('settings.title'), 'aria-label': t('settings.title'), onClick: onOpenSettings }, icon('sliders')),
     ].filter(Boolean));
@@ -554,7 +635,20 @@ export function createSidebar({ onSelectGuild, onSelectChannel, onOpenSettings, 
     renderUserbar();
   }
 
-  return { rail, sidebar, render, renderRail, updateRail, renderList, updateList, renderUserbar };
+  /** Server wie in der Leiste, auch die aus zugeklappten Ordnern */
+  function guildOrder() {
+    const folderOf = new Map(store.folders.flatMap((f) => f.guild_ids.map((id) => [id, f])));
+    const order = new Set(['@me']);
+    for (const g of store.guilds) for (const id of folderOf.get(g.id)?.guild_ids || [g.id]) if (store.guild(id)) order.add(id);
+    return [...order];
+  }
+
+  return {
+    rail, sidebar, render, renderRail, updateRail, renderList, updateList, updateSpeaking, renderUserbar, guildOrder,
+    /** Sichtbare Kanäle bzw. Unterhaltungen in ihrer Reihenfolge */
+    channelOrder: () => [...listEls.keys()],
+    openInbox: () => showInbox(headActions.lastElementChild),
+  };
 }
 
 function guildInitials(name) {

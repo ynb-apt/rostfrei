@@ -3,9 +3,10 @@
 
 use std::collections::HashMap;
 
-use rostfrei_core::http::SearchScope;
+use rostfrei_core::http::{SearchFilters, SearchScope};
 use rostfrei_core::i18n::tr;
-use rostfrei_core::session::{EmojiSet, GuildRef, MemberDisplay, RoleView};
+use rostfrei_core::session::{EmojiSet, GuildRef, MemberDisplay, RoleView, User};
+use rostfrei_core::social::ActivityView;
 use serde::Serialize;
 use serde_json::Value;
 use tauri::{AppHandle, Manager, State};
@@ -66,7 +67,7 @@ pub async fn search_messages(
     guild_id: Option<String>,
     channel_id: Option<String>,
     content: String,
-    author_id: Option<String>,
+    filters: Option<SearchFilters>,
     offset: u32,
 ) -> CmdResult<SearchResult> {
     let scope = match (guild_id.as_deref(), channel_id.as_deref()) {
@@ -74,9 +75,13 @@ pub async fn search_messages(
         (None, Some(channel)) => SearchScope::Channel(channel),
         (None, None) => return Err(tr("core.error.searchEmpty")),
     };
+    // Altersbeschränkte Kanäle nur, wo man der Abfrage schon zugestimmt hat
+    let adult = lock(&state.session).as_ref().is_some_and(|s| s.account.nsfw_allowed != Some(false));
+    let agreed = guild_id.as_ref().is_some_and(|g| lock(&state.settings).nsfw_guilds.contains(g));
+    let filters = SearchFilters { nsfw: adult && agreed, ..filters.unwrap_or_default() };
     let v = state
         .http
-        .search(scope, &content, author_id.as_deref(), offset)
+        .search(scope, &content, &filters, offset)
         .await
         .map_err(err)?;
     if v["code"].as_i64() == Some(110_000) || (v.get("messages").is_none() && v.get("retry_after").is_some()) {
@@ -146,9 +151,60 @@ pub struct ProfileView {
     guild_avatar: Option<String>,
     color: Option<u32>,
     roles: Vec<RoleView>,
+    /// Beitritt zu diesem Server
+    joined_at: Option<String>,
+    badges: Vec<Badge>,
+    connections: Vec<Connection>,
+    mutual_friends: Vec<User>,
     mutual_guilds: Vec<GuildRef>,
+    /// Status, soweit bekannt
+    status: Option<String>,
+    activity: Option<ActivityView>,
     /// Profil konnte nicht geladen werden; nur bekannte Daten
     partial: bool,
+}
+
+#[derive(Serialize)]
+pub struct Badge {
+    description: String,
+    icon: String,
+}
+
+/// Verbundenes Konto bei einem anderen Dienst
+#[derive(Serialize)]
+pub struct Connection {
+    kind: String,
+    id: String,
+    name: String,
+    verified: bool,
+}
+
+fn badges(v: &Value) -> Vec<Badge> {
+    let of = |key: &str| v[key].as_array().cloned().unwrap_or_default();
+    of("badges")
+        .iter()
+        .chain(&of("guild_badges"))
+        .filter_map(|b| {
+            let icon = b["icon"].as_str().filter(|i| i.len() <= 64 && i.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_'))?;
+            Some(Badge { description: text(&b["description"])?, icon: icon.to_string() })
+        })
+        .collect()
+}
+
+fn connections(v: &Value) -> Vec<Connection> {
+    v["connected_accounts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|c| {
+            Some(Connection {
+                kind: text(&c["type"])?,
+                id: text(&c["id"]).unwrap_or_default(),
+                name: text(&c["name"])?,
+                verified: c["verified"].as_bool().unwrap_or(false),
+            })
+        })
+        .collect()
 }
 
 fn text(v: &Value) -> Option<String> {
@@ -211,6 +267,14 @@ pub async fn get_profile(
             .map(|a| a.iter().filter_map(|r| r.as_str().map(str::to_string)).collect())
             .unwrap_or_else(|| session.member_roles(g, &user_id));
         view.roles = session.role_views(g, &role_ids);
+        view.joined_at = text(&gm["joined_at"]);
+    }
+    view.badges = badges(&v);
+    view.connections = connections(&v);
+    view.mutual_friends = v["mutual_friends"].as_array().into_iter().flatten().filter_map(User::from_value).collect();
+    if let Some(p) = session.presence(&user_id) {
+        view.status = Some(p.status.clone());
+        view.activity = p.activity.clone();
     }
     let mutual: Vec<String> = v["mutual_guilds"]
         .as_array()
@@ -249,7 +313,7 @@ pub struct Emojis {
 pub fn get_emojis(state: State<'_, AppState>) -> Emojis {
     let guard = lock(&state.session);
     match guard.as_ref() {
-        Some(s) => Emojis { premium: s.premium, sets: s.emoji_sets() },
+        Some(s) => Emojis { premium: s.premium(), sets: s.emoji_sets() },
         None => Emojis { premium: false, sets: Vec::new() },
     }
 }

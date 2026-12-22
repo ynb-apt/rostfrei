@@ -5,33 +5,14 @@ import { api, errorText } from '../api.js';
 import { t } from '../i18n.js';
 import { icon } from '../icons.js';
 import { store } from '../store.js';
-import { avatarEl, h, isTouch, userAvatarUrl } from '../util.js';
-import { confirmDialog, menu, toast } from './overlay.js';
+import { h, isTouch } from '../util.js';
+import { menu, toast } from './overlay.js';
 import { openProfile } from './profile.js';
-import { friendNicknameDialog, friendPicker, blockUser } from './manage.js';
-
-export const FRIEND = 1;
-export const BLOCKED = 2;
-export const INCOMING = 3;
-export const OUTGOING = 4;
+import { activityText, avatarWithStatus, BLOCKED, FRIEND, INCOMING, OUTGOING, personItems, setIgnored, unblockUser } from './people.js';
+import { friendPicker } from './manage.js';
 
 const TABS = ['online', 'all', 'pending', 'blocked'];
 const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
-const ACTIVITY_KEYS = { 0: 'playing', 1: 'streaming', 2: 'listening', 3: 'watching', 5: 'competing' };
-
-/** Text zu einer Aktivität: eigener Status oder „Spielt …“ usw. */
-export function activityText(a) {
-  if (!a) return '';
-  if (a.kind === 4) return [a.emoji, a.text].filter(Boolean).join(' ');
-  return t(`activity.${ACTIVITY_KEYS[a.kind] || 'playing'}`, { name: a.name });
-}
-
-/** Avatar mit Statuspunkt (online, idle, dnd, offline) – ohne Status ohne Punkt. */
-export function avatarWithStatus(user, name, status, size = '', guildId = null, guildAvatar = null) {
-  return h('span.av-wrap', null,
-    avatarEl(userAvatarUrl(user, 64, guildId, guildAvatar), name, user.id, size),
-    status ? h(`span.av-status.${status}`, { title: t(`presence.${status}`) }) : null);
-}
 
 export function friendName(f) {
   return f.nickname || f.user.global_name || f.user.username;
@@ -92,7 +73,7 @@ export function createFriends(app) {
     if (tab === 'online') list = all.filter((f) => f.kind === FRIEND && f.status !== 'offline');
     else if (tab === 'all') list = all.filter((f) => f.kind === FRIEND);
     else if (tab === 'pending') list = all.filter((f) => f.kind === INCOMING || f.kind === OUTGOING);
-    else list = all.filter((f) => f.kind === BLOCKED);
+    else list = all.filter((f) => f.kind === BLOCKED || f.ignored);
     if (filter) list = list.filter((f) => [friendName(f), f.user.username, f.user.global_name].some((s) => s && s.toLowerCase().includes(filter)));
     // Alphabetisch; bei „Ausstehend“ eingehende vor ausgehenden Anfragen
     const order = (f) => (f.kind === OUTGOING ? 1 : 0);
@@ -103,6 +84,7 @@ export function createFriends(app) {
     if (f.kind === INCOMING) return t('friends.incoming');
     if (f.kind === OUTGOING) return t('friends.outgoing');
     if (f.kind === BLOCKED) return t('friends.blocked');
+    if (tab === 'blocked') return t('friends.ignored');
     return activityText(f.activity) || t(`presence.${f.status}`);
   }
 
@@ -122,7 +104,9 @@ export function createFriends(app) {
         h('span.friend-name', null, h('b', { text: name }), h('small', { text: f.user.username })),
         h('small.friend-sub', { text: subText(f) })));
     const actions = h('div.friend-actions');
-    if (f.kind === FRIEND) {
+    if (tab === 'blocked' && f.kind !== BLOCKED) {
+      actions.append(h('button.btn.ghost.small', { type: 'button', text: t('friends.unignore'), onClick: () => setIgnored(f.user, false) }));
+    } else if (f.kind === FRIEND) {
       actions.append(
         iconBtn('message', t('friends.message'), () => app.openDm(id)),
         iconBtn('dots', t('friends.more'), (e) => moreMenu(f, e.currentTarget)));
@@ -133,7 +117,7 @@ export function createFriends(app) {
     } else if (f.kind === OUTGOING) {
       actions.append(iconBtn('x', t('friends.cancel'), () => act(f, 'cancel'), 'danger'));
     } else {
-      actions.append(h('button.btn.ghost.small', { type: 'button', text: t('friends.unblock'), onClick: () => act(f, 'unblock') }));
+      actions.append(h('button.btn.ghost.small', { type: 'button', text: t('friends.unblock'), onClick: () => unblockUser(f.user) }));
     }
     if (busy.has(id)) for (const b of actions.querySelectorAll('button')) b.disabled = true;
     return h('div.friend-row', { role: 'listitem', 'data-uid': id }, main, actions);
@@ -148,10 +132,8 @@ export function createFriends(app) {
       anchor,
       items: [
         { icon: 'people', label: t('friends.profile'), action: () => showProfile(f, anchor) },
-        { icon: 'pencil', label: t('friends.nickname'), action: () => friendNicknameDialog(f) },
         { icon: 'plus', label: t('group.newWith'), action: () => friendPicker({ preselect: [f.user.id] }) },
-        { icon: 'x', label: t('friends.remove'), danger: true, action: () => act(f, 'remove') },
-        { icon: 'slash', label: t('friends.block'), danger: true, action: () => blockUser(f.user) },
+        ...personItems(f.user),
       ],
     });
   }
@@ -159,15 +141,6 @@ export function createFriends(app) {
   async function act(f, what) {
     const id = f.user.id;
     if (busy.has(id)) return;
-    if (what === 'remove' || what === 'unblock') {
-      const ok = await confirmDialog({
-        title: t(what === 'remove' ? 'friends.removeTitle' : 'friends.unblockTitle', { name: friendName(f) }),
-        text: t(what === 'remove' ? 'friends.removeText' : 'friends.unblockText', { name: friendName(f) }),
-        confirmLabel: t(what === 'remove' ? 'friends.remove' : 'friends.unblock'),
-        danger: what === 'remove',
-      });
-      if (!ok) return;
-    }
     busy.add(id);
     render();
     try {

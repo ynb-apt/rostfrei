@@ -6,6 +6,7 @@
 //! `discord.com`, `gateway.discord.gg` und Discords Medienservern – auf Wunsch
 //! über einen Proxy wie Tor.
 
+pub mod catalog;
 pub mod client_info;
 pub mod error;
 pub mod gateway;
@@ -20,6 +21,7 @@ pub mod session;
 pub mod snowflake;
 pub mod social;
 pub mod threads;
+mod testserver;
 mod util;
 
 pub use client_info::ClientInfo;

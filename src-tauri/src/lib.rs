@@ -2,33 +2,55 @@
 
 #[cfg(target_os = "android")]
 mod android;
+mod accounts;
 mod app_icon;
 mod auth;
 mod background;
 mod commands;
+#[cfg(desktop)]
+mod desktop;
 mod events;
 mod features;
+mod files;
 mod interactions;
 mod manage;
 mod media;
 mod network;
+mod notify;
 mod presence;
+#[cfg(any(target_os = "linux", windows))]
+mod pushkey;
+mod recording;
 mod social;
 mod state;
 mod storage;
 mod threads;
+mod voice;
+mod voice_android;
 mod web_login;
 
 use rostfrei_core::{ClientInfo, Http};
-use tauri::{Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 use state::AppState;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Läuft Rostfrei schon, zeigt es jetzt sein Fenster – hier gibt es nichts mehr zu tun
+    #[cfg(target_os = "linux")]
+    if !desktop::claim() {
+        return;
+    }
     rostfrei_core::init_crypto();
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(windows)]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _| {
+        if !args.iter().any(|a| a == desktop::AUTOSTART) {
+            desktop::show_window(app, None);
+        }
+    }));
+    let app = builder
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
         .register_asynchronous_uri_scheme_protocol(media::SCHEME, media::handle)
@@ -36,38 +58,79 @@ pub fn run() {
             let handle = app.handle().clone();
             let settings = storage::load_settings(&handle);
             #[cfg(desktop)]
-            let app_icon = settings.app_icon.clone();
+            let (app_icon, hidden) = (settings.app_icon.clone(), desktop::starts_hidden(&settings));
             let info = ClientInfo::new(&settings.locale, settings.build_number);
             // Zufälliges SOCKS-Passwort: Tor gibt Rostfrei eigene Kreise.
             let isolation = format!("{:016x}", fastrand::u64(..));
             let proxy = settings.proxy_or_tor(&isolation);
             let http = Http::new(&info, proxy).map_err(|e| e.to_string())?;
             app.manage(AppState::new(http, settings, info, isolation));
+            app.manage(voice::Voice::default());
+            app.manage(files::Files::default());
+            app.manage(recording::Recording::default());
+            app.manage(notify::Notices::default());
+            notify::start(&handle);
+            #[cfg(desktop)]
+            app.manage(desktop::Desktop::default());
 
             // Gespeicherte Sitzung sofort verbinden – parallel zum Laden der Oberfläche.
             auth::resume_stored_session(&handle);
 
             let nav_handle = handle.clone();
-            let _window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+            let ask_handle = handle.clone();
+            let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                 .title("Rostfrei")
                 .inner_size(1180.0, 780.0)
                 .min_inner_size(360.0, 520.0)
-                .disable_drag_drop_handler()
+                .disable_drag_drop_handler();
+            #[cfg(desktop)]
+            let window = window.visible(!hidden);
+            let _window = window
                 .initialization_script(web_login::init_script(cfg!(mobile)))
                 .on_navigation(move |url| web_login::on_main_navigation(&nav_handle, url))
+                .on_permission_request(move |_, kind| web_login::on_permission(&ask_handle, &kind))
                 .build()?;
             #[cfg(desktop)]
-            app_icon::apply_at_start(&handle, &_window, &app_icon);
+            {
+                app_icon::apply_at_start(&handle, &_window, &app_icon);
+                commands::set_focused(&handle, !hidden);
+                desktop::start(&handle);
+                #[cfg(target_os = "linux")]
+                desktop::check_spelling(&_window);
+            }
+            // Tests: eine gezeichnete Kamera statt der echten
+            #[cfg(all(debug_assertions, target_os = "linux"))]
+            if std::env::var_os("ROSTFREI_TEST_CAMERA").is_some() {
+                let _ = _window.with_webview(|w| {
+                    use webkit2gtk::{SettingsExt, WebViewExt};
+                    if let Some(s) = w.inner().settings() {
+                        s.set_enable_mock_capture_devices(true);
+                    }
+                });
+            }
+            #[cfg(target_os = "android")]
+            {
+                let app = handle.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Err(e) = voice_android::install(&app).await {
+                        log::warn!("Ton noch nicht verfügbar: {e}");
+                    }
+                });
+            }
             if let Some(proxy) = handle.state::<AppState>().proxy() {
                 network::apply_webview_proxy_later(&handle, Some(proxy));
             }
             Ok(())
         })
         .on_window_event(|window, event| {
-            if window.label() == "main" {
-                if let WindowEvent::Focused(focused) = event {
-                    commands::set_focused(window.app_handle(), *focused);
-                }
+            if window.label() != "main" {
+                return;
+            }
+            match event {
+                WindowEvent::Focused(focused) => commands::set_focused(window.app_handle(), *focused),
+                #[cfg(desktop)]
+                WindowEvent::CloseRequested { api, .. } if desktop::keep_running(window.app_handle()) => api.prevent_close(),
+                _ => {}
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -75,6 +138,10 @@ pub fn run() {
             commands::login_token,
             commands::start_web_login,
             commands::logout,
+            accounts::list_accounts,
+            accounts::park_account,
+            accounts::switch_account,
+            accounts::forget_account,
             commands::get_snapshot,
             commands::get_channels,
             commands::set_active_channel,
@@ -96,7 +163,13 @@ pub fn run() {
             commands::request_notification_permission,
             commands::open_external,
             app_icon::set_app_icon,
+            #[cfg(desktop)]
+            desktop::desktop_state,
+            #[cfg(desktop)]
+            desktop::set_autostart,
+            notify::take_open_request,
             network::check_proxy,
+            network::latest_release,
             features::search_messages,
             features::get_pins,
             features::set_pinned,
@@ -159,11 +232,55 @@ pub fn run() {
             manage::timeout_member,
             manage::set_member_nick,
             manage::set_member_role,
-            manage::edit_channel,
-            manage::create_channel,
             manage::delete_channel,
-            manage::edit_guild,
+            manage::admin_view,
+            manage::resolve_members,
+            manage::request,
+            manage::confirm_mfa,
+            manage::send_mfa_sms,
+            files::stage_chunk,
+            files::cancel_transfer,
+            files::download,
+            files::show_download,
+            files::fetch_media,
+            recording::record_start,
+            recording::record_stop,
+            voice::voice_state,
+            voice::get_calls,
+            voice::voice_join,
+            voice::voice_leave,
+            voice::voice_mute,
+            voice::voice_key,
+            #[cfg(any(target_os = "linux", windows))]
+            pushkey::try_push_key,
+            voice::voice_user_volume,
+            voice::voice_devices,
+            voice::voice_sound_sources,
+            voice::voice_check,
+            voice::voice_stop_ringing,
+            voice::voice_ring,
+            voice::voice_code,
+            voice::voice_moderate,
+            voice::stage_voice,
+            voice::stage_topic,
+            voice::set_voice_status,
+            voice::play_sound,
+            voice::get_sounds,
+            voice::voice_camera,
+            voice::stream_share,
+            voice::stream_watch,
+            voice::voice_frames,
+            voice::voice_frames_done,
+            voice::voice_wants,
+            voice::voice_keyframe,
+            voice::voice_frame,
         ])
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())
         .expect("Rostfrei konnte nicht gestartet werden");
+    app.run(|app, event| {
+        // Beim Beenden den Anruf ordentlich verlassen, statt ihn abreißen zu lassen
+        if matches!(event, RunEvent::Exit) && voice::in_call(app) {
+            voice::quit(app);
+        }
+    });
 }

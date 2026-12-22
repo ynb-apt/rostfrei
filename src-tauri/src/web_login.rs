@@ -17,6 +17,7 @@ use std::sync::atomic::Ordering;
 
 use rostfrei_core::ClientInfo;
 use serde_json::json;
+use tauri::webview::{PermissionKind, PermissionResponse};
 use tauri::{AppHandle, Manager, Url};
 
 use crate::events::emit;
@@ -196,6 +197,18 @@ pub fn on_main_navigation(app: &AppHandle, url: &Url) -> bool {
         crate::commands::open_in_browser(app, url.as_str());
     }
     false
+}
+
+/// Kamera und Bildschirmübertragung nur für Rostfrei selbst – nie für die
+/// Loginseite, die auf dem Handy im selben Fenster läuft. Das Mikrofon nimmt
+/// der Anrufmotor auf, nicht die Oberfläche.
+pub fn on_permission(app: &AppHandle, kind: &PermissionKind) -> PermissionResponse {
+    let login = app.state::<AppState>().web_login_active.load(Ordering::SeqCst);
+    match kind {
+        PermissionKind::Camera | PermissionKind::DisplayCapture if !login => PermissionResponse::Allow,
+        PermissionKind::Camera | PermissionKind::DisplayCapture | PermissionKind::Microphone => PermissionResponse::Deny,
+        _ => PermissionResponse::Default,
+    }
 }
 
 pub async fn start(app: &AppHandle) -> Result<(), String> {

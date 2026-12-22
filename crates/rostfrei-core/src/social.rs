@@ -22,6 +22,8 @@ pub struct Relationship {
     pub kind: u8,
     pub nickname: Option<String>,
     pub since: Option<String>,
+    /// Nachrichten dieser Person ausblenden, ohne sie zu blockieren
+    pub ignored: bool,
 }
 
 impl Relationship {
@@ -36,6 +38,7 @@ impl Relationship {
                 kind,
                 nickname: str_field(v, "nickname"),
                 since: str_field(v, "since"),
+                ignored: v["user_ignored"].as_bool().unwrap_or(false),
             },
             user,
         ))
@@ -123,8 +126,9 @@ fn pick_activity(list: &Value) -> Option<ActivityView> {
 #[derive(Debug, Clone, Serialize)]
 pub struct FriendView {
     pub user: User,
-    /// [`FRIEND`], [`BLOCKED`], [`INCOMING`] oder [`OUTGOING`]
+    /// [`FRIEND`], [`BLOCKED`], [`INCOMING`] oder [`OUTGOING`]; 0 bei nur ignorierten Personen
     pub kind: u8,
+    pub ignored: bool,
     pub nickname: Option<String>,
     pub status: String,
     pub activity: Option<ActivityView>,

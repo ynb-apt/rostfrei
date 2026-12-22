@@ -61,7 +61,9 @@ fn decode_png(b64: &str) -> Result<Vec<u8>, String> {
 }
 
 #[cfg(desktop)]
-pub use platform::apply_at_start;
+pub use platform::{apply_at_start, current};
+#[cfg(target_os = "linux")]
+pub use platform::decode;
 
 #[cfg(desktop)]
 mod platform {
@@ -90,7 +92,7 @@ mod platform {
     }
 
     /// PNG → RGBA-Bild für das Fenster.
-    fn decode(bytes: &[u8]) -> Option<Image<'static>> {
+    pub fn decode(bytes: &[u8]) -> Option<Image<'static>> {
         let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
         decoder.set_transformations(png::Transformations::normalize_to_color8() | png::Transformations::ALPHA);
         let mut reader = decoder.read_info().ok()?;
@@ -119,6 +121,12 @@ mod platform {
         } else {
             variant_png(icon).map(<[u8]>::to_vec)
         }
+    }
+
+    /// Das gewählte App-Icon, zur Not das normale.
+    pub fn current(app: &AppHandle, icon: &str) -> Option<Image<'static>> {
+        let image = |id| icon_png(app, id).and_then(|png| decode(&png));
+        image(icon).or_else(|| image(DEFAULT_ICON))
     }
 
     pub async fn apply(

@@ -44,6 +44,8 @@ export const store = {
   status: { state: 'logged_out', detail: null },
 
   me: null,
+  /** { premium_type, nsfw_allowed, mfa_enabled } */
+  account: {},
   /** Eigener Status-Text { text, emoji_name, emoji_id, expires_at } oder null */
   customStatus: null,
   guilds: [],
@@ -62,6 +64,8 @@ export const store = {
   typing: new Map(),
   /** Freunde, Anfragen und Blockierte (FriendView aus dem Rust-Kern) */
   friends: [],
+  /** Andere Konten auf diesem Gerät { id, username, global_name, avatar } */
+  accounts: [],
 
   collapsed: new Set(loadJson('rf.collapsed', [])),
   lastChannel: loadJson('rf.lastChannel', {}),
@@ -87,6 +91,14 @@ export const store = {
 
   guild(id) {
     return this.guilds.find((g) => g.id === id) || null;
+  },
+
+  /** Größte Datei (Bytes), die Konto oder Server erlauben */
+  uploadLimit(guildId = null) {
+    const guild = guildId && this.guild(guildId);
+    const nitro = { 1: 50, 2: 500, 3: 50 }[this.account.premium_type] || 10;
+    const boost = { 2: 50, 3: 100 }[guild ? guild.premium_tier : 0] || 10;
+    return Math.max(nitro, boost) * 1024 * 1024;
   },
 
   dm(id) {

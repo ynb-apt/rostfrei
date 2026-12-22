@@ -1,5 +1,6 @@
 package dev.rostfrei.client
 
+import android.Manifest
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -13,6 +14,7 @@ import android.os.Bundle
 import android.view.View
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
@@ -35,13 +37,21 @@ class MainActivity : TauriActivity() {
   /** Zuletzt von Android bestätigter WebView-Proxy ("" = direkt, null = offen). */
   @Volatile private var proxyApplied: String? = null
 
+  /** Antwort auf die Mikrofonfrage: 0 = offen, 1 = erlaubt, 2 = verweigert */
+  private var microphone = 0
+  private val microphoneQuestion =
+    registerForActivityResult(ActivityResultContracts.RequestPermission()) { microphone = if (it) 1 else 2 }
+
   override fun onCreate(savedInstanceState: Bundle?) {
+    VoiceAudio.setUp(this)
+    Notices.setUp(this)
     // Helle Symbole in den Systemleisten, passend zum dunklen Rahmen.
     enableEdgeToEdge(
       statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
       navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
     )
     super.onCreate(savedInstanceState)
+    if (savedInstanceState == null) Notices.opened(intent)
 
     // Systemleisten, Kamera-Aussparung und Bildschirmtastatur als Innenabstand:
     // Die Oberfläche bleibt vollständig sichtbar und das Eingabefeld rutscht mit
@@ -56,6 +66,13 @@ class MainActivity : TauriActivity() {
       view.setPadding(area.left, area.top, area.right, area.bottom)
       WindowInsetsCompat.CONSUMED
     }
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    // „Annehmen“ in der Mitteilung zu einem Anruf
+    if (VoiceAudio.isAccept(intent)) VoiceAudio.press(VoiceAudio.ACCEPT)
+    Notices.opened(intent)
   }
 
   override fun onStop() {
@@ -122,27 +139,52 @@ class MainActivity : TauriActivity() {
   fun webViewProxy(): String? = proxyApplied
 
   /**
-   * Per JNI aus Rust (src-tauri/src/background.rs): Hintergrundverbindung an/aus.
-   * Die Texte kommen übersetzt aus dem Rust-Kern.
+   * Per JNI aus Rust (src-tauri/src/background.rs): Vordergrunddienst für
+   * Hintergrundverbindung oder Anruf. Die Texte kommen übersetzt aus dem
+   * Rust-Kern, eine Zeile je Text.
    */
-  fun setBackgroundConnection(enabled: Boolean, channel: String, title: String, text: String): Boolean {
-    val intent = Intent(this, BackgroundService::class.java)
+  fun setBackground(kind: Int, camera: Boolean, since: Long, texts: String): Boolean =
+    BackgroundService.update(this, kind, camera, since, texts.split('\n').toTypedArray())
+
+  /** Per JNI (src-tauri/src/voice_android.rs): fragt nach dem Mikrofon, falls nötig. */
+  fun askMicrophone(): Int {
+    val granted = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+    if (granted == PackageManager.PERMISSION_GRANTED) return 1
+    microphone = 0
     return try {
-      if (enabled) {
-        intent.putExtra(BackgroundService.EXTRA_CHANNEL, channel)
-          .putExtra(BackgroundService.EXTRA_TITLE, title)
-          .putExtra(BackgroundService.EXTRA_TEXT, text)
-        ContextCompat.startForegroundService(this, intent)
-      } else {
-        stopService(intent)
-      }
-      true
+      microphoneQuestion.launch(Manifest.permission.RECORD_AUDIO)
+      0
     } catch (e: Exception) {
-      // Android 12+: Start aus dem Hintergrund ist nicht erlaubt
-      android.util.Log.w("Rostfrei", "Hintergrundverbindung nicht umgeschaltet", e)
-      false
+      android.util.Log.w("Rostfrei", "Mikrofonfrage nicht möglich", e)
+      2
     }
   }
+
+  /** Per JNI: Antwort auf askMicrophone(). */
+  fun microphoneAnswer(): Int = microphone
+
+  // Per JNI (src-tauri/src/files.rs): Dateien im Ordner „Downloads“; `null` = fehlgeschlagen
+  fun createDownload(name: String): String? = attempt { Downloads.create(this, name) }
+
+  fun finishDownload(address: String): String? = attempt { Downloads.finish(this, address) }
+
+  fun discardDownload(address: String): String? = attempt { Downloads.discard(this, address); "" }
+
+  fun openDownload(address: String): String? = attempt { Downloads.open(this, address); "" }
+
+  private fun attempt(step: () -> String?): String? =
+    try {
+      step()
+    } catch (e: Exception) {
+      android.util.Log.w("Rostfrei", "Download-Schritt fehlgeschlagen", e)
+      null
+    }
+
+  /** Per JNI: Über diese Klasse laufen Mikrofon und Lautsprecher. */
+  fun voiceAudio(): Class<*> = VoiceAudio::class.java
+
+  /** Per JNI (src-tauri/src/notify/android.rs): Mitteilungen zu Nachrichten. */
+  fun notices(): Class<*> = Notices::class.java
 
   private fun applyPendingIcon() {
     val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)

@@ -7,6 +7,7 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
@@ -14,7 +15,7 @@ use rostfrei_core::ClientInfo;
 
 use crate::state::{Settings, TokenOrigin};
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct StoredSession {
     pub token: String,
     pub origin: TokenOrigin,
@@ -31,19 +32,37 @@ fn config_file(app: &AppHandle, name: &str) -> Option<PathBuf> {
     app.path().app_config_dir().ok().map(|d| d.join(name))
 }
 
+/// Liest eine JSON-Datei aus dem privaten Datenordner.
+pub fn load_private<T: DeserializeOwned>(app: &AppHandle, name: &str) -> Option<T> {
+    let raw = fs::read(data_file(app, name)?).ok()?;
+    serde_json::from_slice(&raw).map_err(|e| log::error!("{name} ist nicht lesbar: {e}")).ok()
+}
+
+pub fn save_private<T: Serialize>(app: &AppHandle, name: &str, value: &T) -> io::Result<()> {
+    let path = data_file(app, name).ok_or_else(|| io::Error::other(rostfrei_core::i18n::tr("core.storage.noDataDir")))?;
+    write_private(&path, &serde_json::to_vec(value)?)
+}
+
+pub fn remove(app: &AppHandle, name: &str) -> io::Result<()> {
+    match data_file(app, name).map(fs::remove_file) {
+        Some(Err(e)) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
+const SESSION: &str = "session.json";
+
 pub fn load_session(app: &AppHandle) -> Option<StoredSession> {
-    let raw = fs::read(data_file(app, "session.json")?).ok()?;
-    serde_json::from_slice(&raw).ok()
+    load_private(app, SESSION)
 }
 
 pub fn save_session(app: &AppHandle, session: &StoredSession) -> io::Result<()> {
-    let path = data_file(app, "session.json").ok_or_else(|| io::Error::other(rostfrei_core::i18n::tr("core.storage.noDataDir")))?;
-    write_private(&path, &serde_json::to_vec(session)?)
+    save_private(app, SESSION, session)
 }
 
 pub fn clear_session(app: &AppHandle) {
-    if let Some(path) = data_file(app, "session.json") {
-        let _ = fs::remove_file(path);
+    if let Err(e) = remove(app, SESSION) {
+        log::warn!("Sitzung nicht gelöscht: {e}");
     }
 }
 

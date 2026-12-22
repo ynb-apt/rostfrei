@@ -7,6 +7,7 @@ import { store } from '../store.js';
 import { api, errorText } from '../api.js';
 import { t, tn } from '../i18n.js';
 import { rulesDialog } from './rules.js';
+import { createServerLink } from './createserver.js';
 
 const CODE = /^[A-Za-z0-9-]{2,32}$/;
 const LINK = /(?:^|[\s<(])(?:https?:\/\/)?(?:www\.|canary\.|ptb\.)?(?:discord\.gg|discord(?:app)?\.com\/invite)\/([A-Za-z0-9-]{2,32})(?=$|[\s>)?#/.,!])/gi;
@@ -228,7 +229,7 @@ export function joinDialog(initial = '') {
     body: () => h('form.form-dialog', { id: 'rf-join-form', onSubmit: (e) => { e.preventDefault(); submit(); } },
       h('p', { text: t('invite.joinIntro') }),
       h('label.form-label', null, h('span', { text: t('invite.linkLabel') }), input),
-      preview, error,
+      preview, error, initial ? null : createServerLink(() => dlg.close()),
       h('p.hint', { text: t('invite.captchaNote') })),
     footer: ({ close }) => [
       h('button.btn.ghost', { type: 'button', text: t('common.cancel'), onClick: () => close() }),

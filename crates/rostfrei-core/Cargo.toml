@@ -15,6 +15,9 @@ log = { workspace = true }
 # HTTP mit rustls + ring + Mozilla-Wurzelzertifikaten: läuft identisch auf
 # Linux, Windows und Android, ohne OpenSSL oder System-Abhängigkeiten.
 reqwest = { version = "0.12", default-features = false, features = ["json", "multipart", "gzip", "http2", "rustls-tls-webpki-roots", "socks"] }
+# Anhänge stückweise senden (Fortschrittsanzeige); beides steckt ohnehin in reqwest
+bytes = "1"
+http-body = "1"
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }

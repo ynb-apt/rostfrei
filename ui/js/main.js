@@ -1,30 +1,38 @@
 // Rostfrei – Einstiegspunkt der Oberfläche.
 
-import { api, listen, errorText } from './api.js';
+import { api, listen, errorText, setMfaHandler } from './api.js';
 import { t, setLanguage, cachedLanguagePref, coreStrings, discordLocale, resolveLanguage } from './i18n.js';
-import { store, emit } from './store.js';
-import { h, settingsRef, isNarrow, debounce, compareIds, setMediaProxy } from './util.js';
+import { store, emit, on } from './store.js';
+import { h, settingsRef, isNarrow, debounce, compareIds, setMediaProxy, DISCORD_LINK } from './util.js';
 import { renderLogin } from './views/login.js';
 import { createSidebar } from './views/sidebar.js';
 import { createChat } from './views/chat.js';
 import { createFriends } from './views/friends.js';
 import { createMemberList, memberTarget } from './views/memberlist.js';
+import { initInbox } from './views/inbox.js';
+import { onDownloadProgress } from './views/download.js';
 import { addThreads, askThreadName, createForum, isForum, isThread, newPostDialog, showThreadBrowser } from './views/threads.js';
 import { plainPreview } from './markdown.js';
 import * as interactions from './interactions.js';
 import { openSettings } from './views/settings.js';
+import { onboardingDialog } from './views/onboarding.js';
 import { openDirectMessage } from './views/profile.js';
 import { applyAppearance, applyCachedLook } from './appearance.js';
 import { toast, confirmDialog, clearOverlays, handlePopState } from './views/overlay.js';
-import { initManage } from './views/manage.js';
+import { initManage, markRead } from './views/manage.js';
+import { askMfa } from './views/mfa.js';
 import { initSwitcher, toggleSwitcher } from './views/switcher.js';
+import { initShortcuts, shortcutsDialog } from './views/shortcuts.js';
+import { startUpdateChecks } from './views/update.js';
 import { setInviteHandlers, inviteCode, joinDialog } from './views/invites.js';
+import { answerCall, initIncoming, resetCallUi } from './views/call.js';
+import { voice, inCall, isVoiceKind, initVoice, loadVoice, join } from './voice.js';
 
 const root = document.getElementById('root');
 const TEXT_KINDS = new Set([0, 5]);
 const isTextual = (c) => TEXT_KINDS.has(c.kind);
-/** Kanäle, die sich öffnen lassen: Text, Threads und Foren */
-const isOpenable = (c) => isTextual(c) || isThread(c) || isForum(c);
+/** Kanäle, die sich öffnen lassen: Text, Sprache, Threads und Foren */
+const isOpenable = (c) => isTextual(c) || isVoiceKind(c) || isThread(c) || isForum(c);
 
 let screen = null; // 'login' | 'app'
 let loginCleanup = null;
@@ -82,7 +90,19 @@ const saveSettingsSoon = debounce(() => {
   api.saveSettings(store.settings).catch((err) => toast(t('settings.saveFailed', { error: errorText(err) }), 'error'));
 }, 400);
 
-function showSettings() {
+// „Kanäle & Rollen“ in einer Nachricht angeklickt
+on('open-guide', (guildId) => {
+  const guild = store.guild(guildId);
+  if (guild) onboardingDialog(guild);
+});
+
+// Kleine Einstellungen aus anderen Ansichten (z. B. Qualität der letzten Übertragung)
+on('patch-settings', (patch) => {
+  applySettings({ ...store.settings, ...patch });
+  saveSettingsSoon();
+});
+
+function showSettings(start = null) {
   openSettings({
     onChange(next) {
       const prev = store.settings;
@@ -103,7 +123,32 @@ function showSettings() {
       return undefined;
     },
     onLogout: logout,
+    onAddAccount: addAccount,
+    onSwitchAccount: switchAccount,
+    start,
   });
+}
+
+// ------------------------------------------------------------ Mehrere Konten
+// Verbunden ist immer eins. Die anderen bleiben angemeldet, ihre Zugänge
+// liegen beim Rust-Kern – die Oberfläche kennt nur Name und Bild.
+
+async function switchAccount(id) {
+  try {
+    await api.switchAccount(id);
+    location.reload();
+  } catch (err) {
+    toast(errorText(err), 'error');
+  }
+}
+
+/** Zur Anmeldung, ohne das jetzige Konto abzumelden */
+async function addAccount() {
+  try {
+    await api.parkAccount();
+  } catch (err) {
+    toast(errorText(err), 'error');
+  }
 }
 
 /** Neue Sprache: speichern und die Oberfläche neu laden (der Rust-Kern läuft dabei weiter). */
@@ -151,6 +196,8 @@ async function logout() {
 function showLogin(message) {
   clearOverlays();
   if (loginCleanup) loginCleanup();
+  resetCallUi();
+  voice.calls.clear();
   shell = null;
   restored = false;
   screen = 'login';
@@ -164,7 +211,7 @@ function showLogin(message) {
       if (mode !== 'off' && !proxyActive()) {
         const ok = await confirmDialog({
           title: t('settings.proxy.confirmTitle'),
-          text: t('settings.proxy.confirmText'),
+          text: [t('settings.proxy.confirmText'), t('settings.proxy.noCalls')],
           confirmLabel: t('settings.proxy.enable'),
         });
         if (!ok) return false;
@@ -173,6 +220,7 @@ function showLogin(message) {
       if (res.error) toast(res.error, 'error');
       return !res.error;
     },
+    onSwitchAccount: switchAccount,
   });
 }
 
@@ -182,18 +230,24 @@ function showApp() {
     loginCleanup = null;
   }
   screen = 'app';
+  resetCallUi();
   const sidebar = createSidebar({
     onSelectGuild: (gid) => selectGuild(gid),
-    onSelectChannel: (cid) => selectChannel(cid),
-    onOpenSettings: showSettings,
+    onSelectChannel: (cid, opts) => selectChannel(cid, opts),
+    onOpenCall: (cid, gid) => switchTo(cid, gid || '@me'),
+    showProfile: (user, anchor, gid) => chat.showProfile(user, anchor, gid),
+    onOpenSettings: () => showSettings(),
     onSetStatus: setPresence,
     onOpenFriends: () => showFriends(),
+    onSwitchAccount: switchAccount,
   });
   const chat = createChat({
     onBack: () => chatBack(),
     openChannel: (id) => openChannelById(id),
+    leaveChannel: () => { if (isNarrow()) chatBack(); else chat.showEmpty(); },
     openLink: (url) => openLink(url, false),
     openDm: (userId) => openDm(userId),
+    openCall: (cid, gid) => switchTo(cid, gid || '@me'),
     isFocused: () => document.hasFocus(),
     toggleMembers: () => toggleMembers(),
     openThread: (id) => openThread(id),
@@ -219,12 +273,17 @@ function showApp() {
   });
   const app = h('div.app', null, sidebar.rail, sidebar.sidebar, chat.el, friends.el, forum.el, memberList.el, memberList.backdrop);
   shell = { app, sidebar, chat, friends, forum, memberList };
+  setMfaHandler(askMfa);
   initManage({
     selectGuild: (gid) => selectGuild(gid),
     selectChannel: (cid) => selectChannel(cid),
     openChannel: (id) => openWhenKnown(id),
     jumpTo: (id, cid) => shell && shell.chat.jumpTo(id, cid),
     openDm: (userId) => openDm(userId),
+  });
+  initInbox({
+    openChannel: (id) => openChannelById(id),
+    jumpTo: (id, cid) => shell && shell.chat.jumpTo(id, cid),
   });
   setInviteHandlers({ openGuild: (gid, cid) => openGuildAfterJoin(gid, cid), openDm: (cid) => openDmAfterJoin(cid) });
   initSwitcher({
@@ -234,6 +293,7 @@ function showApp() {
     },
     openChannel: (cid, gid) => switchTo(cid, gid),
   });
+  initIncoming({ openChannel: (cid, gid) => switchTo(cid, gid || '@me') });
   drawerOpen = false;
   root.replaceChildren(app);
   sidebar.render();
@@ -244,6 +304,7 @@ function showApp() {
 function applySnapshot(snapshot) {
   if (!snapshot) return;
   store.me = snapshot.me;
+  store.account = snapshot.account || {};
   store.customStatus = snapshot.custom_status || null;
   store.guilds = snapshot.guilds;
   store.folders = Array.isArray(snapshot.folders) ? snapshot.folders : [];
@@ -256,14 +317,22 @@ function applySnapshot(snapshot) {
   if (!restored) {
     restored = true;
     loadFriends();
+    api.listAccounts().then((list) => { store.accounts = list; }).catch(() => {});
     if (!shell.chat.channelId) shell.chat.showEmpty();
     const last = store.lastGuild;
-    selectGuild(last && (last === '@me' || store.guild(last)) ? last : '@me');
+    selectGuild(last && (last === '@me' || store.guild(last)) ? last : '@me').then(openFromNotification);
   } else {
     shell.chat.refreshChannel();
     closeIfGone();
     shell.memberList.refresh();
   }
+}
+
+/** Angeklickte Mitteilung: den Kanal öffnen, sobald die Oberfläche so weit ist. */
+async function openFromNotification() {
+  if (!restored || !shell) return;
+  const target = await api.takeOpenRequest().catch(() => null);
+  if (target) await switchTo(target.channel_id, target.guild_id || '@me');
 }
 
 /** Nach dem Beitritt zu einer Gruppe: warten, bis sie in der Liste steht, dann öffnen. */
@@ -498,12 +567,20 @@ async function loadFriends() {
   }
 }
 
+const hiddenKey = () => store.friends.filter((f) => f.kind === 2 || f.ignored).map((f) => f.user.id).sort().join();
+let lastHidden = '';
+
 function applyFriends(list) {
   store.friends = Array.isArray(list) ? list : [];
   if (!shell) return;
   shell.friends.update();
   shell.memberList.refresh();
   shell.sidebar.updateRail();
+  if (hiddenKey() !== lastHidden) {
+    // Jemand wurde blockiert oder freigegeben: Nachrichten ein- bzw. ausblenden
+    lastHidden = hiddenKey();
+    shell.chat.rerenderAll();
+  }
   // Statuspunkte in der DM-Liste
   if (store.view.guildId === '@me') shell.sidebar.renderList();
 }
@@ -521,14 +598,17 @@ function showSelection(c) {
   else shell.sidebar.updateList();
 }
 
-function selectChannel(cid) {
+/** Kanal öffnen. join: Sprachkanäle auch gleich betreten (Klick in der Kanalliste). */
+function selectChannel(cid, { join: enter = false } = {}) {
   const c = store.channel(cid);
   if (!c || !shell) return Promise.resolve();
+  // Wer schon irgendwo spricht, wechselt erst mit dem Knopf in der Ansicht
+  if (enter && isVoiceKind(c) && store.settings.voiceClickJoin && !inCall() && c.voice_info && c.voice_info.can_connect) join(cid);
   if (isForum(c)) return showForum(c);
   hideFriends();
   showSelection(c);
   api.setActiveChannel(cid).catch(() => {});
-  document.title = `${c.isDm ? '@' : '#'}${c.name} – Rostfrei`;
+  document.title = `${c.isDm ? '@' : (isVoiceKind(c) ? '' : '#')}${c.name} – Rostfrei`;
   if (isNarrow()) openChatScreen();
   const opened = shell.chat.open(cid);
   if (drawerOpen) closeMemberDrawer();
@@ -686,8 +766,6 @@ window.addEventListener('popstate', () => {
 
 // --------------------------------------------------------------------- Links
 
-const DISCORD_LINK = /^https:\/\/(?:(?:ptb|canary)\.)?discord(?:app)?\.com\/channels\/(@me|\d{1,20})\/(\d{1,20})(?:\/(\d{1,20}))?\/?$/i;
-
 async function openLink(url, masked) {
   // Einladungen in Rostfrei öffnen statt im Browser
   const invite = /^(?:https?:\/\/)?(?:www\.|canary\.|ptb\.)?(?:discord\.gg|discord(?:app)?\.com\/invite)\//i.test(url) ? inviteCode(url) : null;
@@ -753,12 +831,66 @@ document.addEventListener('visibilitychange', () => {
   if (!document.hidden && shell) shell.chat.maybeAck();
 });
 
-// Strg+K (macOS: ⌘K): Schnellwechsler – auch aus dem Eingabefeld heraus
-document.addEventListener('keydown', (e) => {
-  if ((e.key || '').toLowerCase() !== 'k' || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.isComposing) return;
-  if (screen !== 'app' || !shell || !store.me) return;
-  e.preventDefault();
-  toggleSwitcher();
+// ------------------------------------------------------------- Tastenkürzel
+
+const canStep = (id) => {
+  const c = store.channel(id);
+  return !!c && !isVoiceKind(c);
+};
+const isNews = (c) => !!c && !c.muted && !!(c.unread || c.mentions);
+/** Alle anderen Einträge, vom aktuellen aus in Richtung step (mit Umlauf) */
+function around(list, current, step) {
+  const at = list.indexOf(current);
+  const rest = [...list.slice(at + 1), ...list.slice(0, Math.max(at, 0))];
+  return step < 0 ? rest.reverse() : rest;
+}
+
+function stepChannel(step) {
+  const next = around(shell.sidebar.channelOrder(), store.view.channelId, step).find(canStep);
+  if (next) selectChannel(next);
+}
+
+function stepGuild(step) {
+  const [next] = around(shell.sidebar.guildOrder(), store.view.guildId, step);
+  if (next) selectGuild(next);
+}
+
+/** Nächster ungelesener Kanal; gibt es hier keinen, der nächste Server mit einem */
+async function stepUnread(step) {
+  const find = () => around(shell.sidebar.channelOrder(), store.view.channelId, step).find((id) => canStep(id) && isNews(store.channel(id)));
+  if (!find()) {
+    const gid = around(shell.sidebar.guildOrder(), store.view.guildId, step)
+      .find((id) => (id === '@me' ? store.dms.some(isNews) : isNews(store.guild(id))));
+    if (!gid) return;
+    await selectGuild(gid);
+  }
+  const next = shell && find();
+  if (next) selectChannel(next);
+}
+
+const inChat = (id) => { if (!store.view.friends && !store.view.forum) shell.chat.command(id); };
+
+initShortcuts({
+  ready: () => screen === 'app' && !!shell && !!store.me,
+  actions: {
+    switcher: toggleSwitcher,
+    channel: stepChannel,
+    unread: stepUnread,
+    server: stepGuild,
+    inbox: () => shell.sidebar.openInbox(),
+    settings: () => showSettings(),
+    help: shortcutsDialog,
+    ...Object.fromEntries(['search', 'pins', 'members', 'emoji', 'upload'].map((id) => [id, () => inChat(id)])),
+    read: () => {
+      if (document.fullscreenElement || /^(input|select)$/i.test(document.activeElement?.tagName || '')) return false;
+      return inChat('read');
+    },
+    readServer: () => {
+      const g = store.guild(store.view.guildId);
+      return g ? markRead({ guildId: g.id }, g.name) : false;
+    },
+    answer: answerCall,
+  },
 });
 
 // ----------------------------------------------------------------- Ereignisse
@@ -821,8 +953,23 @@ function onMessageCreate(m) {
   }
 }
 
+// Anrufe: Zustand liegt in voice.js, hier wird nur die Ansicht nachgezogen
+on('voice', () => {
+  if (!shell) return;
+  shell.chat.onVoice();
+  shell.sidebar.renderUserbar();
+  shell.sidebar.updateSpeaking();
+});
+on('calls', () => {
+  if (!shell) return;
+  shell.chat.onVoice();
+  if (store.view.guildId === '@me') shell.sidebar.renderList();
+});
+on('voice-speaking', () => shell && shell.sidebar.updateSpeaking());
+
 async function registerEvents() {
   await Promise.all([
+    initVoice(),
     listen('rf:status', onStatus),
     listen('rf:snapshot', applySnapshot),
     listen('rf:channels', ({ guild_id: gid, channels }) => {
@@ -834,7 +981,10 @@ async function registerEvents() {
       closeIfGone();
     }),
     listen('rf:unread', onUnread),
-    listen('rf:members', ({ guild_id: gid, members }) => shell && shell.chat.onMembers(gid, members)),
+    listen('rf:members', ({ guild_id: gid, members }) => {
+      if (shell) shell.chat.onMembers(gid, members);
+      emit('members', { guildId: gid, members });
+    }),
     listen('rf:friends', applyFriends),
     listen('rf:member_list', (view) => shell && shell.memberList.update(view)),
     listen('rf:ready', () => shell && shell.memberList.resubscribe()),
@@ -849,6 +999,10 @@ async function registerEvents() {
     listen('rf:reaction', (r) => shell && shell.chat.onReaction(r)),
     listen('rf:reaction_clear', (d) => shell && shell.chat.onReactionClear(d)),
     listen('rf:poll_vote', (v) => shell && shell.chat.onPollVote(v)),
+    listen('rf:upload', (u) => shell && shell.chat.onUpload(u)),
+    listen('rf:download', onDownloadProgress),
+    listen('rf:record', (r) => emit('record', r)),
+    listen('rf:open_channel', openFromNotification),
     listen('rf:pins_update', (p) => shell && shell.chat.onPinsUpdate(p)),
     listen('rf:typing', (t) => shell && shell.chat.onTyping(t)),
     listen('rf:web_login', (result) => emit('web-login', result)),
@@ -887,11 +1041,13 @@ async function main() {
   if (boot.loggedIn) {
     showApp();
     applySnapshot(boot.snapshot);
+    loadVoice();
   } else {
     // Android: Fehler einer gerade beendeten Web-Anmeldung anzeigen
     const web = boot.webLogin;
     showLogin((web && web.error) || boot.status.detail);
   }
+  startUpdateChecks();
 }
 
 main();

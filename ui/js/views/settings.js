@@ -1,4 +1,4 @@
-// Einstellungen: Design, Schrift, App-Icon, CSS, Sprache, Privatsphäre, Mitteilungen, Konto.
+// Einstellungen: Design, Schrift, App-Icon, CSS, Sprache, Privatsphäre, Mitteilungen, App, Profil, Konto.
 
 import { h, avatarEl, userAvatarUrl, copyText, fileToBase64, debounce, formatClock, PRESENCES } from '../util.js';
 import { icon } from '../icons.js';
@@ -13,10 +13,15 @@ import {
 import { getAsset, putAsset, assetBlob } from '../assets.js';
 import { t, LANGUAGES, languageName, resolveLanguage, formatNumber, formatPercent } from '../i18n.js';
 import { profileEditor } from './manage.js';
+import { switchRow } from './pages.js';
+import { voiceSettings } from './voicesettings.js';
+import { accountGroups, accountsGroup, discordPrivacy } from './account.js';
+import { shortcutsDialog } from './shortcuts.js';
+import { checkForUpdate } from './update.js';
 
 const ACCENTS = ['#e8590c', '#e03131', '#d6336c', '#ae3ec9', '#7048e8', '#4263eb', '#1c7ed6', '#1098ad', '#0ca678', '#37b24d', '#f59f00'];
 const PLATFORMS = { linux: 'Linux', windows: 'Windows', android: 'Android', macos: 'macOS' };
-const TABS = ['design', 'font', 'icon', 'css', 'privacy', 'notify', 'language', 'account'];
+const TABS = ['design', 'font', 'icon', 'css', 'voice', 'privacy', 'notify', 'language', 'app', 'profile', 'account'];
 const FONT_SUGGESTIONS = ['Inter', 'Roboto', 'Noto Sans', 'Open Sans', 'Lato', 'Ubuntu', 'Cantarell', 'Fira Sans',
   'Source Sans 3', 'IBM Plex Sans', 'Atkinson Hyperlegible', 'JetBrains Mono', 'Comic Neue', 'OpenDyslexic'];
 const REPO = 'https://github.com/ynb-apt/rostfrei';
@@ -41,10 +46,11 @@ function setCustomIcon(blob) {
 }
 
 /**
- * onChange(neueEinstellungen) wird bei jeder Änderung aufgerufen;
- * onLogout() beim Klick auf „Abmelden“.
+ * onChange(neueEinstellungen) wird bei jeder Änderung aufgerufen; onLogout() beim
+ * Klick auf „Abmelden“, onAddAccount() und onSwitchAccount(id) für weitere Konten.
+ * start: Bereich, der offen sein soll (sonst der zuletzt gezeigte)
  */
-export function openSettings({ onChange, onLogout }) {
+export function openSettings({ onChange, onLogout, onAddAccount, onSwitchAccount, start = null }) {
   const get = (key) => store.settings[key];
   const update = (patch) => onChange({ ...store.settings, ...patch });
   const set = (key, value) => update({ [key]: value });
@@ -55,19 +61,33 @@ export function openSettings({ onChange, onLogout }) {
   function show(id, keepScroll = false) {
     const body = panel.closest('.modal-body');
     const y = body ? body.scrollTop : 0;
+    leaveTab();
     lastTab = id;
     tabBar.replaceChildren(...TABS.map((tab) => h(`button${tab === id ? '.on' : ''}`, {
       type: 'button', role: 'tab', 'aria-selected': String(tab === id), text: t(`settings.tab.${tab}`),
       onClick: () => show(tab),
     })));
     const build = {
-      design: designTab, font: fontTab, icon: iconTab, css: cssTab, privacy: privacyTab,
-      notify: notifyTab, language: languageTab, account: accountTab,
+      design: designTab, font: fontTab, icon: iconTab, css: cssTab, voice: voiceTab, privacy: privacyTab,
+      notify: notifyTab, language: languageTab, app: appTab, profile: profileTab, account: accountTab,
     }[id];
     panel.replaceChildren(build());
     if (body) body.scrollTop = keepScroll ? y : 0;
+    // Handy: Die Leiste ist breiter als der Bildschirm
+    requestAnimationFrame(() => tabBar.querySelector('.on')?.scrollIntoView({ block: 'nearest', inline: 'center' }));
   }
   const rerender = () => show(lastTab, true);
+
+  // Mikrofontest und Kameravorschau enden mit dem Verlassen der Seite
+  let voicePage = null;
+  function leaveTab() {
+    if (voicePage) voicePage.stop();
+    voicePage = null;
+  }
+  function voiceTab() {
+    voicePage = voiceSettings({ row, toggle, segmented, sliderRow, group, get, set, rerender });
+    return voicePage.el;
+  }
 
   // ------------------------------------------------------------- Bausteine
 
@@ -469,6 +489,7 @@ export function openSettings({ onChange, onLogout }) {
       .map(([code, name]) => h('option', { value: code, text: name, selected: code === pref })));
     return group(t('settings.language.title'),
       row(t('settings.language.label'), t('settings.language.hint'), select),
+      toggle('spellCheck', t('settings.language.spell'), t('settings.language.spellHint')),
       h('p.hint', null, `${t('settings.language.help')} `,
         h('a', { href: `${REPO}/blob/main/docs/TRANSLATING.md`, text: t('settings.language.helpLink') })));
   }
@@ -496,7 +517,8 @@ export function openSettings({ onChange, onLogout }) {
         toggle('sendTyping', t('settings.privacy.typing'), t('settings.privacy.typingHint')),
         toggle('loadMedia', t('settings.privacy.media'), t('settings.privacy.mediaHint')),
         toggle('showEmbeds', t('settings.privacy.embeds'), t('settings.privacy.embedsHint')),
-        toggle('confirmLinks', t('settings.privacy.links'), t('settings.privacy.linksHint'))));
+        toggle('confirmLinks', t('settings.privacy.links'), t('settings.privacy.linksHint'))),
+      store.me ? discordPrivacy() : null);
   }
 
   function statusRow() {
@@ -530,7 +552,7 @@ export function openSettings({ onChange, onLogout }) {
       if (nextMode !== 'off' && mode === 'off') {
         const ok = await confirmDialog({
           title: t('settings.proxy.confirmTitle'),
-          text: t('settings.proxy.confirmText'),
+          text: [t('settings.proxy.confirmText'), t('settings.proxy.noCalls')],
           confirmLabel: t('settings.proxy.enable'),
         });
         if (!ok) {
@@ -590,6 +612,7 @@ export function openSettings({ onChange, onLogout }) {
       mode !== 'off' ? row(t('settings.proxy.checkTitle'), t('settings.proxy.checkHint'), checkBtn) : null,
       mode !== 'off' ? result : null,
       h('p.hint.proxy-warning', null, icon('warn'), h('span', { text: t('settings.proxy.warning') })),
+      h('p.hint', { text: t('settings.proxy.noCalls') }),
       store.platform === 'android' ? h('p.hint', { text: t('settings.proxy.android') }) : null);
   }
 
@@ -598,32 +621,65 @@ export function openSettings({ onChange, onLogout }) {
       toggle('notifications', t('settings.notify.enable'),
         t(store.platform === 'android' ? 'settings.notify.hintAndroid' : 'settings.notify.hint'), askNotifications),
       toggle('notificationContent', t('settings.notify.content'), t('settings.notify.contentHint')),
+      toggle('notifyMentionsOnly', t('settings.notify.mentions'), t('settings.notify.mentionsHint')),
       store.platform === 'android'
         ? toggle('backgroundConnection', t('settings.notify.background'), t('settings.notify.backgroundHint'), askNotifications)
         : null);
   }
 
+  const noAccount = () => group(t('settings.account.title'), h('p.hint', { text: t('settings.account.notConnected') }));
+
+  function profileTab() {
+    return store.me ? group(t('editprofile.title'), profileEditor()) : noAccount();
+  }
+
   function accountTab() {
-    const me = store.me;
-    const myName = me ? (me.global_name || me.username) : t('settings.account.notConnected');
     return h('div', null,
-      group(t('settings.account.title'),
-        h('div.setting', null,
-          avatarEl(me ? userAvatarUrl(me, 64) : null, myName, me ? me.id : 'x'),
-          h('div.label', null, h('b', { text: myName }), me ? h('small', { text: `@${me.username}` }) : null),
-          h('button.btn.danger', { type: 'button', onClick: () => onLogout() }, icon('logout'), t('account.logout')))),
-      me ? group(t('editprofile.title'), profileEditor()) : null,
+      accountsGroup({ onLogout, onAdd: onAddAccount, onSwitch: onSwitchAccount }),
+      store.me ? accountGroups(rerender) : noAccount());
+  }
+
+  // --------------------------------------------------------------------- App
+
+  /** Was das System kann und gerade gilt: { tray, autostart } */
+  function windowGroup() {
+    const box = h('div');
+    api.desktopState().then((d) => {
+      const auto = switchRow(t('settings.app.autostart'), t('settings.app.autostartHint'), d.autostart, async (on) => { await api.setAutostart(on); }).row;
+      box.replaceChildren(auto,
+        toggle('startHidden', t('settings.app.startHidden'), t(d.tray ? 'settings.app.startHiddenHint' : 'settings.app.noTray')),
+        toggle('closeToTray', t('settings.app.closeToTray'), t(d.tray ? 'settings.app.closeToTrayHint' : 'settings.app.noTray')));
+      if (!d.tray) for (const input of [...box.querySelectorAll('input')].slice(1)) input.disabled = true;
+    }).catch(() => {});
+    return group(t('settings.app.window'), box);
+  }
+
+  function appTab() {
+    const result = h('small', { role: 'status', text: t('settings.app.updateHint') });
+    const checkBtn = h('button.btn.small', { type: 'button', text: t('settings.app.checkNow'), onClick: async () => {
+      checkBtn.disabled = true;
+      result.textContent = await checkForUpdate(true);
+      checkBtn.disabled = false;
+    } });
+    return h('div', null,
+      store.platform === 'android' ? null : windowGroup(),
+      group(t('settings.app.updates'),
+        toggle('checkUpdates', t('settings.app.autoCheck'), t('settings.app.autoCheckHint')),
+        h('div.setting', null, h('div.label', null, h('b', { text: `Rostfrei ${store.version}` }), result), checkBtn)),
+      group(t('settings.app.more'),
+        store.platform === 'android' ? null : row(t('shortcuts.title'), t('settings.app.shortcutsHint'), h('button.btn.small', { type: 'button', text: t('account.show'), onClick: () => shortcutsDialog() })),
+        toggle('developerMode', t('settings.app.developer'), t('settings.app.developerHint'))),
       group(t('settings.about.title'),
         h('div.about', null,
           h('p', null, h('b', { text: `Rostfrei ${store.version}` }), ` · ${PLATFORMS[store.platform] || store.platform}`),
-          h('p', { text: t('settings.about.privacy') }),
+          h('p', { text: t('settings.about.data') }),
           h('p', { text: t('settings.about.unofficial') }),
           h('p', null, `${t('settings.about.license')} `, h('a', { href: REPO, text: t('settings.about.source') })))));
   }
 
-  const dialog = modal({ title: t('settings.title'), wide: true, body: h('div.settings', null, tabBar, panel) });
+  const dialog = modal({ title: t('settings.title'), wide: true, body: h('div.settings', null, tabBar, panel), onClose: leaveTab });
   dialog.card.classList.add('settings-modal');
-  show(TABS.includes(lastTab) ? lastTab : 'design');
+  show([start, lastTab].find((x) => TABS.includes(x)) || 'design');
   return dialog;
 }
 

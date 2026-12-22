@@ -20,6 +20,8 @@ export function h(tag, props, ...children) {
       else if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2).toLowerCase(), v);
       else if (k === 'value' || k === 'checked' || k === 'disabled' || k === 'selected') el[k] = v;
       else if (k === 'src' || k === 'poster') el.setAttribute(k, mediaSrc(String(v)));
+      // Adressen stammen oft aus Nachrichten: Links führen nur zu Webseiten
+      else if (k === 'href' && !/^https?:\/\//i.test(v)) continue;
       else el.setAttribute(k, v === true ? '' : String(v));
     }
   }
@@ -65,6 +67,9 @@ export function mediaSrc(url) {
 
 // ---------------------------------------------------------------- Discord-CDN
 
+/** Link auf einen Kanal oder eine Nachricht: [, Server oder @me, Kanal, Nachricht] */
+export const DISCORD_LINK = /^https:\/\/(?:(?:ptb|canary)\.)?discord(?:app)?\.com\/channels\/(@me|\d{1,20})\/(\d{1,20})(?:\/(\d{1,20}))?\/?$/i;
+
 const CDN = 'https://cdn.discordapp.com';
 const MEDIA = 'https://media.discordapp.net';
 
@@ -84,6 +89,8 @@ export function appIconUrl(app, size = 64) {
   if (!app || !app.icon || !/^(a_)?[0-9a-f]{32}$/.test(app.icon) || !/^\d{1,20}$/.test(String(app.id))) return null;
   return `${CDN}/app-icons/${app.id}/${app.icon}.webp?size=${size}`;
 }
+
+export const badgeUrl = (hash) => `${CDN}/badge-icons/${hash}.png`;
 
 export function guildIconUrl(guild, size = 96) {
   return guild.icon ? `${CDN}/icons/${guild.id}/${guild.icon}.webp?size=${size}` : null;
@@ -190,11 +197,9 @@ export function compareIds(a, b) {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-// Formate der aktuellen Sprache (i18n.js hält sie zwischengespeichert)
-const fmtTime = () => dateFormat({ timeStyle: 'short' });
-const fmtDate = () => dateFormat({ day: '2-digit', month: '2-digit', year: 'numeric' });
-const fmtDay = () => dateFormat({ weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
-const fmtFull = () => dateFormat({ dateStyle: 'full', timeStyle: 'short' });
+// Formate der aktuellen Sprache (i18n.js hält sie zwischengespeichert). Zeitpunkte
+// stehen auch in fremden Nachrichten: Unsinnige ergeben keinen Text statt eines Fehlers.
+const show = (date, options) => (Number.isNaN(date.getTime()) ? '' : dateFormat(options).format(date));
 
 function sameDay(a, b) {
   return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
@@ -204,18 +209,22 @@ export function formatMessageTime(date) {
   const now = new Date();
   const yesterday = new Date(now);
   yesterday.setDate(now.getDate() - 1);
-  if (sameDay(date, now)) return t('time.todayAt', { time: fmtTime().format(date) });
-  if (sameDay(date, yesterday)) return t('time.yesterdayAt', { time: fmtTime().format(date) });
-  return `${fmtDate().format(date)} ${fmtTime().format(date)}`;
+  if (sameDay(date, now)) return t('time.todayAt', { time: formatClock(date) });
+  if (sameDay(date, yesterday)) return t('time.yesterdayAt', { time: formatClock(date) });
+  return `${formatDate(date)} ${formatClock(date)}`;
 }
 
-export const formatClock = (d) => fmtTime().format(d);
-export const formatDay = (d) => fmtDay().format(d);
-export const formatFull = (d) => fmtFull().format(d);
+export const formatClock = (d) => show(d, { timeStyle: 'short' });
+export const formatDay = (d) => show(d, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+export const formatFull = (d) => show(d, { dateStyle: 'full', timeStyle: 'short' });
+/** Kurz für Listen: 22.12.2026, 14:00 bzw. nur das Datum */
+export const formatShort = (d) => show(d, { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+export const formatDate = (d) => show(d, { day: '2-digit', month: '2-digit', year: 'numeric' });
 export const isSameDay = sameDay;
 
 export function formatRelative(date) {
   const diff = (date.getTime() - Date.now()) / 1000;
+  if (Number.isNaN(diff)) return '';
   const units = [['year', 31536000], ['month', 2592000], ['week', 604800], ['day', 86400], ['hour', 3600], ['minute', 60], ['second', 1]];
   for (const [unit, secs] of units) {
     if (Math.abs(diff) >= secs || unit === 'second') return relativeFormat().format(Math.round(diff / secs), unit);
@@ -233,7 +242,7 @@ export function formatTimestamp(date, style) {
     F: { dateStyle: 'full', timeStyle: 'short' },
   };
   if (style === 'R') return formatRelative(date);
-  return dateFormat(opts[style] || opts.f).format(date);
+  return show(date, opts[style] || opts.f);
 }
 
 export function formatBytes(n) {
@@ -241,8 +250,7 @@ export function formatBytes(n) {
   const units = ['B', 'KB', 'MB', 'GB'];
   let i = 0;
   while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
-  const digits = i === 0 ? 0 : 1;
-  return `${formatNumber(n, { minimumFractionDigits: digits, maximumFractionDigits: digits })} ${units[i]}`;
+  return `${formatNumber(n, { maximumFractionDigits: i === 0 ? 0 : 1 })} ${units[i]}`;
 }
 
 export function colorHex(int) {

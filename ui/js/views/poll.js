@@ -2,7 +2,7 @@
 
 import { h } from '../util.js';
 import { icon } from '../icons.js';
-import { formDialog, field, checkRow } from './manage.js';
+import { formDialog, field, checkRow } from './form.js';
 import { t, tn } from '../i18n.js';
 
 /** Laufzeiten, die Discord anbietet (Stunden) */

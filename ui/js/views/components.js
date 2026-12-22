@@ -149,10 +149,20 @@ function gallery(c, ctx) {
   return wrap.childElementCount ? wrap : null;
 }
 
+/** Dateiname am Ende einer Adresse; ein einzelnes „%“ darin ist kein Fehler. */
+function nameInUrl(url) {
+  const last = String(url || '').split('?')[0].split('/').pop();
+  try {
+    return decodeURIComponent(last);
+  } catch {
+    return last;
+  }
+}
+
 function file(c, ctx) {
   const f = c.file || {};
   const url = safeMediaUrl(f) ? (f.url || f.proxy_url) : null;
-  const name = c.name || (f.url ? decodeURIComponent(f.url.split('?')[0].split('/').pop() || '') : '') || t('messages.file');
+  const name = c.name || nameInUrl(f.url) || t('messages.file');
   return ctx.helpers.fileCard(name, c.size, url);
 }
 

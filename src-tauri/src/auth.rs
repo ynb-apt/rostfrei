@@ -45,8 +45,8 @@ pub async fn login_with_token(
     let info = identity_for_login(&state, browser).await;
     use_identity(&state, info.clone());
     state.http.set_token(Some(token.clone()));
-    match state.http.current_user().await {
-        Ok(_) => {}
+    let user = match state.http.current_user().await {
+        Ok(user) => user,
         Err(Error::Unauthorized) => {
             state.http.set_token(None);
             return Err(tr("core.auth.rejected"));
@@ -55,7 +55,7 @@ pub async fn login_with_token(
             state.http.set_token(None);
             return Err(e.to_string());
         }
-    }
+    };
     storage::save_session(
         app,
         &StoredSession {
@@ -66,6 +66,26 @@ pub async fn login_with_token(
     )
     .map_err(|e| trf("core.auth.saveFailed", &[("detail", &e)]))?;
     *lock(&state.origin) = Some(origin);
+    start_gateway(app, token);
+    if let Some(id) = user["id"].as_str() {
+        crate::accounts::signed_in(app, id).await;
+    }
+    Ok(())
+}
+
+/// Discord hat einen neuen Token ausgestellt (Kennwort oder Anmeldung geändert):
+/// speichern und die Verbindung damit neu aufbauen – der alte gilt nicht mehr.
+pub fn replace_token(app: &AppHandle, raw: &str) -> Result<(), String> {
+    let token = normalize_token(raw)?;
+    let state = app.state::<AppState>();
+    if state.http.token().as_deref() == Some(token.as_str()) {
+        return Ok(());
+    }
+    let origin = lock(&state.origin).unwrap_or(TokenOrigin::Manual);
+    let client = Some(lock(&state.client).clone());
+    storage::save_session(app, &StoredSession { token: token.clone(), origin, client })
+        .map_err(|e| trf("core.auth.saveFailed", &[("detail", &e)]))?;
+    state.http.set_token(Some(token.clone()));
     start_gateway(app, token);
     Ok(())
 }
@@ -103,6 +123,17 @@ pub async fn logout(app: &AppHandle) -> Result<(), String> {
 }
 
 pub fn logout_local(app: &AppHandle, reason: Option<String>) {
+    disconnect(app);
+    storage::clear_session(app);
+    set_status(app, "logged_out", reason);
+}
+
+/// Trennt die Verbindung und vergisst alles zum Konto außer dem gespeicherten Zugang.
+pub fn disconnect(app: &AppHandle) {
+    crate::voice::leave_on_logout(app);
+    crate::notify::clear(app);
+    crate::recording::discard(app);
+    app.state::<crate::files::Files>().reset();
     let state = app.state::<AppState>();
     state.generation.fetch_add(1, Ordering::SeqCst);
     if let Some(gw) = lock(&state.gateway).take() {
@@ -115,9 +146,9 @@ pub fn logout_local(app: &AppHandle, reason: Option<String>) {
     state.http.set_token(None);
     let settings = lock(&state.settings).clone();
     use_identity(&state, ClientInfo::new(&settings.locale, settings.build_number));
-    storage::clear_session(app);
     crate::background::sync(app);
-    set_status(app, "logged_out", reason);
+    #[cfg(desktop)]
+    crate::desktop::refresh(app);
 }
 
 /// Kennung für eine neue Sitzung: die des Browsers, in dem man sich angemeldet

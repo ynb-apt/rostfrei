@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/rostfrei-core", "src-tauri"]
+members = ["crates/rostfrei-core", "crates/rostfrei-voice", "src-tauri"]
 
 [workspace.package]
 version = "0.9.0"
@@ -26,3 +26,9 @@ strip = true
 # Auch Debug-Builds sollen große READY-Payloads flott parsen.
 [profile.dev.package."*"]
 opt-level = 2
+
+# Prüft Eingaben aus dem Netz zusätzlich mit debug_assert; in der fertigen App
+# liefert dieselbe Stelle einen Fehler. So verhalten sich auch die Tests.
+[profile.dev.package.tls_codec]
+opt-level = 2
+debug-assertions = false

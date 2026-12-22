@@ -6,8 +6,9 @@ import { t, tn } from '../i18n.js';
 import { icon } from '../icons.js';
 import { store } from '../store.js';
 import { plainPreview } from '../markdown.js';
-import { emojiUrl, formatRelative, h, isTouch, snowflakeDate } from '../util.js';
-import { modal } from './overlay.js';
+import { debounce, emojiUrl, formatBytes, formatRelative, h, isTouch, snowflakeDate } from '../util.js';
+import { modal, toast } from './overlay.js';
+import { pickFile } from './form.js';
 
 const THREAD_KINDS = new Set([10, 11, 12]);
 export const isThread = (c) => !!c && THREAD_KINDS.has(c.kind);
@@ -99,6 +100,26 @@ export function newPostDialog(forum, onCreate) {
   const title = h('input.field', { type: 'text', maxlength: 100, placeholder: t('forum.postTitle'), 'aria-label': t('forum.postTitle') });
   const text = h('textarea.field', { rows: 6, maxlength: 2000, placeholder: t('forum.postText'), 'aria-label': t('forum.postText') });
   const error = h('p.form-error', { role: 'alert' });
+  let files = [];
+  const fileList = h('div.composer-files', { hidden: true });
+  const renderFiles = () => {
+    fileList.hidden = !files.length;
+    fileList.replaceChildren(...files.map((f) => h('div.file-chip', null, icon('file'), h('span', { text: f.name }), h('small', { text: formatBytes(f.size) }),
+      h('button.icon-btn', { type: 'button', title: t('common.remove'), 'aria-label': t('chat.removeFile', { name: f.name }), onClick: () => { files = files.filter((x) => x !== f); renderFiles(); } }, icon('x')))));
+  };
+  const attach = h('button.btn.small', {
+    type: 'button',
+    onClick: async () => {
+      const picked = await pickFile('', true);
+      if (!picked) return;
+      const max = store.uploadLimit(forum.guildId);
+      for (const f of picked) {
+        if (f.size > max) toast(t('chat.fileTooBig', { name: f.name, max: formatBytes(max) }), 'error');
+        else if (files.length < 10) files.push(f);
+      }
+      renderFiles();
+    },
+  }, icon('clip'), t('chat.uploadFile'));
   const tags = (forum.tags || []).map((tag) => {
     const chip = h('button.forum-tag.pick', { type: 'button', 'aria-pressed': 'false' }, ...tagContent(tag));
     chip.addEventListener('click', () => {
@@ -117,6 +138,8 @@ export function newPostDialog(forum, onCreate) {
       title,
       tags.length ? h('div.tag-picker', { role: 'group', 'aria-label': t('forum.tags') }, ...tags) : null,
       text,
+      fileList,
+      forum.can_attach ? h('div', null, attach) : null,
       error),
     footer: ({ close: done }) => [
       h('button.btn.ghost', { type: 'button', text: t('common.cancel'), onClick: () => done() }),
@@ -125,14 +148,15 @@ export function newPostDialog(forum, onCreate) {
         text: t('forum.publish'),
         onClick: async (e) => {
           if (busy) return;
-          if (!title.value.trim() || !text.value.trim()) {
+          if (!title.value.trim() || !(text.value.trim() || files.length)) {
             error.textContent = t('forum.needTitleAndText');
             return;
           }
           busy = true;
           e.currentTarget.disabled = true;
           try {
-            const view = await api.createForumPost(forum.id, title.value, text.value, [...selected]);
+            const payload = await Promise.all(files.map(async (f) => ({ name: f.name, mime: f.type || 'application/octet-stream', upload: await api.stageFile(f) })));
+            const view = await api.createForumPost(forum.id, title.value, text.value, [...selected], payload);
             done();
             onCreate(view);
           } catch (err) {
@@ -229,6 +253,8 @@ export function createForum(app) {
   let loading = false;
   let seq = 0;
   let firsts = {};
+  /** Filter: Text im Titel, Tags, Reihenfolge */
+  let filter = { name: '', tags: new Set(), sort: 'last_message_time' };
 
   const backBtn = h('button.icon-btn.back', { type: 'button', title: t('common.back'), 'aria-label': t('common.back'), onClick: () => app.onBack() }, icon('back'));
   const titleEl = h('div.title');
@@ -236,9 +262,16 @@ export function createForum(app) {
   const head = h('header.chat-head', null, backBtn, titleEl, h('div.head-actions', null, newBtn));
   const tabs = h('div.friend-tabs', { role: 'tablist' });
   const guidelines = h('div.forum-guidelines', { hidden: true });
+  const find = h('input.field', { type: 'search', maxlength: '100', placeholder: t('forum.search'), 'aria-label': t('forum.search') });
+  const sort = h('select.field.narrow', { 'aria-label': t('search.sort') },
+    h('option', { value: 'last_message_time', text: t('forum.sortActivity') }), h('option', { value: 'creation_time', text: t('forum.sortNew') }));
+  const tagBar = h('div.tag-picker', { role: 'group', 'aria-label': t('forum.tags') });
+  const filters = h('div.forum-filters', null, h('div.search-row', null, find, sort), tagBar);
+  find.addEventListener('input', debounce(() => { filter.name = find.value.trim(); load(true); }, 400));
+  sort.addEventListener('change', () => { filter.sort = sort.value; load(true); });
   const list = h('div.forum-list', { role: 'list' });
   const more = h('button.btn.ghost.block.more-btn', { type: 'button', hidden: true, text: t('forum.more'), onClick: () => load(false) });
-  const body = h('div.friends-body.forum-body', null, guidelines, list, more);
+  const body = h('div.friends-body.forum-body', null, guidelines, filters, list, more);
   const el = h('section.chat.forum-view', { hidden: true }, head, tabs, body);
 
   function renderHead() {
@@ -246,6 +279,15 @@ export function createForum(app) {
     newBtn.hidden = !forum.can_create_threads;
     guidelines.hidden = !forum.topic;
     guidelines.textContent = forum.topic ? plainPreview(forum.topic, {}, 400) : '';
+    tagBar.hidden = !(forum.tags || []).length;
+    tagBar.replaceChildren(...(forum.tags || []).map((tag) => h(`button.forum-tag.pick${filter.tags.has(tag.id) ? '.on' : ''}`, {
+      type: 'button', 'aria-pressed': String(filter.tags.has(tag.id)),
+      onClick: () => {
+        if (!filter.tags.delete(tag.id)) filter.tags.add(tag.id);
+        renderHead();
+        load(true);
+      },
+    }, ...tagContent(tag))));
     tabs.replaceChildren(...['active', 'archived'].map((id) => h(`button.friend-tab${tab === id ? '.on' : ''}`, {
       type: 'button', role: 'tab', 'aria-selected': String(tab === id), text: t(`threads.tab.${id}`),
       onClick: () => {
@@ -284,7 +326,7 @@ export function createForum(app) {
       more.hidden = true;
     }
     try {
-      const page = await api.searchThreads(id, tab === 'archived', offset);
+      const page = await api.searchThreads(id, tab === 'archived', offset, { name: filter.name || null, tags: [...filter.tags], sort: filter.sort });
       if (mine !== seq || !forum || forum.id !== id) return;
       Object.assign(firsts, page.first_messages || {});
       addThreads(forum.guildId, page.threads);
@@ -294,7 +336,10 @@ export function createForum(app) {
       for (const view of sorted) list.append(card(view));
       offset += page.threads.length;
       more.hidden = !page.has_more;
-      if (!list.children.length) list.append(h('div.list-empty', { text: t(tab === 'archived' ? 'forum.noneArchived' : 'forum.none') }));
+      if (!list.children.length) {
+        const searching = filter.name || filter.tags.size;
+        list.append(h('div.list-empty', { text: t(searching ? 'search.none' : tab === 'archived' ? 'forum.noneArchived' : 'forum.none') }));
+      }
     } catch (err) {
       if (mine === seq) list.replaceChildren(h('div.list-empty.error', { text: errorText(err) }));
     } finally {
@@ -307,7 +352,12 @@ export function createForum(app) {
     open(next) {
       const fresh = !forum || forum.id !== next.id;
       forum = next;
-      if (fresh) tab = 'active';
+      if (fresh) {
+        tab = 'active';
+        filter = { name: '', tags: new Set(), sort: 'last_message_time' };
+        find.value = '';
+        sort.value = filter.sort;
+      }
       renderHead();
       if (fresh || !list.children.length) load(true);
     },

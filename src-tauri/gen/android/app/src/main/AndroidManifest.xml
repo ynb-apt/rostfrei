@@ -7,6 +7,19 @@
          die Rostfrei nicht nutzt: kein Start beim Hochfahren. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" tools:node="remove" />
 
+    <!-- Anrufe: Mikrofon und Kamera fragt Android beim ersten Gebrauch ab. Der
+         Vordergrunddienst hält einen laufenden Anruf auch bei ausgeschaltetem Bildschirm. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
+
     <!-- Hintergrundverbindung (Einstellungen → Benachrichtigungen, standardmäßig aus):
          Vordergrunddienst mit dauerhafter Mitteilung und Wakelock, nur solange er läuft. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -137,12 +150,20 @@
         <service
             android:name=".BackgroundService"
             android:exported="false"
-            android:foregroundServiceType="specialUse"
+            android:foregroundServiceType="specialUse|microphone|camera|mediaPlayback"
             android:stopWithTask="true">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Keeps the chat connection open for message notifications without Google push services" />
         </service>
+
+        <receiver
+            android:name=".CallButtonReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".NoticeReceiver"
+            android:exported="false" />
 
         <provider
           android:name="androidx.core.content.FileProvider"

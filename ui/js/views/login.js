@@ -6,13 +6,15 @@ import { icon } from '../icons.js';
 import { api, errorText } from '../api.js';
 import { on } from '../store.js';
 import { t, LANGUAGES, languageName, resolveLanguage } from '../i18n.js';
+import { storedAccounts } from './account.js';
 
 /**
  * language: aktuelle Spracheinstellung ('auto' oder ein Code);
  * onLanguage(code) wird aufgerufen, wenn jemand eine andere Sprache wählt.
  * proxyMode/onProxy(mode): Verbindung (Tor) – onProxy liefert false, wenn nichts geändert wurde.
+ * onSwitchAccount(id): mit einem Konto weitermachen, das schon angemeldet ist
  */
-export function renderLogin(root, { message, language = 'auto', onLanguage, proxyMode = 'off', onProxy } = {}) {
+export function renderLogin(root, { message, language = 'auto', onLanguage, proxyMode = 'off', onProxy, onSwitchAccount } = {}) {
   const errorEl = h('div.login-error', { role: 'alert', text: message || '' });
   const setError = (text) => { errorEl.textContent = text || ''; };
 
@@ -101,11 +103,15 @@ export function renderLogin(root, { message, language = 'auto', onLanguage, prox
     },
   }, proxyModes.map((m) => h('option', { value: m, text: t(`settings.proxy.${m}`), selected: m === proxyMode })));
 
+  const others = h('div.login-accounts', { hidden: true }, h('b', { text: t('accounts.title') }));
+  others.append(storedAccounts((id) => onSwitchAccount(id), null, (n) => { others.hidden = !n; }), h('div.login-sep', { text: t('login.or') }));
+
   const card = h('div.login-card', null,
     h('div.login-head', null,
       h('img.app-logo', { src: logoUrl(), alt: '' }),
       h('h1', { text: 'Rostfrei' }),
       h('p', { text: t('app.tagline') })),
+    others,
     webBtn,
     h('p.hint', { text: t('login.webHint') }),
     h('div.login-sep', { text: t('login.or') }),
