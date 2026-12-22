@@ -47,7 +47,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev
-          # Für das AppImage
+          # Für das AppImage. LLVMs libunwind auf GitHubs Rechnern verträgt sich nicht
+          # mit den Entwicklerdateien von GStreamer.
+          sudo apt-get remove -y 'libunwind-*-dev' 'libc++*-dev'
           sudo apt-get install -y patchelf nasm libgstreamer-plugins-base1.0-dev gstreamer1.0-plugins-{base,good,bad} gstreamer1.0-{gl,alsa,pipewire}
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
