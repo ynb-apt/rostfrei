@@ -147,6 +147,7 @@ export function renderMessage(m, opts) {
     const meta = m.interaction_metadata || m.interaction;
     if (ref && ref.type !== 1 && m.referenced_message !== undefined) body.append(replyRef(m.referenced_message, guildId, opts));
     else if (COMMAND_TYPES.has(m.type) && meta && meta.user) body.append(commandRef(m, meta));
+    if (body.firstChild) el.classList.add('replied');
     const color = authorColor(m, guildId);
     const author = h('span.author', { text: authorName(m, guildId), dataset: { uid: m.author ? m.author.id : '' } });
     if (color) author.style.color = color;

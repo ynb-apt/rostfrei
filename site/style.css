@@ -20,6 +20,8 @@
 html { scroll-behavior: smooth; scroll-padding-top: 84px; -webkit-text-size-adjust: 100%; background: var(--bg); }
 body { margin: 0; color: var(--text); font: 16px/1.6 var(--font); -webkit-font-smoothing: antialiased; overflow-x: hidden; }
 :lang(ja), :lang(ko), :lang(zh-CN), :lang(zh-TW) { line-break: strict; word-break: normal; }
+/* Japanisch: Überschriften nur zwischen Wortgruppen umbrechen (wo der Browser es kann) */
+:lang(ja) :is(h1, h2, h3) { word-break: auto-phrase; }
 img { max-width: 100%; height: auto; display: block; }
 a { color: inherit; }
 svg { flex: none; }

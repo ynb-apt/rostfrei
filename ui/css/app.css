@@ -4,6 +4,7 @@
   --accent: #e8590c;
   --accent-contrast: #fff;
   --font-scale: 1;
+  --reply-h: max(16px, 1.12rem); /* Antwortzeile: kleiner Avatar oder eine Zeile Text */
   --radius: 10px;
   --rail: 72px;
   --sidebar: 252px;
@@ -398,13 +399,17 @@ details.help li { margin: .25em 0; }
 .msg.system > .sys-icon { display: grid; place-items: start end; color: var(--text-3); padding-top: 2px; }
 
 .reply-ref {
-  display: flex; align-items: center; gap: 6px; font-size: .8rem; color: var(--text-3); margin: 0 0 3px -2px;
-  min-width: 0; cursor: pointer; position: relative;
+  display: flex; align-items: center; gap: 6px; font-size: .8rem; line-height: 1.4; color: var(--text-3);
+  height: var(--reply-h); margin: 0 0 3px -2px; min-width: 0; cursor: pointer; position: relative;
 }
+/* Bogen von der Antwortzeile hinunter zur Mitte des Avatars */
 .reply-ref::before {
-  content: ""; position: absolute; left: -36px; top: 50%; width: 30px; height: 10px; margin-top: -1px;
+  content: ""; position: absolute; left: -33px; top: 50%; width: 27px; height: calc(50% + 2px); margin-top: -1px;
   border-left: 2px solid var(--line); border-top: 2px solid var(--line); border-top-left-radius: 6px;
 }
+.compact .reply-ref::before { left: -23px; width: 17px; }
+/* Mit Antwortzeile steht der Avatar neben dem Namen, unter dem Bogen */
+.msg.replied > .avatar { margin-top: calc(var(--reply-h) + 3px); }
 .reply-ref .rname { font-weight: 600; color: var(--text-2); flex: none; }
 .reply-ref .rtext { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .reply-ref:hover .rtext { color: var(--text); }
@@ -760,6 +765,7 @@ details.help p { margin: .4em 0; font-size: .8rem; color: var(--text-3); }
   .chat-head .back { display: inline-grid; }
   .chat-head .topic { display: none; }
   .msg { padding-left: 12px; column-gap: 10px; }
+  .reply-ref::before { left: -29px; width: 23px; }
   .msg-actions { display: none !important; }
   .chan { min-height: 42px; font-size: 1rem; }
   .composer { padding-left: 10px; padding-right: calc(10px + var(--safe-right)); }

@@ -509,7 +509,7 @@ function memberItems(guildId) {
     mlMember(BEN, 'dnd', { activity: { kind: 2, name: 'Spotify', text: null, emoji: null } }),
     mlMember(ME, 'online'),
     mlMember(JONAS, 'idle', { activity: { kind: 0, name: 'Factorio', text: null, emoji: null } }),
-    mlMember(BOT, 'online', { activity: { kind: 3, name: '/hilfe', text: null, emoji: null } }),
+    mlMember(BOT, 'online', { activity: { kind: 3, name: L('/hilfe', '/help'), text: null, emoji: null } }),
   ];
   const offline = [LEA, KAI, KATRIN, ...(guildId === G1 ? ML_EXTRA : ML_EXTRA.slice(0, 6))].map((u) => mlMember(u, 'offline'));
   const groups = [['200000000000000001', 'Moderation', mods], ['online', null, online], ['offline', null, offline]];
