@@ -1,11 +1,12 @@
 // Einladungen: Links erkennen, Karten unter Nachrichten, Beitreten per Dialog.
 
-import { h, avatarEl, guildIconUrl } from '../util.js';
+import { h, avatarEl, guildIconUrl, groupIconUrl, userAvatarUrl } from '../util.js';
 import { icon } from '../icons.js';
 import { modal, toast } from './overlay.js';
 import { store } from '../store.js';
 import { api, errorText } from '../api.js';
 import { t, tn } from '../i18n.js';
+import { rulesDialog } from './rules.js';
 
 const CODE = /^[A-Za-z0-9-]{2,32}$/;
 const LINK = /(?:^|[\s<(])(?:https?:\/\/)?(?:www\.|canary\.|ptb\.)?(?:discord\.gg|discord(?:app)?\.com\/invite)\/([A-Za-z0-9-]{2,32})(?=$|[\s>)?#/.,!])/gi;
@@ -13,9 +14,10 @@ const CACHE_MS = 5 * 60 * 1000;
 
 /** code → { at, promise } */
 const cache = new Map();
-let handlers = { openGuild: () => {} };
+let handlers = { openGuild: () => {}, openDm: () => {} };
 
-/** openGuild(guildId, channelId) – nach dem Beitreten oder für schon bekannte Server */
+/** openGuild(guildId, channelId) – nach dem Beitreten oder für schon bekannte Server;
+ *  openDm(channelId) – Gruppe nach dem Beitreten öffnen */
 export function setInviteHandlers(next) {
   handlers = { ...handlers, ...next };
 }
@@ -52,21 +54,60 @@ function load(code, fresh = false) {
   return promise;
 }
 
+function inviteName(inv) {
+  if (inv.kind === 2) return inv.inviter || t('common.unknown');
+  if (inv.kind === 1) return inv.channel_name || (inv.recipients || []).join(', ') || t('invite.unnamedGroup');
+  return inv.guild_name || inv.channel_name || t('invite.unknownServer');
+}
+
 function inviteBody(inv) {
-  const name = inv.guild_name || inv.channel_name || t('invite.unknownServer');
+  const name = inviteName(inv);
   const counts = [];
-  if (inv.online != null) counts.push(h('span.inv-count', null, h('i.inv-dot.online'), tn('invite.online', inv.online)));
-  if (inv.members != null) counts.push(h('span.inv-count', null, h('i.inv-dot'), tn('invite.members', inv.members)));
-  const icon = inv.guild_id ? guildIconUrl({ id: inv.guild_id, icon: inv.guild_icon }, 96) : null;
+  if (inv.kind !== 2) {
+    if (inv.online != null) counts.push(h('span.inv-count', null, h('i.inv-dot.online'), tn('invite.online', inv.online)));
+    if (inv.members != null) counts.push(h('span.inv-count', null, h('i.inv-dot'), tn('invite.members', inv.members)));
+  }
+  let icon = null;
+  let seed = inv.guild_id || inv.code;
+  if (inv.kind === 2 && inv.inviter_id) {
+    icon = userAvatarUrl({ id: inv.inviter_id, avatar: inv.inviter_avatar }, 96);
+    seed = inv.inviter_id;
+  } else if (inv.kind === 1 && inv.channel_id) {
+    icon = inv.channel_icon ? groupIconUrl({ id: inv.channel_id, icon: inv.channel_icon }, 96) : null;
+    seed = inv.channel_id;
+  } else if (inv.guild_id) {
+    icon = guildIconUrl({ id: inv.guild_id, icon: inv.guild_icon }, 96);
+  }
+  const people = inv.kind === 1 && inv.channel_name && (inv.recipients || []).length
+    ? h('small.inv-people', { text: inv.recipients.join(', ') }) : null;
   return h('div.inv-main', null,
-    avatarEl(store.settings.loadMedia !== false ? icon : null, name, inv.guild_id || inv.code, 'inv'),
+    avatarEl(store.settings.loadMedia !== false ? icon : null, name, seed, 'inv'),
     h('div.inv-text', null,
       h('b.inv-name', { text: name }),
+      people,
       counts.length ? h('div.inv-counts', null, counts) : null));
 }
 
-/** Nur Server-Einladungen lassen sich hier annehmen (keine Gruppen- oder Freundes-Links). */
-const joinable = (inv) => inv.kind === 0 && !!inv.guild_id;
+/** Server-, Gruppen- und Freundschaftseinladungen lassen sich annehmen. */
+const joinable = (inv) => (inv.kind === 2 ? !!inv.inviter_id : inv.kind === 1 ? !!inv.channel_id : !!inv.guild_id);
+
+/** Schon dabei: Mitglied, in der Gruppe oder befreundet. */
+function already(inv) {
+  if (inv.kind === 2) return inv.joined || (store.friends || []).some((f) => f.kind === 1 && f.user.id === inv.inviter_id);
+  if (inv.kind === 1) return inv.joined || !!store.dm(inv.channel_id);
+  return inv.joined || !!(inv.guild_id && store.guild(inv.guild_id));
+}
+
+function actionLabel(inv) {
+  if (inv.kind === 2) return t(already(inv) ? 'invite.friends' : 'invite.addFriend');
+  if (inv.kind === 1) return t(already(inv) ? 'invite.open' : 'invite.joinGroup');
+  return t(already(inv) ? 'invite.open' : 'invite.join');
+}
+
+function openKnown(inv) {
+  if (inv.kind === 1) handlers.openDm(inv.channel_id);
+  else if (inv.kind === 0) handlers.openGuild(inv.guild_id, inv.channel_id);
+}
 
 function cardTitleKey(inv) {
   if (inv.kind === 1) return 'invite.cardTitleGroup';
@@ -74,16 +115,27 @@ function cardTitleKey(inv) {
   return 'invite.cardTitle';
 }
 
-async function joinAndOpen(code, button) {
+async function joinAndOpen(code, button, inv = null) {
   if (button) button.disabled = true;
   try {
     const res = await api.joinInvite(code);
     cache.delete(code);
-    if (res.verification) {
-      toast(t('invite.verification'), 'info', 9000);
-    } else {
-      toast(t('invite.joined'));
+    if (res.kind === 2) {
+      toast(t('invite.friendAdded', { name: inv ? inviteName(inv) : '' }));
+      return true;
     }
+    if (res.kind === 1) {
+      toast(t('invite.groupJoined'));
+      if (res.channelId) await handlers.openDm(res.channelId);
+      return true;
+    }
+    if (res.verification && res.guildId) {
+      // Erst die Regeln, danach den Server öffnen (vorher schickt Discord ihn oft gar nicht)
+      const gid = res.guildId;
+      rulesDialog(gid, { inviteCode: code, guildName: inv ? inv.guild_name : null, onClose: () => handlers.openGuild(gid, res.channelId) });
+      return true;
+    }
+    toast(t('invite.joined'));
     if (res.guildId) await handlers.openGuild(res.guildId, res.channelId);
     return true;
   } catch (err) {
@@ -100,10 +152,10 @@ export function inviteCard(code) {
     h('div.inv-label', { text: t('invite.cardTitle') }),
     h('div.inv-main', null, h('span.spinner')));
   load(code).then((inv) => {
-    const known = inv.guild_id && store.guild(inv.guild_id);
-    const action = !joinable(inv) ? null : known || inv.joined
-      ? h('button.btn.small', { type: 'button', text: t('invite.open'), onClick: () => handlers.openGuild(inv.guild_id, inv.channel_id) })
-      : h('button.btn.primary.small', { type: 'button', text: t('invite.join'), onClick: (e) => joinAndOpen(code, e.currentTarget) });
+    const done = already(inv);
+    const action = !joinable(inv) ? null : done
+      ? h('button.btn.small', { type: 'button', text: actionLabel(inv), disabled: inv.kind === 2, onClick: () => openKnown(inv) })
+      : h('button.btn.primary.small', { type: 'button', text: actionLabel(inv), onClick: (e) => joinAndOpen(code, e.currentTarget, inv) });
     card.replaceChildren(h('div.inv-label', { text: t(cardTitleKey(inv)) }),
       h('div.inv-row', null, inviteBody(inv), action));
   }).catch(() => {
@@ -146,16 +198,16 @@ export function joinDialog(initial = '') {
       const inv = await load(code);
       if (mine !== seq) return;
       current = { code, inv };
-      const known = inv.guild_id && store.guild(inv.guild_id);
-      preview.replaceChildren(h('div.invite-card.big', null, inviteBody(inv),
-        inv.inviter ? h('p.hint', { text: t('invite.invitedBy', { name: inv.inviter }) }) : null,
-        known ? h('p.hint', { text: t('invite.alreadyMember') }) : null));
-      joinBtn.textContent = known ? t('invite.open') : t('invite.join');
-      joinBtn.disabled = !joinable(inv);
-      if (!joinable(inv)) {
-        error.textContent = t(inv.kind === 1 ? 'invite.groupUnsupported' : 'invite.unsupported');
-        error.hidden = false;
-      }
+      const known = already(inv);
+      const knownKey = inv.kind === 2 ? 'invite.alreadyFriends' : inv.kind === 1 ? 'invite.inGroup' : 'invite.alreadyMember';
+      preview.replaceChildren(h('div.invite-card.big', null,
+        h('div.inv-label', { text: t(cardTitleKey(inv)) }),
+        inviteBody(inv),
+        inv.inviter && inv.kind !== 2 ? h('p.hint', { text: t('invite.invitedBy', { name: inv.inviter }) }) : null,
+        inv.verification && !known ? h('p.hint', { text: t('invite.rulesHint') }) : null,
+        known ? h('p.hint', { text: t(knownKey) }) : null));
+      joinBtn.textContent = actionLabel(inv);
+      joinBtn.disabled = !joinable(inv) || (known && inv.kind === 2);
     } catch (err) {
       if (mine !== seq) return;
       preview.replaceChildren();
@@ -188,12 +240,12 @@ export function joinDialog(initial = '') {
     if (!current || joinBtn.disabled) return;
     const { code, inv } = current;
     if (!joinable(inv)) return;
-    if (inv.guild_id && store.guild(inv.guild_id)) {
+    if (already(inv)) {
       dlg.close();
-      handlers.openGuild(inv.guild_id, inv.channel_id);
+      openKnown(inv);
       return;
     }
-    if (await joinAndOpen(code, joinBtn)) dlg.close();
+    if (await joinAndOpen(code, joinBtn, inv)) dlg.close();
   }
 
   setTimeout(() => input.focus(), 30);

@@ -181,6 +181,8 @@ pub struct Member {
     pub avatar: Option<String>,
     /// Timeout bis (ISO 8601), nur wenn noch nicht abgelaufen
     pub timeout_until: Option<String>,
+    /// Hat die Serverregeln (Mitgliedschaftsprüfung) noch nicht akzeptiert
+    pub pending: bool,
 }
 
 impl Member {
@@ -195,6 +197,7 @@ impl Member {
             timeout_until: str_field(v, "communication_disabled_until").filter(|t| {
                 snowflake::parse_iso8601_ms(t).is_some_and(|end| end > snowflake::now_ms())
             }),
+            pending: v["pending"].as_bool().unwrap_or(false),
         }
     }
 }
@@ -318,6 +321,10 @@ pub struct PrivateChannel {
     pub last_message_id: u64,
     /// Gruppen: wer sie erstellt hat (darf Mitglieder entfernen)
     pub owner_id: Option<String>,
+    /// Nachrichtenanfrage von jemandem, mit dem du nicht befreundet bist
+    pub request: bool,
+    /// Von Discord als Spam eingestufte Anfrage
+    pub spam: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -576,6 +583,8 @@ pub struct GuildSummary {
     /// Eigener Spitzname auf dem Server
     pub nick: Option<String>,
     pub can: GuildCan,
+    /// Serverregeln noch nicht akzeptiert: lesen ja, schreiben nein
+    pub pending: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -626,6 +635,11 @@ pub struct DmView {
     pub muted: bool,
     /// Gruppe, die du erstellt hast
     pub owner: bool,
+    /// Nachrichtenanfrage (noch nicht angenommen)
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub request: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub spam: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1011,13 +1025,20 @@ impl Session {
             }
         }
         recipients.retain(|r| *r != self.me.id);
+        // Updates lassen Felder manchmal weg → Bekanntes behalten
+        let prev = self.private_channels.get(&id);
+        let request = c["is_message_request"].as_bool().or(prev.map(|p| p.request)).unwrap_or(false);
+        let spam = c["is_spam"].as_bool().or(prev.map(|p| p.spam)).unwrap_or(false);
+        let last_message_id = u64_of(&c["last_message_id"]).max(prev.map(|p| p.last_message_id).unwrap_or(0));
         let pc = PrivateChannel {
             kind: c["type"].as_u64().unwrap_or(DM as u64) as u8,
             name: str_field(c, "name"),
             icon: str_field(c, "icon"),
             recipients,
-            last_message_id: u64_of(&c["last_message_id"]),
+            last_message_id,
             owner_id: id_field(c, "owner_id"),
+            request,
+            spam,
             id: id.clone(),
         };
         self.private_channels.insert(id.clone(), pc);
@@ -1326,6 +1347,7 @@ impl Session {
                     owner: g.owner_id.as_deref() == Some(self.me.id.as_str()),
                     nick: self.member(&g.id, &self.me.id).and_then(|m| m.nick.clone()),
                     can: self.guild_can(g),
+                    pending: self.is_pending(&g.id),
                 }
             })
             .collect();
@@ -1394,6 +1416,8 @@ impl Session {
             mentions,
             muted: self.dm_muted(&pc.id),
             owner: pc.kind == GROUP_DM && pc.owner_id.as_deref() == Some(self.me.id.as_str()),
+            request: pc.request,
+            spam: pc.spam,
         }
     }
 
@@ -1492,7 +1516,15 @@ impl Session {
     }
 
     fn channel_view(&self, guild: &Guild, ch: &Channel) -> ChannelView {
-        let perms = self.channel_permissions(guild, ch);
+        let mut perms = self.channel_permissions(guild, ch);
+        // Vor dem Akzeptieren der Serverregeln: nur lesen
+        if self.is_pending(&guild.id) {
+            perms &= !(permissions::SEND_MESSAGES
+                | permissions::SEND_MESSAGES_IN_THREADS
+                | permissions::ADD_REACTIONS
+                | permissions::CREATE_PUBLIC_THREADS
+                | permissions::USE_APPLICATION_COMMANDS);
+        }
         let (unread, mentions) = self.channel_unread(guild, ch);
         let can_send = match &ch.thread {
             // Archivierte Threads öffnet das Senden wieder – gesperrte nur für Moderation
@@ -1598,7 +1630,7 @@ impl Session {
         let pc = self.private_channels.get(channel_id)?;
         let (unread, mentions) = self.dm_unread(pc);
         let (mut any, mut total) = (false, 0u32);
-        for p in self.private_channels.values() {
+        for p in self.private_channels.values().filter(|p| !p.request) {
             let (u, m) = self.dm_unread(p);
             any |= u && !self.dm_muted(&p.id);
             total += m;
@@ -1611,6 +1643,73 @@ impl Session {
             guild_unread: any,
             guild_mentions: total,
         })
+    }
+
+    /// Bis wohin ein Kanal gelesen ist – nur wenn danach Ungelesenes kommt.
+    /// Für die Linie „Neue Nachrichten“ beim Öffnen.
+    pub fn read_marker(&self, channel_id: &str) -> Option<String> {
+        let read_up_to = if let Some(gid) = self.channel_guild.get(channel_id) {
+            let guild = self.guilds.get(gid)?;
+            let ch = guild.channels.get(channel_id)?;
+            if !self.channel_unread(guild, ch).0 {
+                return None;
+            }
+            match self.read_states.get(channel_id) {
+                Some(r) => r.last_message_id,
+                None if guild.joined_at_ms > 0 => snowflake::from_unix_ms(guild.joined_at_ms),
+                None => return None,
+            }
+        } else {
+            let pc = self.private_channels.get(channel_id)?;
+            if !self.dm_unread(pc).0 {
+                return None;
+            }
+            self.read_states.get(channel_id)?.last_message_id
+        };
+        Some(read_up_to.to_string())
+    }
+
+    /// Als ungelesen markieren: Der Lesestatus darf zurückgehen.
+    pub fn mark_unread(&mut self, channel_id: &str, message_id: &str, mentions: u32) -> Option<UnreadChange> {
+        let id = snowflake::parse(message_id)?;
+        let rs = self.read_states.entry(channel_id.to_string()).or_default();
+        rs.last_message_id = id;
+        rs.mention_count = mentions;
+        self.unread_change(channel_id)
+    }
+
+    /// Serverregeln noch nicht akzeptiert.
+    pub fn is_pending(&self, guild_id: &str) -> bool {
+        self.member(guild_id, &self.me.id).is_some_and(|m| m.pending)
+    }
+
+    /// Nach dem Akzeptieren der Regeln (bevor das Gateway es bestätigt).
+    pub fn clear_pending(&mut self, guild_id: &str) -> bool {
+        let me = self.me.id.clone();
+        match self.members.get_mut(guild_id).and_then(|m| m.get_mut(&me)) {
+            Some(m) if m.pending => {
+                m.pending = false;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Nachrichtenanfrage angenommen.
+    pub fn accept_request(&mut self, channel_id: &str) -> bool {
+        match self.private_channels.get_mut(channel_id) {
+            Some(pc) if pc.request => {
+                pc.request = false;
+                pc.spam = false;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Nachrichtenanfrage abgelehnt: Die Unterhaltung verschwindet.
+    pub fn remove_private_channel(&mut self, channel_id: &str) -> bool {
+        self.private_channels.remove(channel_id).is_some()
     }
 
     /// Lokales Gelesen-Markieren (nach eigenem Ack oder MESSAGE_ACK).
@@ -1743,10 +1842,12 @@ impl Session {
             );
             NotifyInfo { title, body, muted }
         } else {
+            // Nachrichtenanfragen melden sich nicht (wie im offiziellen Client)
+            let request = self.private_channels.get(channel_id).is_some_and(|p| p.request);
             NotifyInfo {
                 title: author,
                 body,
-                muted: self.dm_muted(channel_id),
+                muted: request || self.dm_muted(channel_id),
             }
         }
     }
@@ -1936,6 +2037,30 @@ impl Session {
 
     pub fn user(&self, user_id: &str) -> Option<&User> {
         self.users.get(user_id)
+    }
+
+    /// Art der Beziehung (Freund, Anfrage, blockiert …), falls es eine gibt.
+    pub fn relationship_kind(&self, user_id: &str) -> Option<u8> {
+        self.relationships.get(user_id).map(|r| r.kind)
+    }
+
+    /// Ob du in dieser Direktnachricht oder Gruppe bist.
+    pub fn has_private_channel(&self, channel_id: &str) -> bool {
+        self.private_channels.contains_key(channel_id)
+    }
+
+    /// Offene Nachrichtenanfrage?
+    pub fn is_message_request(&self, channel_id: &str) -> bool {
+        self.private_channels.get(channel_id).is_some_and(|p| p.request)
+    }
+
+    pub fn guild_name(&self, guild_id: &str) -> Option<String> {
+        self.guilds.get(guild_id).map(|g| g.name.clone())
+    }
+
+    /// Anzeigename eines Nutzers – auf Servern der Spitzname.
+    pub fn name_in(&self, guild_id: Option<&str>, user: &User) -> Option<String> {
+        guild_id.and_then(|g| self.member(g, &user.id)).and_then(|m| m.nick.clone())
     }
 
     /// Bestehende Direktnachricht (keine Gruppe) mit diesem Nutzer.
@@ -2393,7 +2518,13 @@ impl Session {
             "MESSAGE_ACK" => {
                 if let (Some(cid), Some(mid)) = (id_field(d, "channel_id"), id_field(d, "message_id")) {
                     let mentions = d["mention_count"].as_u64().unwrap_or(0) as u32;
-                    if let Some(change) = self.mark_read(&cid, &mid, mentions) {
+                    // `manual`: in einem Client als ungelesen markiert → darf zurückgehen
+                    let change = if d["manual"].as_bool().unwrap_or(false) {
+                        self.mark_unread(&cid, &mid, mentions)
+                    } else {
+                        self.mark_read(&cid, &mid, mentions)
+                    };
+                    if let Some(change) = change {
                         changes.push(Change::Unread(change));
                     }
                 }
@@ -2905,6 +3036,52 @@ mod tests {
             ]},
             "user_guild_settings": {"version": 1, "partial": false, "entries": []}
         })
+    }
+
+    #[test]
+    fn read_marker_unread_requests_and_rules() {
+        let mut s = Session::from_ready(&ready_new()).unwrap();
+        // Kanal 11: gelesen bis 4000, neueste 5000 → Linie nach 4000
+        assert_eq!(s.read_marker("11").as_deref(), Some("4000"));
+        // Direktnachricht 300 ist gelesen → keine Linie
+        assert_eq!(s.read_marker("300"), None);
+
+        // Als ungelesen markieren darf den Lesestand zurücksetzen
+        let change = s.mark_unread("11", "3500", 1).expect("Änderung");
+        assert!(change.unread && change.mentions == 1);
+        assert_eq!(s.read_marker("11").as_deref(), Some("3500"));
+        // Ein normales Ack mit älterer ID ändert nichts, ein manuelles schon
+        s.apply("MESSAGE_ACK", &json!({"channel_id": "11", "message_id": "2000", "mention_count": 0}));
+        assert_eq!(s.read_marker("11").as_deref(), Some("3500"));
+        s.apply("MESSAGE_ACK", &json!({"channel_id": "11", "message_id": "3000", "manual": true, "mention_count": 0}));
+        assert_eq!(s.read_marker("11").as_deref(), Some("3000"));
+        s.apply("MESSAGE_ACK", &json!({"channel_id": "11", "message_id": "5000", "mention_count": 0}));
+        assert_eq!(s.read_marker("11"), None, "gelesen");
+
+        // Nachrichtenanfrage: stumm, zählt nicht zu „Direktnachrichten ungelesen“
+        s.apply("CHANNEL_CREATE", &json!({"id": "302", "type": 1, "last_message_id": "8000", "is_message_request": true, "is_spam": false,
+            "recipients": [{"id": "500", "username": "fremd", "avatar": null, "discriminator": "0"}]}));
+        assert!(s.is_message_request("302"));
+        let msg = json!({"id": "8100", "channel_id": "302", "content": "Hallo?", "author": {"id": "500", "username": "fremd"}});
+        let (unread, notify) = s.on_message_create(&msg);
+        assert!(unread.is_some_and(|u| u.unread && !u.guild_unread), "Anfragen zählen nicht mit");
+        assert!(notify.is_none_or(|n| n.muted), "Anfragen melden sich nicht");
+        // Updates ohne das Feld behalten die Anfrage
+        s.apply("CHANNEL_UPDATE", &json!({"id": "302", "type": 1, "recipients": [{"id": "500", "username": "fremd"}]}));
+        assert!(s.snapshot().dms.iter().any(|d| d.id == "302" && d.request));
+        assert!(s.accept_request("302") && !s.is_message_request("302"));
+        assert!(!s.accept_request("302"), "nur einmal");
+        assert!(s.remove_private_channel("302") && !s.has_private_channel("302"));
+
+        // Serverregeln offen: lesen ja, schreiben nein
+        assert!(s.guild_channel_view("11").unwrap().can_send);
+        s.apply("GUILD_MEMBER_UPDATE", &json!({"guild_id": "1", "user": {"id": ME, "username": "ich"}, "roles": [], "pending": true}));
+        assert!(s.is_pending("1"));
+        assert!(s.snapshot().guilds.iter().any(|g| g.id == "1" && g.pending));
+        let view = s.guild_channel_view("11").unwrap();
+        assert!(!view.can_send && !view.can_react && !view.can_attach);
+        assert!(s.clear_pending("1") && !s.clear_pending("1"));
+        assert!(s.guild_channel_view("11").unwrap().can_send);
     }
 
     #[test]

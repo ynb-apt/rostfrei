@@ -20,7 +20,47 @@ export function openProfile({ user, guildId = null, anchor = null, onOpenDm, onM
   if (!user || !/^\d{1,20}$/.test(String(user.id))) return null;
   let profile = null;
   let failed = false;
-  const { close, el, reposition } = popover({ anchor, label: t('profile.title'), className: 'profile-card' });
+  // Beim Schließen (Klick daneben, Escape, Knopf) die Notiz noch speichern
+  const { close, el, reposition } = popover({ anchor, label: t('profile.title'), className: 'profile-card', onClose: () => saveNote() });
+
+  // Private Notiz (nur für dich sichtbar); speichert beim Verlassen des Felds
+  let savedNote = null;
+  let noteLoaded = false;
+  const noteEl = h('textarea.pf-note', {
+    rows: '1', maxlength: '256', placeholder: t('profile.notePlaceholder'), 'aria-label': t('profile.note'),
+    disabled: true, spellcheck: 'true',
+  });
+  const growNote = () => {
+    noteEl.style.height = 'auto';
+    noteEl.style.height = `${Math.min(noteEl.scrollHeight, 120)}px`;
+  };
+  async function saveNote() {
+    if (!noteLoaded) return;
+    const text = noteEl.value.trim();
+    if (text === (savedNote || '')) return;
+    try {
+      savedNote = await api.setNote(user.id, text);
+    } catch (err) {
+      toast(errorText(err), 'error');
+    }
+  }
+  noteEl.addEventListener('input', growNote);
+  noteEl.addEventListener('blur', saveNote);
+  noteEl.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      noteEl.blur();
+    }
+  });
+  api.getNote(user.id).then((n) => {
+    savedNote = n || null;
+    noteLoaded = true;
+    noteEl.disabled = false;
+    if (document.activeElement !== noteEl) noteEl.value = savedNote || '';
+    requestAnimationFrame(growNote);
+  }).catch(() => {
+    noteEl.placeholder = t('profile.noteFailed');
+  });
 
   function section(title, ...content) {
     return h('div.pf-section', null, h('h4', { text: title }), ...content);
@@ -89,6 +129,7 @@ export function openProfile({ user, guildId = null, anchor = null, onOpenDm, onM
         p.bio ? section(t('profile.about'), h('div.pf-bio', null, renderMarkdown(p.bio, ctx))) : null,
         roles.length ? section(t('profile.roles'), h('div.pf-roles', null, roles)) : null,
         guilds.length ? section(t('profile.mutualGuilds'), h('div.pf-guilds', null, guilds, more ? h('span.pf-more', { text: `+${more}` }) : null)) : null,
+        section(t('profile.note'), noteEl),
         !profile && !failed ? h('div.pf-loading', null, h('span.spinner')) : null,
         failed ? h('p.hint', { text: t('profile.partial') }) : null),
       h('div.pf-actions', null, actions));

@@ -1459,3 +1459,93 @@ img.status-emoji { width: 14px; height: 14px; object-fit: contain; }
 @media (max-width: 760px) {
   .overlay:has(.switcher-modal) { padding-top: calc(16px + var(--safe-top)); }
 }
+
+/* Neue Nachrichten: Linie ab dem Zuletzt-Gelesenen und Leiste oben */
+.unread-divider { display: flex; align-items: center; margin: 10px 16px 4px; height: 0; border-top: 1px solid var(--danger); position: relative; }
+.unread-divider span {
+  position: absolute; right: 0; top: -.62rem; background: var(--danger); color: #fff; font-size: .66rem; font-weight: 800;
+  text-transform: uppercase; letter-spacing: .04em; padding: 1px 6px 1px 7px; border-radius: 4px 0 0 4px; line-height: 1.1rem;
+}
+.unread-divider span::before {
+  content: ""; position: absolute; left: -6px; top: 0; border: .55rem solid transparent; border-right: 6px solid var(--danger); border-left: 0;
+}
+.unread-bar {
+  position: absolute; top: 0; left: 12px; right: 12px; z-index: 3; display: flex; align-items: stretch; border-radius: 0 0 8px 8px;
+  background: color-mix(in srgb, var(--accent) 88%, #000); color: var(--accent-contrast); font-size: .8rem; box-shadow: var(--shadow); overflow: hidden;
+}
+.unread-bar[hidden] { display: none; }
+.unread-bar button { border: 0; background: none; color: inherit; padding: 5px 12px; cursor: pointer; font: inherit; }
+.unread-bar button:hover, .unread-bar button:focus-visible { background: rgba(255,255,255,.14); outline: none; }
+.unread-bar-jump { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; text-align: left; }
+.unread-bar-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.unread-bar-jump b { flex: none; font-weight: 700; }
+.unread-bar-read { flex: none; font-weight: 700; border-left: 1px solid rgba(255,255,255,.22) !important; }
+
+/* Wer hat reagiert */
+.react-dialog { display: flex; flex-direction: column; gap: 10px; }
+.react-tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+.react-tab {
+  display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); background: var(--bg-3); color: var(--text);
+  border-radius: 8px; padding: 4px 10px; cursor: pointer; font-size: .85rem; min-height: 2rem;
+}
+.react-tab[aria-selected="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, var(--bg-3)); }
+.react-tab .emoji { width: 1.2rem; height: 1.2rem; object-fit: contain; }
+.react-list { max-height: min(50vh, 380px); overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+.react-row .pick-name { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.react-row .pick-name small { color: var(--text-3); font-size: .78rem; }
+.react-super { flex: none; color: var(--accent); font-weight: 700; font-size: .72rem; }
+.react-more { align-self: center; margin-top: 4px; }
+
+/* Nachrichtenanfragen und Serverregeln: Leiste statt Eingabefeld */
+.request-bar {
+  background: var(--bg-3); border-radius: 10px; padding: 12px 14px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+}
+.request-bar-text { flex: 1 1 240px; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: .88rem; }
+.request-bar-text span { color: var(--text-3); font-size: .82rem; }
+.request-bar-actions { display: flex; gap: 8px; flex: none; margin-left: auto; }
+.request-list { max-height: min(56vh, 440px); overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+.request-row { cursor: default; padding: 4px 6px; flex-wrap: wrap; row-gap: 2px; }
+.request-open {
+  flex: 1 1 190px; min-width: 0; display: flex; align-items: center; gap: 10px; border: 0; background: none; color: inherit; text-align: left;
+  padding: 4px 2px; border-radius: 6px; cursor: pointer; font: inherit;
+}
+.request-open:hover, .request-open:focus-visible { background: var(--bg-4); outline: none; }
+.request-open .pick-name { display: flex; flex-direction: column; min-width: 0; }
+.request-open .pick-name small { color: var(--text-3); font-size: .78rem; }
+.request-spam { display: inline-flex; align-items: center; gap: 4px; color: var(--danger) !important; }
+.request-spam svg { width: 13px; height: 13px; }
+.request-actions { display: flex; gap: 6px; flex: none; margin-left: auto; }
+
+.rules-form { display: flex; flex-direction: column; gap: 14px; }
+.rules-desc { font-size: .9rem; overflow-wrap: anywhere; white-space: pre-wrap; }
+.rules-field { border: 0; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.rules-field legend, .rules-label { font-weight: 700; font-size: .9rem; padding: 0; }
+.rules-field .req { color: var(--danger); font-style: normal; }
+.rules-list { margin: 0; padding: 10px 14px 10px 34px; background: var(--bg-1); border: 1px solid var(--line); border-radius: 8px; display: flex; flex-direction: column; gap: 8px; font-size: .88rem; overflow-wrap: anywhere; }
+.rules-manual { margin: 0; }
+.rules-unsupported { display: flex; gap: 10px; align-items: flex-start; color: var(--text-2); }
+.rules-unsupported svg { width: 20px; height: 20px; flex: none; color: var(--danger); margin-top: 2px; }
+.rules-unsupported p { margin: 0; }
+
+/* Datei-Anhänge: Spoiler und Bildbeschreibung */
+.file-chip.spoiler-on { border-color: var(--accent); }
+.chip-tag { flex: none; font-size: .66rem; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; color: var(--accent); }
+.chip-btn {
+  flex: none; border: 1px solid var(--line); background: var(--bg-3); color: var(--text-2); border-radius: 5px; font-size: .64rem;
+  font-weight: 800; letter-spacing: .05em; padding: 2px 5px; cursor: pointer; line-height: 1.2;
+}
+.chip-btn.on { background: var(--accent); border-color: var(--accent); color: var(--accent-contrast); }
+.alt-badge {
+  position: absolute; left: 6px; bottom: 6px; background: rgba(0,0,0,.65); color: #fff; font-size: .62rem; font-weight: 800;
+  letter-spacing: .05em; padding: 2px 5px; border-radius: 4px; pointer-events: none;
+}
+
+/* Private Notiz im Profil */
+.pf-note {
+  width: calc(100% + 12px); resize: none; border: 1px solid transparent; background: transparent; color: var(--text); font: inherit; font-size: .84rem;
+  padding: 4px 6px; margin: 0 -6px; border-radius: 6px; line-height: 1.35; overflow-y: auto; min-height: 1.9rem; box-sizing: border-box; display: block;
+}
+.pf-note:hover { background: var(--bg-3); }
+.pf-note:focus { outline: none; border-color: color-mix(in srgb, var(--accent) 55%, transparent); background: var(--bg-3); }
+.pf-note::placeholder { color: var(--text-3); }
+.inv-people { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

@@ -86,13 +86,21 @@ pub struct InviteView {
     pub guild_description: Option<String>,
     pub channel_id: Option<String>,
     pub channel_name: Option<String>,
-    /// 1 = Direktnachricht/Gruppe (Freundeseinladung), 0 = Server
+    /// Gruppenbild (Gruppeneinladung)
+    pub channel_icon: Option<String>,
+    /// 0 = Server, 1 = Gruppenchat, 2 = Freundschaftseinladung
     pub kind: u8,
     pub inviter: Option<String>,
+    pub inviter_id: Option<String>,
+    pub inviter_avatar: Option<String>,
+    /// Gruppeneinladung: Namen der Mitglieder (soweit Discord sie mitschickt)
+    pub recipients: Vec<String>,
     pub members: Option<u64>,
     pub online: Option<u64>,
     pub expires_at: Option<String>,
-    /// Schon Mitglied (aus der Sitzung)
+    /// Der Server verlangt, erst seine Regeln zu bestätigen
+    pub verification: bool,
+    /// Schon Mitglied, in der Gruppe oder befreundet (aus der Sitzung)
     pub joined: bool,
 }
 
@@ -110,11 +118,24 @@ impl InviteView {
             guild_description: str_field(g, "description"),
             channel_id: id_field(c, "id"),
             channel_name: str_field(c, "name"),
+            channel_icon: str_field(c, "icon"),
             kind: v["type"].as_u64().unwrap_or(0).min(2) as u8,
             inviter: str_field(inviter, "global_name").or_else(|| str_field(inviter, "username")),
+            inviter_id: id_field(inviter, "id"),
+            inviter_avatar: str_field(inviter, "avatar"),
+            recipients: c["recipients"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|r| str_field(r, "global_name").or_else(|| str_field(r, "username")))
+                .take(10)
+                .collect(),
             members: v["approximate_member_count"].as_u64(),
             online: v["approximate_presence_count"].as_u64(),
             expires_at: str_field(v, "expires_at"),
+            verification: g["features"]
+                .as_array()
+                .is_some_and(|f| f.iter().any(|x| x.as_str() == Some("MEMBER_VERIFICATION_GATE_ENABLED"))),
             joined: false,
         })
     }
@@ -626,6 +647,152 @@ pub fn ban_views(v: &Value) -> Vec<BanView> {
         .collect()
 }
 
+// ------------------------------------------------- Serverregeln (Prüfung)
+
+/// Ein Feld der Mitgliedschaftsprüfung.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct VerificationField {
+    /// `TERMS`, `TEXT_INPUT`, `PARAGRAPH` oder `MULTIPLE_CHOICE`
+    pub kind: String,
+    pub label: String,
+    pub description: Option<String>,
+    /// Bei `TERMS`: die Regeln
+    pub values: Vec<String>,
+    /// Bei `MULTIPLE_CHOICE`: die Antworten
+    pub choices: Vec<String>,
+    pub required: bool,
+    pub placeholder: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct VerificationForm {
+    pub description: Option<String>,
+    pub fields: Vec<VerificationField>,
+    /// Andere Felder als Regeln prüft der Server von Hand (Anfrage statt sofort drin)
+    pub manual: bool,
+}
+
+const VERIFY_KINDS: [&str; 4] = ["TERMS", "TEXT_INPUT", "PARAGRAPH", "MULTIPLE_CHOICE"];
+
+fn str_list(v: &Value) -> Vec<String> {
+    v.as_array().into_iter().flatten().filter_map(|x| x.as_str().map(str::to_string)).collect()
+}
+
+/// Antwort von `GET /guilds/{id}/member-verification` fürs Anzeigen.
+pub fn verification_form(v: &Value) -> VerificationForm {
+    let fields: Vec<VerificationField> = v["form_fields"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|f| VerificationField {
+            kind: f["field_type"].as_str().unwrap_or_default().to_string(),
+            label: str_field(f, "label").unwrap_or_default(),
+            description: str_field(f, "description").filter(|d| !d.trim().is_empty()),
+            values: str_list(&f["values"]),
+            choices: str_list(&f["choices"]),
+            required: f["required"].as_bool().unwrap_or(true),
+            placeholder: str_field(f, "placeholder"),
+        })
+        .collect();
+    VerificationForm {
+        description: str_field(v, "description").filter(|d| !d.trim().is_empty()),
+        manual: fields.iter().any(|f| f.kind != "TERMS"),
+        fields,
+    }
+}
+
+/// Körper für `PUT /guilds/{id}/requests/@me`: alle Felder des Formulars,
+/// jeweils mit Antwort (`answers` in derselben Reihenfolge wie die Felder).
+pub fn verification_body(form: &Value, answers: &[Value]) -> Result<Value> {
+    let fields = form["form_fields"].as_array().cloned().unwrap_or_default();
+    if fields.len() != answers.len() {
+        return Err(Error::Invalid(tr("core.error.badInput")));
+    }
+    let mut out = Vec::new();
+    for (f, a) in fields.into_iter().zip(answers) {
+        let kind = f["field_type"].as_str().unwrap_or_default();
+        let required = f["required"].as_bool().unwrap_or(true);
+        let response = match kind {
+            "TERMS" => match a.as_bool() {
+                Some(true) => json!(true),
+                _ if required => return Err(Error::Invalid(tr("core.error.rulesNotAccepted"))),
+                _ => Value::Null,
+            },
+            "TEXT_INPUT" | "PARAGRAPH" => {
+                let max = if kind == "TEXT_INPUT" { 150 } else { 1000 };
+                let text = a.as_str().unwrap_or_default().trim();
+                if text.chars().count() > max {
+                    return Err(Error::Invalid(tr("core.error.answerTooLong")));
+                }
+                if text.is_empty() {
+                    if required {
+                        return Err(Error::Invalid(tr("core.error.answerMissing")));
+                    }
+                    Value::Null
+                } else {
+                    json!(text)
+                }
+            }
+            "MULTIPLE_CHOICE" => {
+                let n = f["choices"].as_array().map_or(0, Vec::len) as u64;
+                match a.as_u64() {
+                    Some(i) if i < n => json!(i),
+                    None if !required && a.is_null() => Value::Null,
+                    _ => return Err(Error::Invalid(tr("core.error.answerMissing"))),
+                }
+            }
+            // Unbekannte Felder (z. B. das alte VERIFICATION) gehen hier nicht
+            _ if required => return Err(Error::Other(tr("core.error.rulesUnsupported"))),
+            _ => Value::Null,
+        };
+        let mut field = f.clone();
+        if !response.is_null() {
+            field["response"] = response;
+        }
+        out.push(field);
+    }
+    Ok(json!({ "version": form["version"].clone(), "form_fields": out }))
+}
+
+/// Ob Rostfrei das Formular ausfüllen kann (nur bekannte Feldarten).
+pub fn verification_supported(form: &VerificationForm) -> bool {
+    form.fields.iter().all(|f| VERIFY_KINDS.contains(&f.kind.as_str()) || !f.required)
+}
+
+// -------------------------------------------------------------- Notizen
+
+/// Höchstlänge einer Notiz.
+pub const NOTE_MAX: usize = 256;
+
+/// Notiz bereinigen; leer = löschen.
+pub fn clean_note(text: &str) -> Result<Option<String>> {
+    let t = text.trim();
+    if t.chars().count() > NOTE_MAX {
+        return Err(Error::Invalid(tr("core.error.noteTooLong")));
+    }
+    Ok((!t.is_empty()).then(|| t.chars().map(|c| if c.is_control() && c != '\n' { ' ' } else { c }).collect()))
+}
+
+// --------------------------------------------------------- Reaktionsliste
+
+/// Jemand, der mit einem Emoji reagiert hat.
+#[derive(Debug, Clone, Serialize)]
+pub struct Reactor {
+    pub user: User,
+    /// Anzeigename (auf Servern der Spitzname)
+    pub name: String,
+}
+
+/// Antwort von `GET …/reactions/{emoji}`; `name_of` liefert Spitznamen.
+pub fn reactors(v: &Value, name_of: impl Fn(&User) -> Option<String>) -> Vec<Reactor> {
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(User::from_value)
+        .map(|u| Reactor { name: name_of(&u).unwrap_or_else(|| u.display_name().to_string()), user: u })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -757,7 +924,18 @@ mod tests {
             "approximate_member_count": 120, "approximate_presence_count": 30});
         let i = InviteView::from_value(&v).expect("Einladung");
         assert_eq!((i.guild_name.as_deref(), i.members, i.inviter.as_deref()), (Some("Rust"), Some(120), Some("mara")));
+        assert!(!i.verification);
         assert!(InviteView::from_value(&json!({"code": "../x"})).is_none());
+        // Gruppe und Freundschaftseinladung
+        let group = InviteView::from_value(&json!({"code": "grp", "type": 1, "guild": null,
+            "channel": {"id": "9", "name": "Wochenende", "icon": "abc", "recipients": [{"id": "5", "username": "lea"}, {"id": "6", "username": "kai", "global_name": "Kai"}]},
+            "inviter": {"id": "5", "username": "lea", "avatar": "av"}})).expect("Gruppe");
+        assert_eq!((group.kind, group.channel_id.as_deref(), group.recipients.clone()), (1, Some("9"), vec!["lea".to_string(), "Kai".to_string()]));
+        assert_eq!((group.inviter_id.as_deref(), group.inviter_avatar.as_deref()), (Some("5"), Some("av")));
+        let friend = InviteView::from_value(&json!({"code": "frd", "type": 2, "channel": null, "inviter": {"id": "7", "username": "ben"}})).expect("Freund");
+        assert_eq!((friend.kind, friend.guild_id, friend.inviter.as_deref()), (2, None, Some("ben")));
+        let gated = InviteView::from_value(&json!({"code": "rules", "type": 0, "guild": {"id": "1", "name": "R", "features": ["COMMUNITY", "MEMBER_VERIFICATION_GATE_ENABLED"]}})).expect("Regeln");
+        assert!(gated.verification);
         assert_eq!(invite_body(86_400, 0).expect("ok")["max_age"], 86_400);
         assert!(invite_body(5, 0).is_err());
     }
@@ -843,5 +1021,47 @@ mod tests {
         assert_eq!(GuildChange { remove_icon: true, ..Default::default() }.body().expect("ok"), json!({"icon": null}));
         assert!(group_body(&["1".into()]).is_err());
         assert_eq!(group_body(&["1".into(), "2".into(), "1".into()]).expect("ok"), json!({"recipients": ["1", "2"]}));
+    }
+
+    #[test]
+    fn verification_forms() {
+        let raw = json!({"version": "2026-01-01T00:00:00.000000+00:00", "description": "Willkommen!",
+            "form_fields": [
+                {"field_type": "TERMS", "label": "Regeln lesen", "values": ["Sei nett", "Kein Spam"], "required": true},
+                {"field_type": "TEXT_INPUT", "label": "Woher kennst du uns?", "required": false},
+                {"field_type": "MULTIPLE_CHOICE", "label": "Erfahrung", "choices": ["Neu", "Profi"], "required": true}
+            ]});
+        let form = verification_form(&raw);
+        assert_eq!(form.fields.len(), 3);
+        assert_eq!(form.fields[0].values, vec!["Sei nett", "Kein Spam"]);
+        assert!(form.manual && verification_supported(&form));
+        let body = verification_body(&raw, &[json!(true), json!("  Freunde "), json!(1)]).expect("ok");
+        assert_eq!(body["version"], raw["version"]);
+        let f = body["form_fields"].as_array().expect("Felder");
+        assert_eq!((f[0]["response"].clone(), f[1]["response"].clone(), f[2]["response"].clone()), (json!(true), json!("Freunde"), json!(1)));
+        // Optionales Feld leer: ohne Antwort
+        let body = verification_body(&raw, &[json!(true), json!(""), json!(0)]).expect("ok");
+        assert!(body["form_fields"][1].get("response").is_none());
+        assert!(verification_body(&raw, &[json!(false), json!(""), json!(0)]).is_err());
+        assert!(verification_body(&raw, &[json!(true), json!(""), json!(5)]).is_err());
+        assert!(verification_body(&raw, &[json!(true), json!("x".repeat(151)), json!(0)]).is_err());
+        assert!(verification_body(&raw, &[json!(true)]).is_err());
+        // Nur Regeln: kein Fall für die Freigabe von Hand
+        let terms = json!({"form_fields": [{"field_type": "TERMS", "label": "R", "values": ["a"], "required": true}]});
+        assert!(!verification_form(&terms).manual);
+        let old = json!({"form_fields": [{"field_type": "VERIFICATION", "label": "E-Mail", "required": true}]});
+        assert!(!verification_supported(&verification_form(&old)));
+        assert!(verification_body(&old, &[json!(true)]).is_err());
+    }
+
+    #[test]
+    fn notes_and_reactors() {
+        assert_eq!(clean_note("  ").expect("ok"), None);
+        assert_eq!(clean_note(" Kennt Rust gut\nTrifft man im Forum ").expect("ok").as_deref(), Some("Kennt Rust gut\nTrifft man im Forum"));
+        assert!(clean_note(&"ä".repeat(257)).is_err());
+        assert!(clean_note(&"ä".repeat(256)).is_ok());
+        let v = json!([{"id": "1", "username": "mara", "global_name": "Mara"}, {"id": "2", "username": "ben"}, {"bad": true}]);
+        let list = reactors(&v, |u| (u.id == "2").then(|| "Benni".to_string()));
+        assert_eq!(list.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["Mara", "Benni"]);
     }
 }

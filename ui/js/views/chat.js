@@ -3,6 +3,7 @@
 import {
   h, clear, avatarEl, userAvatarUrl, groupIconUrl, makeNonce, compareIds, formatDay, isSameDay,
   isTouch, debounce, copyText, fileToBase64, formatBytes, colorHex, emojiUrl, appIconUrl,
+  snowflakeDate, formatClock, formatTimestamp,
 } from '../util.js';
 import { logoUrl } from '../appearance.js';
 import { icon, channelIcon } from '../icons.js';
@@ -18,8 +19,11 @@ import { createAutocomplete } from './autocomplete.js';
 import { openAppModal } from './components.js';
 import { flattenCommands, searchCommands, contextCommands, createCommandForm } from './commands.js';
 import * as interactions from '../interactions.js';
-import { forwardDialog, openStickerPicker } from './manage.js';
+import { forwardDialog, openStickerPicker, formDialog, field } from './manage.js';
 import { pollDialog } from './poll.js';
+import { showReactions } from './reactions.js';
+import { requestBar } from './requests.js';
+import { pendingBar } from './rules.js';
 import { loadEmoji, searchEmoji, searchCustom, serverEmoji, exactEmoji, emojiKey, rememberEmoji, toned } from '../emoji.js';
 import { t, tn, tNodes } from '../i18n.js';
 
@@ -65,6 +69,10 @@ export function createChat(app) {
   const nodes = new Map();
   const drafts = new Map();
   const lastAcked = new Map();
+  /** Linie „Neue Nachrichten“: { cid, id (zuletzt gelesen), placed, acked } */
+  let unreadMark = null;
+  /** Kanal, der gerade als ungelesen markiert wurde – bis zum Wechsel nicht wieder gelesen setzen */
+  let holdAck = null;
 
   // ---------------------------------------------------------------- Gerüst
   const titleEl = h('div.title');
@@ -111,7 +119,12 @@ export function createChat(app) {
     hidden: true,
     onClick: () => jumpToPresent(),
   }, icon('down'), t('chat.jumpToPresent'));
-  const listWrap = h('div.messages-wrap', null, scroller, newPill, presentPill);
+  // Neue Nachrichten oberhalb der Ansicht: Hinweis mit Sprung und „Als gelesen markieren“
+  const unreadText = h('span.unread-bar-text');
+  const unreadBar = h('div.unread-bar', { hidden: true, role: 'status' },
+    h('button.unread-bar-jump', { type: 'button', onClick: () => jumpToUnread() }, unreadText, h('b', { text: t('chat.jumpToUnread') })),
+    h('button.unread-bar-read', { type: 'button', text: t('notify.markRead'), onClick: () => markChannelRead() }));
+  const listWrap = h('div.messages-wrap', null, unreadBar, scroller, newPill, presentPill);
   const typingEl = h('div.typing', { 'aria-live': 'polite' });
   const composerEl = h('div.composer');
   const emptyText = h('p', { text: t('chat.pickChannel') });
@@ -139,10 +152,10 @@ export function createChat(app) {
 
   // ------------------------------------------------------------ Rechte
   const guildId = () => (channel && !channel.isDm ? channel.guildId : null);
-  const canSend = () => !!channel && (channel.isDm || channel.can_send);
+  const canSend = () => !!channel && (channel.isDm ? !channel.request : channel.can_send);
   const canAttach = () => !!channel && (channel.isDm || channel.can_attach);
   const canPoll = () => canSend() && (channel.isDm || !!channel.can_poll);
-  const canReact = () => !!channel && (channel.isDm || channel.can_react);
+  const canReact = () => !!channel && (channel.isDm ? !channel.request : channel.can_react);
   const canManage = () => !!channel && !channel.isDm && channel.can_manage_messages;
   const canPin = () => !!channel && (channel.isDm || !!channel.can_pin);
   const TEXT_KINDS = [0, 1, 3, 5, 10, 11, 12];
@@ -186,6 +199,20 @@ export function createChat(app) {
     nodeCache = new WeakMap();
     nodes.clear();
     newPill.hidden = true;
+    unreadMark = null;
+    holdAck = null;
+    unreadBar.hidden = true;
+    if (c.unread || c.mentions) {
+      // Lesestand vor dem Gelesen-Markieren holen (für die Linie „Neue Nachrichten“)
+      api.readMarker(cid).then((id) => {
+        if (channelId !== cid || !id || unreadMark) return;
+        unreadMark = { cid, id, placed: false, acked: false };
+        if (store.channelState(cid).loaded) {
+          renderAll();
+          placeAtMarker();
+        }
+      }).catch(() => {});
+    }
     head.hidden = false;
     listWrap.hidden = false;
     composerEl.hidden = false;
@@ -254,6 +281,7 @@ export function createChat(app) {
     if (cid !== channelId) return;
     renderAll();
     scrollToBottom();
+    placeAtMarker();
     fillViewport();
     maybeAck();
   }
@@ -411,7 +439,9 @@ export function createChat(app) {
     if (!c) return;
     const changed = !channel || c.can_send !== channel.can_send || c.can_attach !== channel.can_attach
       || c.can_react !== channel.can_react || c.can_manage_messages !== channel.can_manage_messages || c.can_poll !== channel.can_poll
-      || (!!c.thread && !!channel.thread && c.thread.archived !== channel.thread.archived);
+      || (!!c.thread && !!channel.thread && c.thread.archived !== channel.thread.archived)
+      || !!c.request !== !!channel.request
+      || (!c.isDm && !!(store.guild(c.guildId) || {}).pending !== !!composerEl.querySelector('.pending-bar'));
     channel = c;
     renderHeader();
     if (changed) {
@@ -438,6 +468,7 @@ export function createChat(app) {
       componentState: (id) => interactions.messageState(id),
       pickSources,
       onDismiss: (m) => onMessageDelete(m.channel_id, [m.id]),
+      onReactors: (m, emoji) => showReactions(m, { guildId: guildId(), emoji, onOpenDm: (id) => app.openDm(id) }),
     };
   }
 
@@ -481,9 +512,16 @@ export function createChat(app) {
     frag.append(st.hasMore ? h('div.loading-row.older', null, st.loading ? h('span.spinner') : null) : chatStart());
     nodes.clear();
     let prev = null;
+    const mark = unreadMark && unreadMark.cid === channelId ? unreadMark.id : null;
+    let marked = false;
     for (const m of st.list) {
       const date = messageDate(m);
       if (!prev || !isSameDay(messageDate(prev), date)) frag.append(h('div.day-divider', { text: formatDay(date) }));
+      // Erst ab dem Zuletzt-Gelesenen (fängt der Ausschnitt später an, zeigt die Leiste oben den Weg)
+      if (mark && !marked && !m.pending && !m.failed && compareIds(m.id, mark) > 0) {
+        marked = true;
+        if (prev || !st.hasMore) frag.append(h('div.unread-divider', { role: 'separator', 'aria-label': t('chat.newMessages') }, h('span', { text: t('chat.unreadDivider') })));
+      }
       const node = buildNode(m, prev);
       nodes.set(m.id, node);
       frag.append(node);
@@ -492,6 +530,128 @@ export function createChat(app) {
     inner.replaceChildren(frag);
     if (stick) scrollToBottom();
     else if (anchor) restoreAnchor(anchor);
+    updateUnreadBar();
+  }
+
+  // ------------------------------------------------------- Neue Nachrichten
+  /** Beim ersten Anzeigen: Ist mehr Neues da, als auf den Bildschirm passt, oben an der Linie beginnen. */
+  function placeAtMarker() {
+    if (!unreadMark || unreadMark.placed || unreadMark.cid !== channelId) return;
+    unreadMark.placed = true;
+    const line = inner.querySelector('.unread-divider');
+    if (line) {
+      const top = line.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+      if (top < 0) {
+        stick = false;
+        scroller.scrollTop += top - 8;
+      }
+    }
+    updateUnreadBar();
+  }
+
+  function updateUnreadBar() {
+    const mark = unreadMark && unreadMark.cid === channelId && !unreadMark.acked ? unreadMark : null;
+    let show = false;
+    if (mark) {
+      const line = inner.querySelector('.unread-divider');
+      const st = store.channelState(channelId);
+      const after = st.list.some((m) => !m.pending && compareIds(m.id, mark.id) > 0);
+      show = line ? line.getBoundingClientRect().bottom < scroller.getBoundingClientRect().top + 4 : after;
+    }
+    if (show) {
+      const date = snowflakeDate(mark.id);
+      const time = isSameDay(date, new Date()) ? formatClock(date) : formatTimestamp(date, 'f');
+      unreadText.textContent = t('chat.unreadSince', { time });
+    }
+    unreadBar.hidden = !show;
+  }
+
+  /** Zur Linie springen; liegt sie vor dem Geladenen, die Nachrichten danach holen. */
+  async function jumpToUnread() {
+    const cid = channelId;
+    const mark = unreadMark;
+    if (!cid || !mark) return;
+    const line = inner.querySelector('.unread-divider');
+    if (line) {
+      stick = false;
+      line.scrollIntoView({ block: 'start', behavior: 'smooth' });
+      return;
+    }
+    const st = store.channelState(cid);
+    let batch;
+    try {
+      batch = await api.fetchMessages(cid, { after: mark.id });
+    } catch (err) {
+      toast(t('search.jumpFailed', { error: errorText(err) }), 'error');
+      return;
+    }
+    if (cid !== channelId || !batch.length) return;
+    batch.sort((a, b) => compareIds(a.id, b.id));
+    if (batch.length < PAGE) {
+      st.list = mergeLists(st.list, batch);
+    } else {
+      st.list = batch;
+      st.hasNewer = true;
+    }
+    st.hasMore = true;
+    st.loaded = true;
+    stick = false;
+    holdNewerUntil = Date.now() + 1000;
+    renderAll();
+    presentPill.hidden = !st.hasNewer;
+    const fresh = inner.querySelector('.unread-divider');
+    if (fresh) fresh.scrollIntoView({ block: 'start' });
+    updateUnreadBar();
+    setTimeout(() => maybeLoadNewer(), 1100);
+  }
+
+  function lastReadable(list) {
+    for (let i = list.length - 1; i >= 0; i--) {
+      if (!list[i].pending && !list[i].failed && !(list[i].flags & EPHEMERAL)) return list[i];
+    }
+    return null;
+  }
+
+  /** „Als gelesen markieren“ in der Leiste. */
+  function markChannelRead() {
+    const cid = channelId;
+    if (!cid) return;
+    holdAck = null;
+    if (unreadMark) unreadMark.acked = true;
+    unreadBar.hidden = true;
+    const st = store.channelState(cid);
+    if (st.hasNewer) {
+      api.markRead({ channelId: cid }).catch((err) => toast(errorText(err), 'error'));
+      return;
+    }
+    const last = lastReadable(st.list);
+    if (!last) return;
+    lastAcked.set(cid, last.id);
+    api.ack(cid, last.id).catch(() => lastAcked.delete(cid));
+  }
+
+  /** Ab dieser Nachricht ungelesen (wie Alt+Klick im offiziellen Client). */
+  async function markUnreadFrom(m) {
+    const cid = m.channel_id;
+    const st = store.channelState(cid);
+    const i = st.list.indexOf(m);
+    if (i === -1 || m.pending || m.failed) return;
+    // Erwähnungen ab hier zählen – Discord rechnet sie dabei nicht selbst nach
+    const mentions = st.list.slice(i).filter((x) => x.rf_mentions_me && !isOwn(x)).length;
+    // Schon vorher anhalten: Discords Bestätigung löst sonst gleich wieder „gelesen“ aus
+    if (cid === channelId) holdAck = cid;
+    try {
+      await api.markUnread(cid, m.id, mentions);
+    } catch (err) {
+      if (holdAck === cid) holdAck = null;
+      toast(errorText(err), 'error');
+      return;
+    }
+    lastAcked.delete(cid);
+    if (cid !== channelId) return;
+    holdAck = cid;
+    unreadMark = { cid, id: (BigInt(m.id) - 1n).toString(), placed: true, acked: false };
+    renderAll();
   }
 
   function appendLast(m) {
@@ -767,7 +927,7 @@ export function createChat(app) {
   // --------------------------------------------------------- Gelesen-Status
   const ackSoon = debounce(() => {
     const cid = channelId;
-    if (!cid || !stick || document.hidden || !app.isFocused()) return;
+    if (!cid || !stick || document.hidden || !app.isFocused() || holdAck === cid) return;
     const c = store.channel(cid);
     if (!c || (!c.unread && !c.mentions)) return;
     const list = store.channelState(cid).list;
@@ -781,6 +941,10 @@ export function createChat(app) {
     }
     if (!last || lastAcked.get(cid) === last.id) return;
     lastAcked.set(cid, last.id);
+    if (unreadMark && unreadMark.cid === cid) {
+      unreadMark.acked = true;
+      unreadBar.hidden = true;
+    }
     api.ack(cid, last.id).catch(() => lastAcked.delete(cid));
   }, 700);
 
@@ -851,6 +1015,8 @@ export function createChat(app) {
       if (canReact() && !isSystem(m)) items.push({ label: t('chat.addReaction'), icon: 'smile', action: () => reactionPicker(m, anchor) });
       if (canSend() && !isSystem(m)) items.push({ label: t('chat.reply'), icon: 'reply', action: () => startReply(m) });
       if (isOwn(m) && !isSystem(m)) items.push({ label: t('chat.edit'), icon: 'pencil', action: () => startEdit(m) });
+      if ((m.reactions || []).length) items.push({ label: t('reactions.view'), icon: 'people', action: () => showReactions(m, { guildId: guildId(), onOpenDm: (id) => app.openDm(id) }) });
+      if (!(m.flags & EPHEMERAL) && !m.pending && !m.failed) items.push({ label: t('chat.markUnread'), icon: 'eye', action: () => markUnreadFrom(m) });
       if (m.content) items.push({ label: t('chat.copyText'), icon: 'copy', action: async () => { if (await copyText(m.content)) toast(t('chat.textCopied')); } });
       items.push({ label: t('chat.copyLink'), icon: 'external', action: async () => { if (await copyText(messageLink(m))) toast(t('chat.linkCopied')); } });
       if (!isSystem(m) && !(m.flags & EPHEMERAL)) items.push({ label: t('forward.title'), icon: 'forward', action: () => forwardDialog(m) });
@@ -1056,6 +1222,19 @@ export function createChat(app) {
   function renderComposer() {
     composerEl.replaceChildren(typingEl);
     if (!channel) return;
+    // Nachrichtenanfrage: erst annehmen oder ablehnen
+    if (channel.isDm && channel.request) {
+      exitCommand();
+      composerEl.append(requestBar(channel));
+      return;
+    }
+    // Serverregeln noch nicht akzeptiert: nur mitlesen
+    const pendingGuild = !channel.isDm ? store.guild(channel.guildId) : null;
+    if (pendingGuild && pendingGuild.pending) {
+      exitCommand();
+      composerEl.append(pendingBar(pendingGuild));
+      return;
+    }
     if (!canSend()) {
       exitCommand();
       const locked = channel.thread && channel.thread.locked;
@@ -1089,11 +1268,41 @@ export function createChat(app) {
     }
   }
 
+  /** Bildbeschreibung (Alt-Text) für eine angehängte Datei. */
+  function altTextDialog(f) {
+    const input = h('textarea.field', { rows: '3', maxlength: '1024', placeholder: t('upload.altPlaceholder') });
+    input.value = f.description || '';
+    formDialog({
+      title: t('upload.altTitle'),
+      intro: t('upload.altIntro'),
+      fields: [field(t('upload.altLabel'), input, t('upload.altHint'))],
+      onSubmit: () => {
+        f.description = input.value.trim() || null;
+        renderFiles();
+      },
+    });
+  }
+
   function renderFiles() {
     filesEl.hidden = !files.length;
-    filesEl.replaceChildren(...files.map((f, i) => h('div.file-chip', { title: `${f.name} (${formatBytes(f.size)})` },
+    filesEl.replaceChildren(...files.map((f, i) => h(`div.file-chip${f.spoiler ? '.spoiler-on' : ''}`, { title: `${f.name} (${formatBytes(f.size)})` },
       icon('file'),
       h('span', { text: f.name }),
+      f.spoiler ? h('small.chip-tag', { text: t('upload.spoilerTag') }) : null,
+      /^(image|video)\//.test(f.mime) ? h(`button.chip-btn.alt-btn${f.description ? '.on' : ''}`, {
+        type: 'button',
+        title: f.description ? t('upload.altEdit', { text: f.description }) : t('upload.altAdd'),
+        'aria-label': f.description ? t('upload.altEdit', { text: f.description }) : t('upload.altAdd'),
+        text: t('upload.altShort'),
+        onClick: () => altTextDialog(f),
+      }) : null,
+      h('button.icon-btn', {
+        type: 'button',
+        title: t('upload.spoiler'),
+        'aria-label': t('upload.spoilerFor', { name: f.name }),
+        'aria-pressed': String(!!f.spoiler),
+        onClick: () => { f.spoiler = !f.spoiler; renderFiles(); },
+      }, icon(f.spoiler ? 'eyeOff' : 'eye')),
       h('button.icon-btn', {
         type: 'button',
         title: t('common.remove'),
@@ -1646,7 +1855,7 @@ export function createChat(app) {
       author: store.me,
       content,
       timestamp: new Date().toISOString(),
-      attachments: attachments.map((f) => ({ id: f.name, filename: f.name, size: f.size, local: true })),
+      attachments: attachments.map((f) => ({ id: f.name, filename: f.spoiler ? `SPOILER_${f.name}` : f.name, size: f.size, local: true })),
       embeds: [],
       mentions: [],
       reactions: [],
@@ -1663,6 +1872,14 @@ export function createChat(app) {
     const st = store.channelState(cid);
     insertSorted(st.list, local);
     if (cid === channelId) {
+      // Wer schreibt, hat gelesen: Linie weg, Gelesen-Markieren wieder an
+      if (unreadMark && unreadMark.cid === cid) {
+        unreadMark = null;
+        holdAck = null;
+        unreadBar.hidden = true;
+        const line = inner.querySelector('.unread-divider');
+        if (line) line.remove();
+      }
       stick = true;
       if (st.list[st.list.length - 1] === local) appendLast(local);
       else renderAll();
@@ -1670,7 +1887,9 @@ export function createChat(app) {
     }
     try {
       const payload = attachments.length
-        ? await Promise.all(attachments.map(async (f) => ({ name: f.name, mime: f.mime, data: await fileToBase64(f.file) })))
+        ? await Promise.all(attachments.map(async (f) => ({
+          name: f.name, mime: f.mime, data: await fileToBase64(f.file), description: f.description || null, spoiler: !!f.spoiler,
+        })))
         : null;
       const msg = await api.sendMessage(cid, content, nonce, reply ? reply.id : null, payload, stickers.length ? stickers.map((x) => x.id) : null);
       const still = st.list.includes(local);
@@ -1766,6 +1985,7 @@ export function createChat(app) {
       newPill.hidden = true;
       maybeAck();
     }
+    if (!unreadBar.hidden || (unreadMark && !unreadMark.acked)) updateUnreadBar();
     if (scroller.scrollTop < 400) loadOlder();
     // Neueres nur nachladen, wenn jemand nach unten scrollt
     if (scroller.scrollTop > lastScrollTop) maybeLoadNewer();
@@ -1781,6 +2001,16 @@ export function createChat(app) {
 
   // Klicks in Nachrichten: Spoiler, Bilder, Code kopieren
   inner.addEventListener('click', (e) => {
+    // Alt+Klick: ab hier ungelesen (wie im offiziellen Client)
+    if (e.altKey && !e.target.closest('a, button, input, textarea')) {
+      const node = e.target.closest('.msg[data-id]');
+      const m = node && findMessage(node.dataset.id);
+      if (m) {
+        e.preventDefault();
+        markUnreadFrom(m);
+        return;
+      }
+    }
     if (showProfileFor(e.target)) {
       e.preventDefault();
       return;

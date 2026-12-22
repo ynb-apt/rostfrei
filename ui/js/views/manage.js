@@ -1049,7 +1049,7 @@ export function profileEditor() {
 
 /** Ziele zum Weiterleiten: Direktnachrichten und Textkanäle, in denen man schreiben darf. */
 async function forwardTargets() {
-  const out = store.dms.map((d) => ({ id: d.id, name: d.name, sub: d.kind === 3 ? t('forward.group') : t('forward.dm'), dm: d, guild: null }));
+  const out = store.dms.filter((d) => !d.request).map((d) => ({ id: d.id, name: d.name, sub: d.kind === 3 ? t('forward.group') : t('forward.dm'), dm: d, guild: null }));
   for (const g of store.guilds) {
     if (g.unavailable) continue;
     if (!store.channels.has(g.id)) {

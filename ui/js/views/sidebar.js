@@ -12,6 +12,7 @@ import { avatarWithStatus, incomingCount } from './friends.js';
 import { guildMenu, folderMenu, channelMenu, dmMenu, joinDialog, moveInRail, showMentions, friendPicker } from './manage.js';
 import { customStatusDialog, clearCustomStatus, statusLineEl } from './status.js';
 import { toggleSwitcher } from './switcher.js';
+import { messageRequests, requestsDialog, requestsCount, requestsLabel } from './requests.js';
 import { t, tn } from '../i18n.js';
 
 // Text, Ankündigungen und Foren lassen sich öffnen (Threads eigens)
@@ -297,9 +298,11 @@ export function createSidebar({ onSelectGuild, onSelectChannel, onOpenSettings, 
     const home = railEls.get('@me');
     if (home) {
       // Wie bei Discord: offene Freundschaftsanfragen zählen mit
-      const mentions = store.dms.reduce((n, d) => n + (d.muted ? 0 : d.mentions || 0), 0) + incomingCount();
+      // Nachrichtenanfragen zählen nicht mit (die stehen gesammelt in der Liste)
+      const dms = store.dms.filter((d) => !d.request);
+      const mentions = dms.reduce((n, d) => n + (d.muted ? 0 : d.mentions || 0), 0) + incomingCount();
       home.classList.toggle('active', active === '@me');
-      home.classList.toggle('unread', store.dms.some((d) => d.unread && !d.muted));
+      home.classList.toggle('unread', dms.some((d) => d.unread && !d.muted));
       home.querySelector('button').setAttribute('aria-current', active === '@me' ? 'page' : 'false');
       setBadge(home, mentions);
     }
@@ -349,9 +352,11 @@ export function createSidebar({ onSelectGuild, onSelectChannel, onOpenSettings, 
         h('button.icon-btn', { type: 'button', title: t('group.newTitle'), 'aria-label': t('group.newTitle'), onClick: () => friendPicker() }, icon('plus')),
         inbox);
       if (store.me) list.append(friendsItem());
+      if (store.me && messageRequests().length) list.append(requestsItem());
+      const dms = store.dms.filter((d) => !d.request || d.id === store.view.channelId);
       if (!store.me) list.append(h('div.list-empty', null, h('span.spinner')));
-      else if (!store.dms.length) list.append(h('div.list-empty', { text: t('sidebar.noDms') }));
-      for (const dm of store.dms) list.append(dmItem(dm));
+      else if (!dms.length) list.append(h('div.list-empty', { text: t('sidebar.noDms') }));
+      for (const dm of dms) list.append(dmItem(dm));
       updateList();
       return;
     }
@@ -450,6 +455,15 @@ export function createSidebar({ onSelectGuild, onSelectChannel, onOpenSettings, 
     return el;
   }
 
+  function requestsItem() {
+    const el = h('button.chan.friends-item.requests-item', {
+      type: 'button',
+      onClick: () => requestsDialog({ onOpen: (id) => onSelectChannel(id) }),
+    }, icon('message'), h('span.name', { text: t('requests.title') }));
+    listEls.set('requests', el);
+    return el;
+  }
+
   function dmItem(dm) {
     const first = dm.recipients[0];
     let avatar;
@@ -473,6 +487,11 @@ export function createSidebar({ onSelectGuild, onSelectChannel, onOpenSettings, 
       friendsEl.classList.toggle('active', on);
       friendsEl.setAttribute('aria-current', on ? 'page' : 'false');
       setBadge(friendsEl, incomingCount());
+    }
+    const requestsEl = listEls.get('requests');
+    if (requestsEl && gid === '@me') {
+      setBadge(requestsEl, requestsCount());
+      requestsEl.setAttribute('aria-label', `${t('requests.title')} (${requestsLabel(messageRequests().length)})`);
     }
     for (const c of source) {
       const el = listEls.get(c.id);

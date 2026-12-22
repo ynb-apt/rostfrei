@@ -43,6 +43,12 @@ export const api = {
   deleteMessage: (channelId, messageId) => invoke('delete_message', { channelId, messageId }),
   ack: (channelId, messageId) => invoke('ack_message', { channelId, messageId }),
   setReaction: (channelId, messageId, emoji, add) => invoke('set_reaction', { channelId, messageId, emoji, add }),
+  /** Bis wohin gelesen war (ID oder null) – vor dem Gelesen-Markieren abfragen */
+  readMarker: (channelId) => invoke('read_marker', { channelId }),
+  /** Ab dieser Nachricht ungelesen; mentions: Erwähnungen ab hier */
+  markUnread: (channelId, messageId, mentions) => invoke('mark_unread', { channelId, messageId, mentions }),
+  /** → { users: [{ user, name }], more } */
+  reactionUsers: (channelId, messageId, emoji, burst = false, after = null) => invoke('reaction_users', { channelId, messageId, emoji, burst, after }),
   sendTyping: (channelId) => invoke('send_typing', { channelId }),
   getSettings: () => invoke('get_settings'),
   /** Texte für Meldungen des Rust-Kerns in der gewählten Sprache (Schlüssel core.*) */
@@ -89,8 +95,12 @@ export const api = {
   submitModal: (channelId, applicationId, modalId, customId, components, files, nonce) => invoke('submit_modal', { channelId, applicationId, modalId, customId, components, files, nonce }),
   // Einladungen und Server
   getInvite: (code) => invoke('get_invite', { code }),
-  /** → { guildId, channelId, verification } */
+  /** → { guildId, channelId, verification, kind } */
   joinInvite: (code) => invoke('join_invite', { code }),
+  /** Serverregeln → { description, fields, manual, supported, guild_name } */
+  getMemberVerification: (guildId, inviteCode = null) => invoke('get_member_verification', { guildId, inviteCode }),
+  /** answers je Feld: true (Regeln), Text oder Index → true = sofort drin, false = wird geprüft */
+  submitMemberVerification: (guildId, answers, inviteCode = null) => invoke('submit_member_verification', { guildId, answers, inviteCode }),
   /** → Link; channelId optional (sonst ein passender Kanal) */
   createInvite: (guildId, channelId, maxAge, maxUses) => invoke('create_invite', { guildId, channelId, maxAge, maxUses }),
   leaveGuild: (guildId) => invoke('leave_guild', { guildId }),
@@ -110,6 +120,12 @@ export const api = {
   removeGroupMember: (channelId, userId) => invoke('remove_group_member', { channelId, userId }),
   /** Direktnachricht schließen oder Gruppe verlassen */
   closeDm: (channelId) => invoke('close_dm', { channelId }),
+  acceptMessageRequest: (channelId) => invoke('accept_message_request', { channelId }),
+  rejectMessageRequest: (channelId) => invoke('reject_message_request', { channelId }),
+  /** Private Notiz zu einem Nutzer (null = keine) */
+  getNote: (userId) => invoke('get_note', { userId }),
+  /** Leer löscht die Notiz; → gespeicherte Notiz oder null */
+  setNote: (userId, note) => invoke('set_note', { userId, note }),
   // Profil und Ordner
   /** change: { globalName?, avatar? (data-URL), removeAvatar?, bio?, pronouns? } */
   updateProfile: (change) => invoke('update_profile', { change }),

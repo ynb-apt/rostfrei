@@ -344,11 +344,12 @@ function imageEl(a, spoiler) {
     ? withParams(a.proxy_url, { format: 'webp', width: Math.round(size.width * dpr), height: Math.round(size.height * dpr) })
     : base;
   const img = h('img', { src, alt: a.description || a.filename || '', loading: 'lazy', decoding: 'async', width: size.width, height: size.height });
+  const desc = typeof a.description === 'string' ? a.description.trim() : '';
   const btn = h(`button.media${spoiler ? '.spoilered' : ''}`, {
     type: 'button',
-    title: a.filename || t('messages.image'),
+    title: desc || a.filename || t('messages.image'),
     dataset: { full: a.url || base, original: a.url || base },
-  }, img);
+  }, img, desc ? h('span.alt-badge', { text: t('upload.altShort'), 'aria-hidden': 'true' }) : null);
   return btn;
 }
 
@@ -588,6 +589,13 @@ function reactions(m, opts) {
       title: e.id ? `:${e.name}:` : e.name,
       disabled: !opts.canReact && !r.me,
       onClick: () => opts.onReact && opts.onReact(m, e, !r.me),
+      // Rechtsklick: wer hat reagiert
+      onContextmenu: (ev) => {
+        if (!opts.onReactors) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        opts.onReactors(m, e);
+      },
     }, label, h('span', { text: String(count) })));
   }
   return wrap;

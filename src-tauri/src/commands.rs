@@ -177,6 +177,11 @@ pub struct FileArg {
     mime: String,
     /// Base64-kodierter Inhalt
     data: String,
+    /// Bildbeschreibung (Alt-Text)
+    #[serde(default)]
+    description: Option<String>,
+    #[serde(default)]
+    spoiler: bool,
 }
 
 /// Dateien aus der Oberfläche (Base64) für den Upload vorbereiten.
@@ -196,6 +201,8 @@ pub fn decode_files(files: Vec<FileArg>) -> CmdResult<Vec<UploadFile>> {
             name: if name.is_empty() { "datei".into() } else { name },
             mime: f.mime,
             data,
+            description: f.description,
+            spoiler: f.spoiler,
         });
     }
     Ok(uploads)
@@ -281,6 +288,67 @@ pub async fn ack_message(
         emit(&app, "rf:unread", change);
     }
     state.http.ack(&channel_id, &message_id).await.map_err(err)
+}
+
+/// Bis wohin ein Kanal gelesen war (für „Neue Nachrichten“) – vor dem Ack abfragen.
+#[tauri::command]
+pub fn read_marker(state: State<'_, AppState>, channel_id: String) -> Option<String> {
+    lock(&state.session).as_ref().and_then(|s| s.read_marker(&channel_id))
+}
+
+/// Ab dieser Nachricht als ungelesen markieren. `mentions`: Erwähnungen ab hier
+/// (zählt die Oberfläche aus den geladenen Nachrichten, Discord tut es nicht).
+#[tauri::command]
+pub async fn mark_unread(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    channel_id: String,
+    message_id: String,
+    mentions: u32,
+) -> CmdResult<()> {
+    let before = rostfrei_core::snowflake::parse(&message_id)
+        .filter(|id| *id > 1)
+        .map(|id| (id - 1).to_string())
+        .ok_or_else(|| tr("core.error.badInput"))?;
+    let mentions = mentions.min(999);
+    state.http.ack_manual(&channel_id, &before, mentions).await.map_err(err)?;
+    let change = lock(&state.session)
+        .as_mut()
+        .and_then(|s| s.mark_unread(&channel_id, &before, mentions));
+    if let Some(change) = change {
+        emit(&app, "rf:unread", change);
+    }
+    Ok(())
+}
+
+#[derive(Serialize)]
+pub struct ReactorPage {
+    users: Vec<rostfrei_core::manage::Reactor>,
+    /// Es gibt noch mehr (mit der letzten ID als `after` nachladen)
+    more: bool,
+}
+
+/// Wer mit einem Emoji reagiert hat.
+#[tauri::command]
+pub async fn reaction_users(
+    state: State<'_, AppState>,
+    channel_id: String,
+    message_id: String,
+    emoji: String,
+    burst: bool,
+    after: Option<String>,
+) -> CmdResult<ReactorPage> {
+    let v = state
+        .http
+        .reaction_users(&channel_id, &message_id, &emoji, burst, after.as_deref())
+        .await
+        .map_err(err)?;
+    let more = v.as_array().is_some_and(|a| a.len() >= 100);
+    let guard = lock(&state.session);
+    let session = guard.as_ref();
+    let guild = session.and_then(|s| s.guild_of_channel(&channel_id));
+    let users = rostfrei_core::manage::reactors(&v, |u| session.and_then(|s| s.name_in(guild.as_deref(), u)));
+    Ok(ReactorPage { users, more })
 }
 
 #[tauri::command]

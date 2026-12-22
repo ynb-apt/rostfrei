@@ -34,6 +34,38 @@ pub struct UploadFile {
     pub name: String,
     pub mime: String,
     pub data: Vec<u8>,
+    /// Bildbeschreibung (Alt-Text, höchstens 1024 Zeichen)
+    pub description: Option<String>,
+    /// Erst nach Antippen sichtbar
+    pub spoiler: bool,
+}
+
+/// Höchstlänge einer Bildbeschreibung.
+pub const ALT_TEXT_MAX: usize = 1024;
+
+impl UploadFile {
+    /// Dateiname wie hochgeladen: Spoiler tragen zusätzlich das alte `SPOILER_`-Präfix,
+    /// damit auch ältere Clients sie verbergen.
+    pub fn upload_name(&self) -> String {
+        if self.spoiler && !self.name.starts_with("SPOILER_") {
+            format!("SPOILER_{}", self.name)
+        } else {
+            self.name.clone()
+        }
+    }
+
+    /// Eintrag in `attachments` der Nachricht.
+    pub fn attachment_entry(&self, index: usize) -> Value {
+        let mut a = json!({"id": index, "filename": self.upload_name()});
+        if let Some(d) = self.description.as_deref().map(str::trim).filter(|d| !d.is_empty()) {
+            let clean: String = d.chars().map(|c| if c.is_control() { ' ' } else { c }).take(ALT_TEXT_MAX).collect();
+            a["description"] = json!(clean);
+        }
+        if self.spoiler {
+            a["is_spoiler"] = json!(true);
+        }
+        a
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -644,19 +676,14 @@ impl Http {
             return self.request(Method::POST, &path, Body::Json(&payload)).await;
         }
 
-        payload["attachments"] = msg
-            .files
-            .iter()
-            .enumerate()
-            .map(|(i, f)| json!({"id": i, "filename": f.name}))
-            .collect();
+        payload["attachments"] = msg.files.iter().enumerate().map(|(i, f)| f.attachment_entry(i)).collect();
         let payload_text = payload.to_string();
         let files = &msg.files;
         let build = move || -> Result<Form> {
             let mut form = Form::new().text("payload_json", payload_text.clone());
             for (i, f) in files.iter().enumerate() {
                 let part = Part::bytes(f.data.clone())
-                    .file_name(f.name.clone())
+                    .file_name(f.upload_name())
                     .mime_str(if f.mime.is_empty() { "application/octet-stream" } else { &f.mime })?;
                 form = form.part(format!("files[{i}]"), part);
             }
@@ -938,7 +965,7 @@ impl Http {
             let mut form = Form::new().text("payload_json", payload_text.clone());
             for (i, f) in files.iter().enumerate() {
                 let part = Part::bytes(f.data.clone())
-                    .file_name(f.name.clone())
+                    .file_name(f.upload_name())
                     .mime_str(if f.mime.is_empty() { "application/octet-stream" } else { &f.mime })?;
                 form = form.part(format!("files[{i}]"), part);
             }
@@ -986,6 +1013,22 @@ impl Http {
         .map(|_| ())
     }
 
+    /// Als ungelesen markieren: `message_id` ist das Letzte, was als gelesen gilt
+    /// (darf vor dem bisherigen Lesestand liegen). Discord zählt die Erwähnungen
+    /// dabei nicht selbst nach, daher `mention_count`.
+    pub async fn ack_manual(&self, channel_id: &str, message_id: &str, mention_count: u32) -> Result<()> {
+        check_id(channel_id)?;
+        check_id(message_id)?;
+        let body = json!({ "manual": true, "mention_count": mention_count });
+        self.request(
+            Method::POST,
+            &format!("/channels/{channel_id}/messages/{message_id}/ack"),
+            Body::Json(&body),
+        )
+        .await
+        .map(|_| ())
+    }
+
     pub async fn typing(&self, channel_id: &str) -> Result<()> {
         check_id(channel_id)?;
         self.request(Method::POST, &format!("/channels/{channel_id}/typing"), Body::None)
@@ -1006,6 +1049,94 @@ impl Http {
         );
         let method = if add { Method::PUT } else { Method::DELETE };
         self.request(method, &path, Body::None).await.map(|_| ())
+    }
+
+    /// Wer mit einem Emoji reagiert hat (bis zu 100 je Abruf, `after` = letzte Nutzer-ID).
+    /// `burst`: Super-Reaktionen statt normaler.
+    pub async fn reaction_users(
+        &self,
+        channel_id: &str,
+        message_id: &str,
+        emoji: &str,
+        burst: bool,
+        after: Option<&str>,
+    ) -> Result<Value> {
+        check_id(channel_id)?;
+        check_id(message_id)?;
+        if emoji.is_empty() || emoji.len() > 100 {
+            return Err(Error::Invalid(tr("core.error.invalidEmoji")));
+        }
+        let mut path = format!(
+            "/channels/{channel_id}/messages/{message_id}/reactions/{}?limit=100&type={}",
+            encode_path_segment(emoji),
+            u8::from(burst)
+        );
+        if let Some(a) = after {
+            check_id(a)?;
+            path.push_str(&format!("&after={a}"));
+        }
+        self.get(&path).await
+    }
+
+    // ------------------------------------------------------ Nachrichtenanfragen
+
+    pub async fn accept_message_request(&self, channel_id: &str) -> Result<Value> {
+        check_id(channel_id)?;
+        // consent_status 2 = angenommen
+        let body = json!({ "consent_status": 2 });
+        self.request(Method::PUT, &format!("/channels/{channel_id}/recipients/@me"), Body::Json(&body))
+            .await
+    }
+
+    pub async fn reject_message_request(&self, channel_id: &str) -> Result<()> {
+        check_id(channel_id)?;
+        self.request(Method::DELETE, &format!("/channels/{channel_id}/recipients/@me"), Body::None)
+            .await
+            .map(|_| ())
+    }
+
+    // ------------------------------------------------- Serverregeln (Prüfung)
+
+    /// Formular der Mitgliedschaftsprüfung; `invite_code`, wenn man gerade über
+    /// eine Einladung beitritt.
+    pub async fn member_verification(&self, guild_id: &str, invite_code: Option<&str>) -> Result<Value> {
+        check_id(guild_id)?;
+        let mut path = format!("/guilds/{guild_id}/member-verification?with_guild=false");
+        if let Some(code) = invite_code {
+            if !crate::manage::valid_invite_code(code) {
+                return Err(Error::Invalid(tr("core.error.badInvite")));
+            }
+            path.push_str(&format!("&invite_code={code}"));
+        }
+        self.get(&path).await
+    }
+
+    /// Ausgefülltes Formular abschicken; Antwort ist die Beitrittsanfrage
+    /// (`application_status`: z. B. `APPROVED` oder `SUBMITTED`).
+    pub async fn submit_member_verification(&self, guild_id: &str, body: &Value) -> Result<Value> {
+        check_id(guild_id)?;
+        self.request(Method::PUT, &format!("/guilds/{guild_id}/requests/@me"), Body::Json(body))
+            .await
+    }
+
+    // -------------------------------------------------------------- Notizen
+
+    /// Eigene, private Notiz zu einem Nutzer (`None`, wenn es keine gibt).
+    pub async fn note(&self, user_id: &str) -> Result<Option<String>> {
+        check_id(user_id)?;
+        match self.get(&format!("/users/@me/notes/{user_id}")).await {
+            Ok(v) => Ok(v["note"].as_str().filter(|n| !n.is_empty()).map(str::to_string)),
+            Err(Error::Api { status: 404, .. }) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    pub async fn set_note(&self, user_id: &str, note: Option<&str>) -> Result<()> {
+        check_id(user_id)?;
+        let body = json!({ "note": note });
+        self.request(Method::PUT, &format!("/users/@me/notes/{user_id}"), Body::Json(&body))
+            .await
+            .map(|_| ())
     }
 }
 

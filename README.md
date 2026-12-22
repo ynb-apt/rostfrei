@@ -48,20 +48,27 @@ Android: how to check that an APK is genuine is explained in
 - **Sign in** through the real Discord login page in an isolated window (captcha,
   two-factor authentication and passkeys work as usual) or with a token
 - **Servers** with categories and permissions, **direct messages** and groups
-- **Join servers** with an invite link – invites in the chat show a preview card – and **leave** them
+- **Join servers** with an invite link – invites in the chat show a preview card – and **leave** them;
+  accept **server rules** (member verification) right in Rostfrei; join **group chats** and accept
+  **friend invites** by link
+- **Message requests** from people you are not friends with: read them, accept or decline (likely
+  spam is marked)
 - **Server folders**: create, rename and recolor them, rearrange servers by drag and drop or from
   the menu
 - **Read, send, reply to, edit and delete** messages
-- **Attach files** (up to 10 MB in total) – with the button, by pasting (Ctrl+V) or by drag and drop
+- **Attach files** (up to 10 MB in total) – with the button, by pasting (Ctrl+V) or by drag and drop;
+  mark them as **spoiler** and give images a **description** (alt text)
 - **Discord Markdown**: bold, italic, underline, strikethrough, code, code blocks, quotes,
   spoilers, headings, lists, timestamps, mentions, server emojis
-- **Reactions** with an emoji picker (search, recently used, server emojis, skin tones), replies,
+- **Reactions** with an emoji picker (search, recently used, server emojis, skin tones) – right-click
+  a reaction to see **who reacted** – replies,
   link previews; **forward messages** to up to five places and **send stickers**
 - **Polls**: create them (2 to 10 answers, duration, multiple choice), vote, take your vote back,
   see the results
 - **Search** in a channel, a direct message or a whole server – and jump straight to a result
 - **Pinned messages**: view, pin and unpin
-- **Profiles** with bio, roles and mutual servers – start a direct message from there
+- **Profiles** with bio, roles and mutual servers – start a direct message from there and keep a
+  private **note** about someone
 - **Friends**: see who is online and what they are playing or listening to; accept, decline,
   cancel and send friend requests; give friends a nickname; remove, block and unblock people
 - **Group chats**: create them, rename them, add and remove people, leave them
@@ -78,7 +85,9 @@ Android: how to check that an APK is genuine is explained in
   that clears itself after a while if you like
 - **Quick switcher** (Ctrl+K or the search button): jump to any server, channel or direct message
   by typing a few letters
-- **Unread markers** and mention counters; **mark as read**; a **mentions inbox** across all servers
+- **Unread markers** and mention counters; a **“New messages” line** where you stopped reading, with
+  a jump to it; **mark as read** and **mark unread** (also with Alt+click); a **mentions inbox**
+  across all servers
 - **Notification settings** for servers, channels and direct messages: mute for a while or until
   you turn it back on; all messages, only @mentions or nothing; ignore @everyone and role mentions
 - **Moderation** with the right permissions: kick, ban, timeout, nicknames and roles; see and

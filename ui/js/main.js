@@ -226,7 +226,7 @@ function showApp() {
     jumpTo: (id, cid) => shell && shell.chat.jumpTo(id, cid),
     openDm: (userId) => openDm(userId),
   });
-  setInviteHandlers({ openGuild: (gid, cid) => openGuildAfterJoin(gid, cid) });
+  setInviteHandlers({ openGuild: (gid, cid) => openGuildAfterJoin(gid, cid), openDm: (cid) => openDmAfterJoin(cid) });
   initSwitcher({
     selectGuild: (gid) => {
       clearOverlays();
@@ -264,6 +264,17 @@ function applySnapshot(snapshot) {
     closeIfGone();
     shell.memberList.refresh();
   }
+}
+
+/** Nach dem Beitritt zu einer Gruppe: warten, bis sie in der Liste steht, dann öffnen. */
+async function openDmAfterJoin(cid) {
+  for (let i = 0; i < 20 && !store.dm(cid); i++) {
+    if (i === 10) applySnapshot(await api.getSnapshot().catch(() => null));
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  if (!shell || !store.dm(cid)) return;
+  clearOverlays();
+  await switchTo(cid, '@me');
 }
 
 /** Nach dem Beitreten: warten, bis Discord den Server schickt, dann öffnen. */

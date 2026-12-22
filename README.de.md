@@ -50,15 +50,19 @@ Android: Wie du prüfst, ob eine APK echt ist, steht in der
   (Captcha, Zwei-Faktor und Passkeys funktionieren wie gewohnt) oder per Token
 - **Server** mit Kategorien und Berechtigungen, **Direktnachrichten** und Gruppen
 - **Servern beitreten** per Einladungslink – Einladungen im Chat zeigen eine Vorschau – und
-  Server **verlassen**
+  Server **verlassen**; **Serverregeln** (Mitgliedschaftsprüfung) direkt in Rostfrei
+  akzeptieren; **Gruppenchats** beitreten und **Freundschaftseinladungen** annehmen per Link
+- **Nachrichtenanfragen** von Leuten, mit denen du nicht befreundet bist: lesen, annehmen oder
+  ablehnen (möglicher Spam ist markiert)
 - **Server-Ordner**: anlegen, umbenennen und einfärben, Server per Drag & Drop oder über das
   Menü umsortieren
 - Nachrichten **lesen, senden, antworten, bearbeiten, löschen**
-- **Dateien anhängen** (zusammen bis 10 MB) – per Knopf, Einfügen (Strg+V) oder Drag & Drop
+- **Dateien anhängen** (zusammen bis 10 MB) – per Knopf, Einfügen (Strg+V) oder Drag & Drop;
+  als **Spoiler** markieren und Bildern eine **Beschreibung** (Alt-Text) geben
 - **Discord-Markdown**: fett, kursiv, unterstrichen, durchgestrichen, Code, Codeblöcke,
   Zitate, Spoiler, Überschriften, Listen, Zeitstempel, Erwähnungen, Server-Emojis
-- **Reaktionen** mit Emoji-Auswahl (Suche, zuletzt benutzt, Server-Emojis, Hautfarben),
-  Antworten, Link-Vorschauen; Nachrichten an bis zu fünf Stellen **weiterleiten** und
+- **Reaktionen** mit Emoji-Auswahl (Suche, zuletzt benutzt, Server-Emojis, Hautfarben) –
+  Rechtsklick auf eine Reaktion zeigt, **wer reagiert hat** –, Antworten, Link-Vorschauen; Nachrichten an bis zu fünf Stellen **weiterleiten** und
   **Sticker senden**
 - **Umfragen**: erstellen (2 bis 10 Antworten, Dauer, Mehrfachauswahl), abstimmen, Stimme
   zurückziehen, Ergebnisse ansehen
@@ -66,6 +70,7 @@ Android: Wie du prüfst, ob eine APK echt ist, steht in der
   Treffer springen
 - **Angeheftete Nachrichten**: ansehen, anheften und lösen
 - **Profile** mit Info, Rollen und gemeinsamen Servern – von dort eine Direktnachricht starten
+  und dir eine private **Notiz** zu jemandem machen
 - **Freunde**: sehen, wer online ist und was gerade gespielt oder gehört wird;
   Freundschaftsanfragen annehmen, ablehnen, zurückziehen und senden; Spitznamen für Freunde;
   Leute entfernen, blockieren und Blockierungen aufheben
@@ -85,8 +90,9 @@ Android: Wie du prüfst, ob eine APK echt ist, steht in der
   **Status-Text** mit Emoji, der sich auf Wunsch nach einer Weile von selbst löscht
 - **Schnellwechsler** (Strg+K oder der Such-Knopf): mit ein paar Buchstaben zu jedem Server,
   Kanal oder jeder Direktnachricht springen
-- **Ungelesen-Markierungen** und Erwähnungszähler; **als gelesen markieren**; alle
-  **Erwähnungen** serverübergreifend an einem Ort
+- **Ungelesen-Markierungen** und Erwähnungszähler; eine Linie **„Neue Nachrichten“** dort, wo du
+  aufgehört hast, samt Sprung dorthin; **als gelesen** und **als ungelesen markieren** (auch per
+  Alt+Klick); alle **Erwähnungen** serverübergreifend an einem Ort
 - **Benachrichtigungen einstellen** für Server, Kanäle und Direktnachrichten: für eine Weile
   oder bis auf Weiteres stummschalten; alle Nachrichten, nur @Erwähnungen oder nichts;
   @everyone und Rollen-Erwähnungen ignorieren

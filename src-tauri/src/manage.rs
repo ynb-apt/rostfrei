@@ -32,8 +32,15 @@ pub async fn get_invite(state: State<'_, AppState>, code: String) -> CmdResult<I
     let code = manage::parse_invite(&code).ok_or_else(|| tr("core.error.badInvite"))?;
     let v = state.http.invite(&code).await.map_err(err)?;
     let mut view = InviteView::from_value(&v).ok_or_else(|| tr("core.error.badInvite"))?;
-    if let Some(gid) = &view.guild_id {
-        view.joined = lock(&state.session).as_ref().is_some_and(|s| s.guild_ids().contains(gid));
+    if let Some(s) = lock(&state.session).as_ref() {
+        view.joined = match view.kind {
+            // Gruppe: schon drin? Freund: schon befreundet (oder man selbst)?
+            1 => view.channel_id.as_deref().is_some_and(|c| s.has_private_channel(c)),
+            2 => view.inviter_id.as_deref().is_some_and(|u| {
+                u == s.me.id || s.relationship_kind(u) == Some(rostfrei_core::social::FRIEND)
+            }),
+            _ => view.guild_id.as_ref().is_some_and(|gid| s.guild_ids().contains(gid)),
+        };
     }
     Ok(view)
 }
@@ -45,16 +52,27 @@ pub struct Joined {
     channel_id: Option<String>,
     /// Der Server verlangt, zuerst seine Regeln zu bestätigen
     verification: bool,
+    /// 0 = Server, 1 = Gruppe, 2 = Freundschaftseinladung
+    kind: u8,
 }
 
 #[tauri::command]
-pub async fn join_invite(state: State<'_, AppState>, code: String) -> CmdResult<Joined> {
+pub async fn join_invite(app: AppHandle, state: State<'_, AppState>, code: String) -> CmdResult<Joined> {
     let code = manage::parse_invite(&code).ok_or_else(|| tr("core.error.badInvite"))?;
     let v = state.http.accept_invite(&code).await.map_err(err)?;
+    let kind = v["type"].as_u64().unwrap_or(0).min(2) as u8;
+    // Gruppe: sofort in die Liste (CHANNEL_CREATE kommt etwas später)
+    if kind == 1 && v["channel"].is_object() {
+        let added = lock(&state.session).as_mut().and_then(|s| s.add_private_channel(&v["channel"]));
+        if added.is_some() {
+            snapshot(&app, &state);
+        }
+    }
     Ok(Joined {
         guild_id: v["guild"]["id"].as_str().or_else(|| v["guild_id"].as_str()).map(str::to_string),
         channel_id: v["channel"]["id"].as_str().map(str::to_string),
         verification: v["show_verification_form"].as_bool().unwrap_or(false),
+        kind,
     })
 }
 
@@ -205,6 +223,99 @@ pub async fn close_dm(state: State<'_, AppState>, channel_id: String) -> CmdResu
         return Err(tr("core.error.unknownChannel"));
     }
     state.http.close_channel(&channel_id).await.map_err(err)
+}
+
+// ------------------------------------------------------ Nachrichtenanfragen
+
+fn is_request(state: &AppState, channel_id: &str) -> bool {
+    lock(&state.session).as_ref().is_some_and(|s| s.is_message_request(channel_id))
+}
+
+#[tauri::command]
+pub async fn accept_message_request(app: AppHandle, state: State<'_, AppState>, channel_id: String) -> CmdResult<()> {
+    if !is_request(&state, &channel_id) {
+        return Err(tr("core.error.unknownChannel"));
+    }
+    state.http.accept_message_request(&channel_id).await.map_err(err)?;
+    if lock(&state.session).as_mut().is_some_and(|s| s.accept_request(&channel_id)) {
+        snapshot(&app, &state);
+    }
+    Ok(())
+}
+
+/// Ablehnen: Die Unterhaltung verschwindet; die Person erfährt es nicht.
+#[tauri::command]
+pub async fn reject_message_request(app: AppHandle, state: State<'_, AppState>, channel_id: String) -> CmdResult<()> {
+    if !is_request(&state, &channel_id) {
+        return Err(tr("core.error.unknownChannel"));
+    }
+    state.http.reject_message_request(&channel_id).await.map_err(err)?;
+    if lock(&state.session).as_mut().is_some_and(|s| s.remove_private_channel(&channel_id)) {
+        snapshot(&app, &state);
+    }
+    Ok(())
+}
+
+// ------------------------------------------------- Serverregeln (Prüfung)
+
+#[derive(Serialize)]
+pub struct VerificationInfo {
+    #[serde(flatten)]
+    form: manage::VerificationForm,
+    /// Rostfrei kann alle Pflichtfelder ausfüllen
+    supported: bool,
+    guild_name: Option<String>,
+}
+
+#[tauri::command]
+pub async fn get_member_verification(
+    state: State<'_, AppState>,
+    guild_id: String,
+    invite_code: Option<String>,
+) -> CmdResult<VerificationInfo> {
+    let code = invite_code.as_deref().and_then(manage::parse_invite);
+    let v = state.http.member_verification(&guild_id, code.as_deref()).await.map_err(err)?;
+    let form = manage::verification_form(&v);
+    let guild_name = lock(&state.session).as_ref().and_then(|s| s.guild_name(&guild_id));
+    Ok(VerificationInfo { supported: manage::verification_supported(&form), form, guild_name })
+}
+
+/// Formular abschicken. `answers` in der Reihenfolge der Felder: Regeln `true`,
+/// Text als Zeichenkette, Auswahl als Index. Liefert `true`, wenn man sofort
+/// drin ist, `false`, wenn die Moderation die Anfrage noch prüft.
+#[tauri::command]
+pub async fn submit_member_verification(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    guild_id: String,
+    answers: Vec<Value>,
+    invite_code: Option<String>,
+) -> CmdResult<bool> {
+    let code = invite_code.as_deref().and_then(manage::parse_invite);
+    // Aktuelle Fassung holen: Discord lehnt veraltete Formulare ab
+    let form = state.http.member_verification(&guild_id, code.as_deref()).await.map_err(err)?;
+    let body = manage::verification_body(&form, &answers).map_err(err)?;
+    let res = state.http.submit_member_verification(&guild_id, &body).await.map_err(err)?;
+    let approved = res["application_status"].as_str().is_none_or(|s| s == "APPROVED");
+    if approved && lock(&state.session).as_mut().is_some_and(|s| s.clear_pending(&guild_id)) {
+        snapshot(&app, &state);
+        handle_changes(&app, vec![rostfrei_core::session::Change::Channels(guild_id)]);
+    }
+    Ok(approved)
+}
+
+// -------------------------------------------------------------- Notizen
+
+#[tauri::command]
+pub async fn get_note(state: State<'_, AppState>, user_id: String) -> CmdResult<Option<String>> {
+    state.http.note(&user_id).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn set_note(state: State<'_, AppState>, user_id: String, note: String) -> CmdResult<Option<String>> {
+    let note = manage::clean_note(&note).map_err(err)?;
+    state.http.set_note(&user_id, note.as_deref()).await.map_err(err)?;
+    Ok(note)
 }
 
 // ------------------------------------------------------------------ Profil
