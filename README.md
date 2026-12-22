@@ -383,6 +383,7 @@ deleted locally when you sign out (the browser session stays valid).
 - Activities (web pages inside Discord), purchases, Nitro, quests and server discovery
 - A GIF search: it goes through a third party
 - Sharing the screen of an Android phone
+- AV1 and HEVC videos in the AppImage; the `.deb` package plays whatever your system can play
 - Emoji search in your own language (it uses the English names)
 - Adding linked accounts, changing the phone number and signing in with a security key outside the
   login page
@@ -404,6 +405,7 @@ assets                 Source icon
 tools/icon-variants.py App icon variants (SVG, PNG, Android)
 tools/i18n-check.mjs   Checks the translations
 tools/gen-emoji.mjs    Generates the emoji list from Unicode's emoji-test.txt
+tools/h264             H.264 decoder for the AppImage (GStreamer plugin around OpenH264)
 ui/licenses            Licenses of included third-party data
 ```
 
@@ -417,3 +419,6 @@ remain open source under the GPL.
 The emoji list (`ui/js/emoji-data.js`) is generated from the Unicode Consortium's
 `emoji-test.txt` and is subject to the
 [Unicode License V3](ui/licenses/UNICODE-LICENSE-V3.txt).
+
+The AppImage also contains Cisco's OpenH264
+([BSD-2-Clause](tools/h264/LICENSE-OpenH264)).

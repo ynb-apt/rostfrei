@@ -20,11 +20,14 @@ fn mounted() -> Option<PathBuf> {
 
 /// Vor allem anderen aufrufen. Das AppImage merkt sich seine Bausteine für Ton und
 /// Video getrennt vom System; sonst sucht mal das eine, mal das andere alles neu zusammen.
+/// Es selbst muss das bei jedem Start, weil sein Ordner jedes Mal anders heißt.
 pub fn prepare() {
     let home = || Some(env::home_dir()?.join(".cache"));
     let cache = env::var_os("XDG_CACHE_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).or_else(home);
     if let (Some(_), Some(cache)) = (mounted(), cache) {
         env::set_var("GST_REGISTRY", cache.join("dev.rostfrei.client/gstreamer.bin"));
+        // Das AppImage will ein eigenes Hilfsprogramm je Baustein: 0,7 Sekunden statt 0,07
+        env::remove_var("GST_REGISTRY_REUSE_PLUGIN_SCANNER");
     }
 }
 

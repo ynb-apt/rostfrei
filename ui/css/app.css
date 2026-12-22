@@ -1952,7 +1952,7 @@ div.player-error { display: flex; align-items: center; gap: 8px; padding: 10px 1
 .wave[role=slider] { cursor: pointer; }
 .wave i { flex: 1; min-width: 1px; max-width: 5px; border-radius: 2px; background: color-mix(in srgb, var(--text-3) 60%, transparent); }
 .wave i.on { background: var(--accent); }
-.video-box { position: relative; max-width: 100%; }
+.video-box { position: relative; width: fit-content; max-width: 100%; }
 .video-box .save-btn { position: absolute; top: 6px; right: 6px; background: rgba(0, 0, 0, .6); color: #fff; opacity: 0; transition: opacity .1s; }
 .video-box:hover .save-btn, .video-box .save-btn:focus-visible { opacity: 1; }
 .video-box.spoilered { overflow: hidden; border-radius: 8px; cursor: pointer; }

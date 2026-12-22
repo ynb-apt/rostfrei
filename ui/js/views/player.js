@@ -5,6 +5,7 @@ import { api, errorText } from '../api.js';
 import { formatBytes, h, mediaSrc } from '../util.js';
 import { icon } from '../icons.js';
 import { formatNumber, t } from '../i18n.js';
+import { store } from '../store.js';
 
 const SPEEDS = [1, 1.5, 2];
 const BARS = 64;
@@ -52,14 +53,44 @@ function attach(media, url, onFail) {
     }
     retried = true;
     try {
-      const resume = media.dataset.wanted === '1';
       useBlob(await api.fetchMedia(url));
-      if (resume) await media.play();
+      if (media.dataset.wanted) media.play().catch(() => {});
     } catch (err) {
       if (onFail) onFail(errorText(err));
     }
   });
   media.src = mediaSrc(url);
+}
+
+/** GIFs laden und laufen nur, solange man sie sieht. */
+const inView = new IntersectionObserver((entries) => {
+  for (const { target, isIntersecting } of entries) runGif(target, isIntersecting && !document.hidden);
+}, { rootMargin: '200px' });
+
+function runGif(video, on) {
+  video.dataset.wanted = on ? '1' : '';
+  if (on) video.play().catch(() => {});
+  else video.pause();
+}
+
+document.addEventListener('visibilitychange', () => {
+  for (const video of document.querySelectorAll('video.gif')) {
+    inView.unobserve(video);
+    if (document.hidden) runGif(video, false);
+    else inView.observe(video);
+  }
+});
+
+/** GIFs sind Videos ohne Ton: Sie laufen von selbst, auch mehrere und neben einer Aufnahme. */
+export function gifPlayer(url, { width = null, height = null } = {}) {
+  const video = h('video.player.gif', { preload: 'none', width, height, playsinline: true });
+  // In der Endlosschleife von WebKitGTK fehlt je nach Version das Ende, oder sie bleibt stehen
+  const loop = store.platform !== 'linux';
+  Object.assign(video, { loop, muted: true });
+  if (!loop) video.addEventListener('ended', () => { if (video.dataset.wanted) runGif(video, true); });
+  attach(video, url, (text) => video.replaceWith(h('div.player-error', null, icon('warn'), h('span', { text }))));
+  inView.observe(video);
+  return video;
 }
 
 export function videoPlayer(url, { width = null, height = null, autoplay = false, poster = null } = {}) {

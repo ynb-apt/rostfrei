@@ -1,6 +1,7 @@
 # Rust
 /target/
 /src-tauri/target/
+/tools/h264/target/
 
 # Von Tauri erzeugt
 /src-tauri/gen/schemas/

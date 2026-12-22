@@ -125,10 +125,10 @@ function mediaItem(media, { description, spoiler, max = 400, maxH = 300 }, ctx) 
   const src = safeMediaUrl(media);
   if (!src) return null;
   const type = media.content_type || '';
-  const { mediaGate, fitSize } = ctx.helpers;
+  const { mediaGate, fitSize, videoBox } = ctx.helpers;
   const size = fitSize(media.width, media.height, max, maxH);
   if (type.startsWith('video/')) {
-    return mediaGate(t('messages.loadVideoNamed', { name: description || t('messages.file') }), () => h('video.player', { src, controls: true, preload: 'metadata', width: size.width, height: size.height, playsinline: true }));
+    return mediaGate(t('messages.loadVideoNamed', { name: description || t('messages.file') }), () => videoBox(src, size, spoiler));
   }
   return mediaGate(t('messages.showImage'), () => h(`button.media${spoiler ? '.spoilered' : ''}`, { type: 'button', title: description || '', dataset: { full: media.url || src, original: media.url || src } },
     h('img', { src, alt: description || '', loading: 'lazy', decoding: 'async', width: size.width, height: size.height })));

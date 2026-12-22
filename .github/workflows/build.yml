@@ -47,22 +47,32 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev
+          # Für das AppImage
+          sudo apt-get install -y patchelf nasm libgstreamer-plugins-base1.0-dev gstreamer1.0-plugins-{base,good,bad} gstreamer1.0-{gl,alsa,pipewire}
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            tools/h264
       - name: Tauri-CLI
         run: cargo install tauri-cli --version "^2" --locked
-      # Das AppImage bringt mit, was WebKit für Ton, Video, Kamera und Bildschirm nachlädt
+      # Das AppImage bringt mit, was WebKit für Ton, Video, Kamera und Bildschirm nachlädt.
+      # Videos kommen von beliebigen Leuten, deshalb nur, was Ubuntu mit Korrekturen
+      # versorgt. Für „plugins-bad“ gilt das nicht: Daraus stammt nur faad (AAC), H.264
+      # übernimmt ein eigener Baustein, AV1 und HEVC fehlen.
       - name: Medien für das AppImage
         run: |
-          sudo apt-get install -y patchelf gstreamer1.0-plugins-{base,good,bad} gstreamer1.0-{gl,alsa,pipewire}
+          cargo test --release --locked --manifest-path tools/h264/Cargo.toml
+          cargo build --release --locked --manifest-path tools/h264/Cargo.toml
           mkdir "$RUNNER_TEMP/gst"
+          cp tools/h264/target/release/libgstrostfreih264.so "$RUNNER_TEMP/gst"
           for name in coreelements app playback typefindfunctions pbtypes autodetect \
             audioconvert audioresample audiorate audiomixer audiofx volume level interleave \
             videoconvert videoscale videorate videofilter deinterlace opengl \
             pulseaudio alsa pipewire video4linux2 audiotestsrc videotestsrc \
-            ogg isomp4 matroska wavparse id3demux apetag icydemux subparse \
-            audioparsers opusparse videoparsersbad codecalpha \
-            opus vorbis flac mpg123 faad vpx openh264 aom jpeg; do
+            ogg isomp4 matroska wavparse id3demux apetag icydemux subparse audioparsers \
+            opus vorbis flac mpg123 faad vpx jpeg; do
             cp "$SYSLIB/gstreamer-1.0/libgst$name.so" "$RUNNER_TEMP/gst"
           done
           echo "GSTREAMER_PLUGINS_DIR=$RUNNER_TEMP/gst" >> "$GITHUB_ENV"
@@ -73,7 +83,8 @@ jobs:
           sudo LC_ALL=C sed -i "s#$SYSLIB/enchant-2#././${SYSLIB#/usr}/enchant-2#" "$SYSLIB"/libenchant-2.so.2.*
           grep -qF "././${SYSLIB#/usr}/enchant-2" "$SYSLIB/libenchant-2.so.2"
           module="$SYSLIB/enchant-2/enchant_hunspell.so"
-          jq -n --arg m "$module" '{bundle: {linux: {appimage: {files: {($m): $m}}}}}' > "$RUNNER_TEMP/appimage.json"
+          jq -n --arg m "$module" --arg l "$PWD/tools/h264/LICENSE-OpenH264" \
+            '{bundle: {linux: {appimage: {files: {($m): $m, "/usr/share/doc/openh264/copyright": $l}}}}}' > "$RUNNER_TEMP/appimage.json"
       - run: cargo tauri build --bundles deb,appimage --config "$RUNNER_TEMP/appimage.json"
       - uses: actions/upload-artifact@v4
         with:

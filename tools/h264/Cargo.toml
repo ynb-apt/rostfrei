@@ -1,0 +1,30 @@
+# Baustein für GStreamer, den nur das AppImage mitbringt: H.264-Videos mit dem
+# aktuellen OpenH264. Das AppImage entsteht auf Ubuntu 22.04, und dessen Pakete
+# für H.264 haben bekannte Sicherheitslücken.
+[package]
+name = "rostfrei-h264"
+description = "H.264 decoder for the Rostfrei AppImage, based on OpenH264"
+version = "1.0.0"
+edition = "2021"
+rust-version = "1.92"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/ynb-apt/rostfrei"
+publish = false
+
+[lib]
+name = "gstrostfreih264"
+crate-type = ["cdylib"]
+
+[dependencies]
+gst = { package = "gstreamer", version = "0.25" }
+gst-video = { package = "gstreamer-video", version = "0.25" }
+openh264 = "0.9.10"
+openh264-sys2 = "0.9.10"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+
+# Gehört nicht zum Workspace der App
+[workspace]

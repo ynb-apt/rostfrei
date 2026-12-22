@@ -10,7 +10,7 @@ import { store, emit } from '../store.js';
 import { t, tn, formatPercent } from '../i18n.js';
 import { renderComponents, componentText, hasComponents } from './components.js';
 import { findInvites, inviteCard } from './invites.js';
-import { audioPlayer, clockText, videoPlayer } from './player.js';
+import { audioPlayer, clockText, gifPlayer, videoPlayer } from './player.js';
 
 const GROUP_WINDOW_MS = 7 * 60 * 1000;
 /** Nachrichten-Flags von Apps */
@@ -317,7 +317,7 @@ function componentContext(m, markdown, opts) {
     onButton: (c) => opts.onComponent && opts.onComponent(m, c, null),
     onSelect: (c, values) => opts.onComponent && opts.onComponent(m, c, values),
     sources: opts.pickSources || null,
-    helpers: { mediaGate, fitSize, fileCard },
+    helpers: { mediaGate, fitSize, fileCard, videoBox },
   };
 }
 
@@ -412,12 +412,7 @@ function attachments(list, m = {}) {
     } else if (src && (type.startsWith('image/') || IMAGE_EXT.test(name))) {
       wrap.append(mediaGate(t('messages.showImageNamed', { name }), () => imageEl(a, spoiler)));
     } else if (src && (type.startsWith('video/') || VIDEO_EXT.test(name))) {
-      wrap.append(mediaGate(t('messages.loadVideoNamed', { name }), () => {
-        const video = videoPlayer(a.url || src, fitSize(a.width, a.height, 480, 360));
-        const box = h(`div.video-box${spoiler ? '.spoilered' : ''}`, null, video, downloadBtn(name, a.url));
-        if (spoiler) box.addEventListener('click', (e) => { if (box.classList.contains('spoilered')) { e.preventDefault(); e.stopPropagation(); box.classList.remove('spoilered'); } }, true);
-        return box;
-      }));
+      wrap.append(mediaGate(t('messages.loadVideoNamed', { name }), () => videoBox(a.url || src, fitSize(a.width, a.height, 480, 360), spoiler, downloadBtn(name, a.url))));
     } else if (src && (type.startsWith('audio/') || AUDIO_EXT.test(name))) {
       wrap.append(audioPlayer({ url: a.url || src, name, size: a.size }, downloadBtn(name, a.url)));
     } else {
@@ -425,6 +420,12 @@ function attachments(list, m = {}) {
     }
   }
   return wrap;
+}
+
+function videoBox(url, size, spoiler, extra = null) {
+  const box = h(`div.video-box${spoiler ? '.spoilered' : ''}`, null, videoPlayer(url, size), extra);
+  if (spoiler) box.addEventListener('click', (e) => { if (box.classList.contains('spoilered')) { e.preventDefault(); e.stopPropagation(); box.classList.remove('spoilered'); } }, true);
+  return box;
 }
 
 function downloadBtn(name, url) {
@@ -593,11 +594,7 @@ function embed(e, opts) {
   if ((e.type === 'image' || e.type === 'gifv') && (e.thumbnail || e.image || e.video)) {
     if (e.type === 'gifv' && e.video && safeMediaUrl(e.video)) {
       const size = fitSize(e.video.width, e.video.height);
-      return mediaGate(t('messages.loadGif'), () => {
-        const video = videoPlayer(safeMediaUrl(e.video), size);
-        Object.assign(video, { controls: false, loop: true, muted: true, autoplay: true });
-        return video;
-      });
+      return mediaGate(t('messages.loadGif'), () => gifPlayer(safeMediaUrl(e.video), size));
     }
     const media = e.image || e.thumbnail;
     const src = safeMediaUrl(media);

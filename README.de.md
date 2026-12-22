@@ -397,6 +397,7 @@ eingefügter Token wird beim Abmelden nur lokal gelöscht (die Browser-Sitzung b
 - Aktivitäten (Webseiten innerhalb von Discord), Käufe, Nitro, Quests und die Server-Entdeckung
 - Eine GIF-Suche: Sie läuft über einen Drittanbieter
 - Den Bildschirm eines Android-Handys übertragen
+- AV1- und HEVC-Videos im AppImage; das `.deb`-Paket spielt alles, was dein System abspielen kann
 - Emoji-Suche in deiner Sprache (sie nutzt die englischen Namen)
 - Verknüpfte Konten hinzufügen, die Telefonnummer ändern und Bestätigungen per Sicherheitsschlüssel
   außerhalb der Loginseite
@@ -418,6 +419,7 @@ assets                 Quell-Icon
 tools/icon-variants.py App-Icon-Varianten (SVG, PNG, Android)
 tools/i18n-check.mjs   Prüft die Übersetzungen
 tools/gen-emoji.mjs    Erzeugt die Emoji-Liste aus Unicodes emoji-test.txt
+tools/h264             H.264-Decoder für das AppImage (GStreamer-Plugin um OpenH264)
 ui/licenses            Lizenzen enthaltener Daten Dritter
 ```
 
@@ -431,3 +433,6 @@ Fassungen müssen ebenfalls unter der GPL quelloffen bleiben.
 Die Emoji-Liste (`ui/js/emoji-data.js`) ist aus der Datei `emoji-test.txt` des Unicode
 Consortium erzeugt und steht unter der
 [Unicode License V3](ui/licenses/UNICODE-LICENSE-V3.txt).
+
+Das AppImage enthält außerdem OpenH264 von Cisco
+([BSD-2-Clause](tools/h264/LICENSE-OpenH264)).
