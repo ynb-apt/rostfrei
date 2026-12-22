@@ -48,7 +48,7 @@
   "calls.video": "Ligue a câmera, compartilhe a tela com som e assista às transmissões dos outros",
   "calls.sound": "A supressão de ruído e o cancelamento de eco funcionam inteiramente no seu dispositivo",
   "calls.control": "Um volume para cada pessoa, apertar para falar e um soundboard",
-  "calls.verify": "Compare um código com os outros para ter certeza de que ninguém está ouvindo",
+  "calls.verify": "Compare um código com os outros para ter certeza de que ninguém está ouvindo (o Discord não criptografa os palcos de ponta a ponta)",
   "manage.title": "Gerencie seu servidor",
   "manage.roles": "Cargos e permissões, canais, emojis, figurinhas e sons",
   "manage.safety": "AutoMod, registro de auditoria, banimentos e configurações de segurança",

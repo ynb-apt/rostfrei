@@ -48,7 +48,7 @@
   "calls.video": "Bật camera, chia sẻ màn hình kèm âm thanh và xem luồng phát của người khác",
   "calls.sound": "Khử tiếng ồn và khử tiếng vọng chạy hoàn toàn trên thiết bị của bạn",
   "calls.control": "Âm lượng riêng cho từng người, nhấn để nói và bảng âm thanh",
-  "calls.verify": "So sánh mã với những người khác để chắc chắn không ai nghe lén",
+  "calls.verify": "So sánh mã với những người khác để chắc chắn không ai nghe lén (Discord không mã hóa đầu cuối cho sân khấu)",
   "manage.title": "Quản lý máy chủ của bạn",
   "manage.roles": "Vai trò và quyền, kênh, emoji, nhãn dán và âm thanh",
   "manage.safety": "AutoMod, nhật ký kiểm tra, lệnh cấm và cài đặt an toàn",

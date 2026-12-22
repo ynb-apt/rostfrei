@@ -48,7 +48,7 @@
   "calls.video": "Nyalakan kamera, bagikan layar beserta suaranya, dan tonton siaran orang lain",
   "calls.sound": "Peredam bising dan peredam gema berjalan sepenuhnya di perangkatmu",
   "calls.control": "Volume untuk setiap orang, tekan untuk bicara, dan soundboard",
-  "calls.verify": "Bandingkan kode dengan yang lain untuk memastikan tidak ada yang menguping",
+  "calls.verify": "Bandingkan kode dengan yang lain untuk memastikan tidak ada yang menguping (panggung tidak dienkripsi ujung ke ujung oleh Discord)",
   "manage.title": "Kelola servermu",
   "manage.roles": "Peran dan izin, saluran, emoji, stiker, dan suara",
   "manage.safety": "AutoMod, log audit, larangan, dan pengaturan keamanan",

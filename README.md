@@ -82,7 +82,8 @@ Android: how to check that an APK is genuine is explained in
 - **Voice channels, stages and calls** in direct messages and groups – with ringing for incoming calls
 - **Camera** and **screen sharing**, on request with sound (on Linux of a program you choose, on Windows
   of the whole system); watch other people's streams, in full screen too
-- **End-to-end encrypted** with Discord's DAVE protocol; you can compare a code to verify it
+- **End-to-end encrypted** with Discord's DAVE protocol; you can compare a code to verify it.
+  Only stages aren't: Discord doesn't offer it there
 - **Clear sound**: noise suppression, echo cancellation and automatic volume run entirely on your device
 - **Your way**: a volume for each person, push-to-talk (on request in every window), microphone test,
   device selection, soundboard

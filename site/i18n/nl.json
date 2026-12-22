@@ -48,7 +48,7 @@
   "calls.video": "Zet je camera aan, deel je scherm met geluid en bekijk streams van anderen",
   "calls.sound": "Ruisonderdrukking en echo-onderdrukking werken volledig op je eigen apparaat",
   "calls.control": "Een volume voor elke persoon, druk om te praten en een soundboard",
-  "calls.verify": "Vergelijk een code met de anderen om zeker te weten dat niemand meeluistert",
+  "calls.verify": "Vergelijk een code met de anderen om zeker te weten dat niemand meeluistert (podia versleutelt Discord niet end-to-end)",
   "manage.title": "Beheer je server",
   "manage.roles": "Rollen en rechten, kanalen, emoji’s, stickers en geluiden",
   "manage.safety": "AutoMod, auditlogboek, bans en veiligheidsinstellingen",

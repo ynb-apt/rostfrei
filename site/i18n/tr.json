@@ -48,7 +48,7 @@
   "calls.video": "Kameranı aç, ekranını sesiyle paylaş ve başkalarının yayınlarını izle",
   "calls.sound": "Gürültü ve yankı engelleme tamamen cihazında çalışır",
   "calls.control": "Her kişi için ayrı ses düzeyi, bas konuş ve ses paneli",
-  "calls.verify": "Kimsenin dinlemediğinden emin olmak için diğerleriyle bir kodu karşılaştır",
+  "calls.verify": "Kimsenin dinlemediğinden emin olmak için diğerleriyle bir kodu karşılaştır (Discord, kürsüleri uçtan uca şifrelemez)",
   "manage.title": "Sunucunu yönet",
   "manage.roles": "Roller ve izinler, kanallar, emojiler, çıkartmalar ve sesler",
   "manage.safety": "AutoMod, denetim kaydı, yasaklar ve güvenlik ayarları",

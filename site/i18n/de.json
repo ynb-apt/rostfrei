@@ -48,7 +48,7 @@
   "calls.video": "Kamera einschalten, den Bildschirm mit Ton übertragen und Übertragungen anderer ansehen",
   "calls.sound": "Rausch- und Echounterdrückung laufen vollständig auf deinem Gerät",
   "calls.control": "Lautstärke für jede Person, Push-to-Talk und ein Soundboard",
-  "calls.verify": "Per Codevergleich mit den anderen stellst du sicher, dass niemand mithört",
+  "calls.verify": "Per Codevergleich mit den anderen stellst du sicher, dass niemand mithört (Bühnen verschlüsselt Discord nicht Ende-zu-Ende)",
   "manage.title": "Deinen Server verwalten",
   "manage.roles": "Rollen und Rechte, Kanäle, Emojis, Sticker und Sounds",
   "manage.safety": "AutoMod, Audit-Log, Banns und Sicherheitseinstellungen",

@@ -84,7 +84,8 @@ Android: Wie du prüfst, ob eine APK echt ist, steht in der
 - **Sprachkanäle, Bühnen und Anrufe** in Direktnachrichten und Gruppen – eingehende Anrufe klingeln
 - **Kamera** und **Bildschirmübertragung**, auf Wunsch mit Ton (unter Linux von einem Programm deiner
   Wahl, unter Windows vom ganzen System); Übertragungen anderer ansehen, auch im Vollbild
-- **Ende-zu-Ende-verschlüsselt** mit Discords DAVE-Protokoll; per Codevergleich lässt es sich prüfen
+- **Ende-zu-Ende-verschlüsselt** mit Discords DAVE-Protokoll; per Codevergleich lässt es sich
+  prüfen. Nur Bühnen nicht: Dort bietet Discord das nicht an
 - **Klarer Ton**: Rauschunterdrückung, Echounterdrückung und automatische Lautstärke laufen
   vollständig auf deinem Gerät
 - **Wie du es magst**: Lautstärke für jede Person, Push-to-Talk (auf Wunsch in jedem Fenster),

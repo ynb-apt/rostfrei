@@ -48,7 +48,7 @@
   "calls.video": "Turn on your camera, share your screen with sound and watch other people's streams",
   "calls.sound": "Noise suppression and echo cancellation run entirely on your device",
   "calls.control": "A volume for each person, push-to-talk and a soundboard",
-  "calls.verify": "Compare a code with the others to be sure that nobody is listening in",
+  "calls.verify": "Compare a code with the others to be sure that nobody is listening in (Discord doesn't encrypt stages end to end)",
   "manage.title": "Run your server",
   "manage.roles": "Roles and permissions, channels, emojis, stickers and sounds",
   "manage.safety": "AutoMod, audit log, bans and safety settings",

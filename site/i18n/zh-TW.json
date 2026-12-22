@@ -48,7 +48,7 @@
   "calls.video": "開啟攝影機、連同聲音分享螢幕，或觀看其他人的直播",
   "calls.sound": "降噪和消除回音完全在你的裝置上執行",
   "calls.control": "每個人各自的音量、按鍵發話和音效板",
-  "calls.verify": "與其他人核對代碼，確認沒有人在偷聽",
+  "calls.verify": "與其他人核對代碼，確認沒有人在偷聽（Discord 的舞台不支援端對端加密）",
   "manage.title": "管理你的伺服器",
   "manage.roles": "身分組和權限、頻道、表情符號、貼圖和音效",
   "manage.safety": "AutoMod、稽核日誌、停權和安全設定",

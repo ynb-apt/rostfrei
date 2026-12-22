@@ -48,7 +48,7 @@
   "calls.video": "Włącz kamerę, udostępniaj ekran z dźwiękiem i oglądaj transmisje innych",
   "calls.sound": "Redukcja szumów i usuwanie echa działają w całości na twoim urządzeniu",
   "calls.control": "Głośność dla każdej osoby, naciśnij, aby mówić, i soundboard",
-  "calls.verify": "Porównaj kod z innymi, aby mieć pewność, że nikt nie podsłuchuje",
+  "calls.verify": "Porównaj kod z innymi, aby mieć pewność, że nikt nie podsłuchuje (Discord nie szyfruje podiów end-to-end)",
   "manage.title": "Zarządzaj swoim serwerem",
   "manage.roles": "Role i uprawnienia, kanały, emoji, naklejki i dźwięki",
   "manage.safety": "AutoMod, dziennik zdarzeń, bany i ustawienia bezpieczeństwa",

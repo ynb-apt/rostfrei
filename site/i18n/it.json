@@ -48,7 +48,7 @@
   "calls.video": "Accendi la videocamera, condividi lo schermo con l’audio e guarda le trasmissioni degli altri",
   "calls.sound": "Riduzione del rumore e cancellazione dell’eco avvengono interamente sul tuo dispositivo",
   "calls.control": "Un volume per ogni persona, premi per parlare e una soundboard",
-  "calls.verify": "Confronta un codice con gli altri per essere certo che nessuno ascolti",
+  "calls.verify": "Confronta un codice con gli altri per essere certo che nessuno ascolti (Discord non crittografa i podi end-to-end)",
   "manage.title": "Gestisci il tuo server",
   "manage.roles": "Ruoli e permessi, canali, emoji, sticker e suoni",
   "manage.safety": "AutoMod, registro attività, ban e impostazioni di sicurezza",
