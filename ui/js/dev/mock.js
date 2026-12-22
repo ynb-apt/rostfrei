@@ -796,7 +796,7 @@ const handlers = {
   ...adminMock,
   ...messageMock.handlers,
   ...accountMock.handlers,
-  bootstrap: () => ({ platform: params.get('platform') || 'linux', version: L('0.9.0-vorschau', '0.9.0-preview'), loggedIn, status, settings, snapshot: loggedIn ? snapshot() : null }),
+  bootstrap: () => ({ platform: params.get('platform') || 'linux', version: L('1.0.0-vorschau', '1.0.0-preview'), loggedIn, status, settings, snapshot: loggedIn ? snapshot() : null }),
   login_token: ({ token }) => {
     const value = String(token || '').trim();
     if (value.length < 50 || value.length > 200) return fail(t('core.auth.badLength'));
