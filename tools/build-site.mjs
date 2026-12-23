@@ -17,7 +17,12 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const out = path.resolve(process.argv[2] || path.join(root, '_site'));
 const SITE_URL = 'https://ynb-apt.github.io/rostfrei/';
 const REPO = 'https://github.com/ynb-apt/rostfrei';
-const THEMES = ['dark', 'light', 'amoled', 'forest', 'midnight', 'fjord', 'lavender', 'sepia'];
+// Themes with a screenshot; their names and the total number come from the app
+const PICKS = [
+  'dark', 'light', 'amoled', 'forest', 'midnight', 'fjord', 'lavender', 'sepia',
+  'mocha', 'latte', 'dracula', 'nord', 'gruvbox', 'tokyo-night', 'rose-pine', 'everforest',
+];
+const { THEMES } = await import(`data:text/javascript,${encodeURIComponent(fs.readFileSync(path.join(root, 'ui/js/themes.js'), 'utf8'))}`);
 
 const readJson = (file) => JSON.parse(fs.readFileSync(path.join(root, file), 'utf8'));
 const exists = (file) => fs.existsSync(path.join(root, file));
@@ -59,6 +64,11 @@ const ICONS = {
   layers: svg('<path d="m12 3 9 4.5-9 4.5-9-4.5z"/><path d="m3 12 9 4.5 9-4.5"/><path d="m3 16.5 9 4.5 9-4.5"/>'),
   key: svg('<circle cx="8" cy="15" r="4"/><path d="m10.8 12.2 8.7-8.7M16.5 6.5 19 9M14 9l2 2"/>'),
   info: svg('<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>'),
+  translate: svg('<path d="M3.5 6h10M8.5 3.5V6M11.5 6c-.9 4-3.6 7-7.5 8.6M6 9.2c1.2 2.2 3 3.9 5.4 4.9M12 20.5l4.3-10.5 4.3 10.5M13.5 17h5.6"/>'),
+  clock: svg('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'),
+  sparkle: svg('<path d="M10 4.5 11.9 9.6 17 11.5l-5.1 1.9L10 18.5l-1.9-5.1L3 11.5l5.1-1.9zM18 3.5v4M16 5.5h4M18.5 16v4M16.5 18h4"/>'),
+  star: svg('<path d="M12 3.8l2.5 5.2 5.7.8-4.1 4 1 5.7L12 16.8l-5.1 2.7 1-5.7-4.1-4 5.7-.8z"/>'),
+  share: svg('<circle cx="17.5" cy="5.5" r="2.7"/><circle cx="6.5" cy="12" r="2.7"/><circle cx="17.5" cy="18.5" r="2.7"/><path d="m8.9 10.6 6.2-3.7M8.9 13.4l6.2 3.7"/>'),
   github: '<svg viewBox="0 0 16 16" width="24" height="24" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>',
 };
 
@@ -80,7 +90,7 @@ function page({ code, name }) {
   const link = (lang, attrs = '') => `<a href="${href(lang.code)}" hreflang="${lang.code}" lang="${lang.code}" data-lang="${lang.code}"${lang.code === code ? ' aria-current="page"' : ''}${attrs}>${esc(lang.name)}</a>`;
   const shot = exists(`site/img/desktop-${code}.webp`) ? code : 'en';
   const themeShot = exists(`site/img/theme-dark-${code}.webp`) ? code : 'en';
-  const themeName = (id) => app[`theme.${id}`] || appEnglish[`theme.${id}`];
+  const themeName = (id) => THEMES.find((d) => d.id === id).name || app[`theme.${id}`] || appEnglish[`theme.${id}`];
   const themeAlt = (id) => esc(text('shot.theme', { theme: themeName(id) }));
 
   const special = {
@@ -102,11 +112,11 @@ function page({ code, name }) {
     demo: `${rootPath}demo/?lang=${encodeURIComponent(code)}`,
     repo: REPO,
     buildlink: code === 'de' ? `${REPO}/blob/main/README.de.md#bauen` : `${REPO}#building`,
-    themepicks: THEMES.map((id, i) => `<button type="button" role="radio" aria-checked="${i === 0}" tabindex="${i === 0 ? 0 : -1}" data-src="${rootPath}img/theme-${id}-${themeShot}.webp" data-alt="${themeAlt(id)}"><span class="sw sw-${id}"></span>${esc(themeName(id))}</button>`).join(''),
-    themeimg: `<img src="${rootPath}img/theme-${THEMES[0]}-${themeShot}.webp" width="1100" height="690" alt="${themeAlt(THEMES[0])}" loading="lazy">`,
+    themepicks: PICKS.map((id, i) => `<button type="button" role="radio" aria-checked="${i === 0}" tabindex="${i === 0 ? 0 : -1}" data-src="${rootPath}img/theme-${id}-${themeShot}.webp" data-alt="${themeAlt(id)}"><span class="sw sw-${id}"></span>${esc(themeName(id))}</button>`).join(''),
+    themeimg: `<img src="${rootPath}img/theme-${PICKS[0]}-${themeShot}.webp" width="1100" height="690" alt="${themeAlt(PICKS[0])}" loading="lazy">`,
   };
   return template.replace(/\{\{(@?)([\w.:-]+)\}\}/g, (match, at, key) => {
-    if (!at) return esc(text(key));
+    if (!at) return esc(text(key, { themes: THEMES.length }));
     if (key.startsWith('icon:')) {
       const icon = ICONS[key.slice(5)];
       if (!icon) problems.push(`site/index.html: unknown icon “${key.slice(5)}”`);

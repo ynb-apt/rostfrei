@@ -1,7 +1,7 @@
 // Profilkarte: Klick auf Name, Avatar oder Erwähnung. Zeigt sofort, was bekannt ist,
 // und lädt Banner, Bio, Rollen, Konten und Gemeinsames über den Rust-Kern nach.
 
-import { h, avatarEl, badgeUrl, userAvatarUrl, bannerUrl, guildIconUrl, colorHex, formatDate, settingsRef, snowflakeDate } from '../util.js';
+import { h, avatarEl, badgeUrl, userAvatarUrl, bannerUrl, guildIconUrl, colorHex, roleText, formatDate, settingsRef, snowflakeDate } from '../util.js';
 import { icon } from '../icons.js';
 import { menu, popover, toast } from './overlay.js';
 import { renderMarkdown } from '../markdown.js';
@@ -195,7 +195,7 @@ export function openProfile({ user, guildId = null, anchor = null, onOpenDm, onM
         (p.badges || []).length && settingsRef.loadMedia !== false
           ? h('div.pf-badges', null, p.badges.map((b) => h('img', { src: badgeUrl(b.icon), alt: b.description, title: b.description, loading: 'lazy' }))) : null),
       h('div.pf-body', null,
-        h('h3.pf-name', { text: name, style: color ? { color: colorHex(color) } : null }),
+        h('h3.pf-name', { text: name, style: color ? { color: roleText(color) } : null }),
         h('div.pf-user', null,
           p.username ? h('span', { text: p.username }) : null,
           p.bot ? h('span.tag', { text: t('messages.tagBot') }) : null,

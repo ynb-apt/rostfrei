@@ -55,8 +55,8 @@ Android: Wie du prüfst, ob eine APK echt ist, steht in der
   andere Person benachrichtigt wird, mit `@silent` sendest du lautlos, Link-Vorschauen lassen sich
   entfernen; zu langen Text kannst du als Datei senden
 - **Sprachnachrichten**: aufnehmen, erst anhören, dann senden – und auf Wunsch schneller abspielen
-- **Dateien anhängen** per Knopf, Einfügen (Strg+V) oder Drag & Drop: je bis 10 MB oder so viel, wie
-  dein Konto oder der Server erlaubt (bis 500 MB). Als **Spoiler** markieren und Bildern eine
+- **Dateien anhängen** per Knopf, Einfügen (Strg+V) oder Drag & Drop: je bis 20 MB oder so viel, wie
+  dein Konto oder der Server erlaubt (bis 1 GB). Als **Spoiler** markieren und Bildern eine
   **Beschreibung** (Alt-Text) geben
 - **Bilder, Videos und Musik** direkt in Rostfrei: Betrachter mit Zoom, Player mit wählbarer
   Geschwindigkeit, Dateien in den Downloads **speichern**
@@ -68,12 +68,30 @@ Android: Wie du prüfst, ob eine APK echt ist, steht in der
 - **Suche** in einem Kanal, einer Unterhaltung oder dem ganzen Server – mit Filtern für Personen,
   Kanal, Datum und Inhalt – und direkt zum Treffer springen
 - **Posteingang**: alle Erwähnungen, alle ungelesenen Kanäle und die Nachrichten, die du dir
-  **gemerkt** hast
+  **gemerkt** hast, auf Wunsch mit Erinnerung
 - **Threads und Foren**: öffnen, folgen, starten, bearbeiten und schließen; Forenbeiträge mit Tags,
   Suche und Sortierung; **Ankündigungskanälen folgen** und eigene Ankündigungen veröffentlichen
 - **Apps und Bots**: Slash-Befehle mit Vorschlägen der App, Knöpfe, Auswahlmenüs, Formulare,
   Nachrichtenbefehle und Antworten, die nur du siehst
 - **Vorschläge beim Tippen** für `@` Mitglieder, `#` Kanäle, `:` Emojis und `/` Befehle
+- **Entwürfe**: Angefangene Nachrichten bleiben in jedem Kanal stehen, auch nach einem Neustart
+
+### Eigene Extras
+
+- **Übersetzen**, ohne dass der Text dein Gerät verlässt: 58 Sprachen, mit den Modellen aus Firefox. Das
+  Sprachpaket (je nach Sprache 14 bis 37 MB) lädt Rostfrei einmal, nachdem du zugestimmt hast
+- **Erinnern**: „in einer Stunde“, „morgen“ oder wann du willst – an jede Nachricht und auch ohne Nitro.
+  Auf dem Handy klappt das sogar, wenn Rostfrei geschlossen ist; am Rechner meldet es Verpasstes beim
+  nächsten Start
+- **Fotos und Videos säubern**: Vor dem Senden entfernt Rostfrei Standort, Zeitpunkt und Kameradaten. Bild
+  und Ton bleiben unverändert
+- **Links säubern**: Beim Senden und Öffnen fällt weg, was nur verrät, wer einen Link geteilt hat, etwa
+  `?si=…` bei YouTube
+- **Favoriten**: Wichtige Kanäle und Unterhaltungen stehen ganz oben
+- Unter Android: Bilder, Dateien und Links aus anderen Apps **in einen Chat teilen** und eine **App-Sperre**
+  mit Fingerabdruck, Gesicht oder PIN
+
+Säubern lässt sich in den Einstellungen abschalten, die App-Sperre dort einschalten.
 
 ### Anrufe
 
@@ -111,7 +129,8 @@ Anrufe brauchen eine direkte Verbindung und gehen deshalb nicht über
 - **Profile** mit Info, Rollen, verknüpften Konten, gemeinsamen Freunden und Servern – und einer
   privaten **Notiz**
 - **Mitgliederliste** nach Rollen und Online-Status
-- **Dein Status** mit **Status-Text**, der sich auf Wunsch nach einer Weile von selbst löscht
+- **Dein Status** mit **Status-Text**, der sich auf Wunsch nach einer Weile von selbst löscht; nach zehn
+  Minuten ohne Eingabe automatisch „Abwesend“ (abschaltbar)
 - Nachrichten, Profile, Server und Events an Discord **melden**
 
 ### Einen Server verwalten
@@ -149,8 +168,9 @@ Mit den passenden Rechten geht alles Wichtige ohne die offizielle App:
   als ungelesen markieren
 - **Tor und Proxys**: den gesamten Verkehr deines Kontos über Tor oder einen anderen Proxy leiten – siehe
   [Tor und Proxys](#tor-und-proxys)
-- **Anpassbar**: neun Designs oder eigene Farben, Farbverlauf oder eigenes Hintergrundbild, Schriftart
-  (auch aus Datei), acht App-Icons oder ein eigenes, eigenes CSS – siehe [Anpassen](#anpassen)
+- **Anpassbar**: 28 Designs, darunter Catppuccin, Dracula, Nord, Gruvbox und Tokyo Night, Hell und Dunkel
+  passend zum System, eigene Designs zum Teilen als Datei, Farbverlauf oder eigenes Hintergrundbild,
+  Schriftart (auch aus Datei), acht App-Icons oder ein eigenes, eigenes CSS – siehe [Anpassen](#anpassen)
 - **17 Sprachen** – siehe [Sprachen](#sprachen)
 - **Handy-Ansicht** mit Zurück-Geste; Kontextmenü per langem Drücken
 - **Anmeldung** über die echte Discord-Loginseite in einem abgeschotteten Fenster (Captcha, Zwei-Faktor
@@ -202,17 +222,25 @@ Programmierkenntnisse brauchst du dafür nicht.
   eigenen Servern laden (`cdn.discordapp.com`, `*.discordapp.net`). Bilder aus Link-Vorschauen
   kommen über Discords Proxy, nie direkt von fremden Seiten. Mit Tor oder Proxy lädt Rostfrei Bilder
   und Videos selbst (ebenfalls nur von diesen Servern), und die Oberfläche erreicht keinen Server
-  mehr direkt. Es gibt drei Ausnahmen:
+  mehr direkt. Es gibt vier Ausnahmen:
   - **Sehr große Dateien** nimmt Discord über einen Google-Speicherserver an. Rostfrei nutzt ihn nur,
     wenn `discord.com` eine Datei nicht direkt annimmt, und schickt dorthin weder Token noch Namen.
   - `api.github.com`, nur wenn du Rostfrei **nach neuen Versionen sehen** lässt (standardmäßig aus).
+  - `github.com` und GitHubs Dateiserver, nur wenn du dem Download eines **Sprachpakets** zum Übersetzen
+    zustimmst. GitHub sieht dann deine IP-Adresse und das Sprachpaket, aber weder Text noch Konto.
+    Mit Tor oder Proxy läuft auch dieser Download darüber.
   - `check.torproject.org`, nur wenn du „Verbindung prüfen“ antippst.
 - **Anrufe** gehen direkt zu Discords Sprachservern, nie zu den anderen Teilnehmern – die sehen deine
   IP-Adresse nicht. Tonverarbeitung und die Vorschau von Kamera und Mikrofon bleiben auf deinem Gerät.
 - **Medien abschaltbar**: Mit „Medien automatisch laden: aus“ werden Bilder erst nach Antippen
   geladen; Avatare ohne Bild zeichnet Rostfrei lokal.
+- **Fotos, Videos und Links** säubert Rostfrei vor dem Senden auf deinem Gerät (siehe
+  [Eigene Extras](#eigene-extras)). Dateien, die es nicht lesen kann, schickt es unverändert.
 - **Links** öffnen im System-Browser; bei verschleierten Links (`[Text](Ziel)`) fragt
   Rostfrei vorher nach.
+- **Übersetzen** rechnet auf deinem Gerät und nur, wenn du es bei einer Nachricht auswählst.
+- **Entwürfe** und – wenn Discord sie ohne Nitro nicht annimmt – **gemerkte Nachrichten** speichert
+  Rostfrei nur auf diesem Gerät. Beim Abmelden löscht es sie.
 - **Unsichtbar-Modus** und „Tippen anzeigen“ sind einstellbar.
 - **Token**: Er wird nur lokal gespeichert – unter Linux in
   `~/.local/share/dev.rostfrei.client/session.json` (weitere Konten: `accounts.json`; Dateirechte
@@ -335,16 +363,17 @@ Alles findest du unter **Einstellungen** (Regler-Symbol unten links). Änderunge
 und bleiben nur auf deinem Gerät.
 
 <p align="center">
-  <img src="site/img/theme-forest-de.webp" alt="Rostfrei mit dem Design „Wald“ und Farbverlauf" width="640">
+  <img src="site/img/theme-mocha-de.webp" alt="Rostfrei mit dem Design „Catppuccin Mocha“" width="640">
 </p>
 
 | Bereich | Möglichkeiten |
 |---|---|
-| **Design** | Rost, Hell, AMOLED, Wald, Mitternacht, Fjord, Lavendel, Sepia – oder „Eigenes“ aus Grund- und Textfarbe; dazu eine Akzentfarbe |
+| **Design** | Rost, Hell, AMOLED, Wald, Mitternacht, Fjord, Lavendel, Sepia und die bekannten Farbwelten Catppuccin, Dracula, Nord, Gruvbox, Tokyo Night, Rosé Pine, Everforest, Solarized und One Dark/Light; ein festes Design oder ein helles und ein dunkles, die zusammen mit deinem System wechseln; dazu eine Akzentfarbe |
+| **Meine Designs** | eigene aus Grund- und Textfarbe erstellen, als Datei speichern oder kopieren, die von anderen importieren ([so geht’s](docs/anpassen.md#eigene-designs)) |
 | **Hintergrund** | einfarbig, Farbverlauf (aus Design und Akzentfarbe) oder ein eigenes Bild; Aufhellen, Abdunkeln, Weichzeichnen und Deckkraft der Flächen einstellbar |
 | **Schrift** | System, Serifen, Monospace, gut lesbar, abgerundet, eine installierte Schrift (Name eintippen) oder eine Schriftdatei (TTF, OTF, WOFF, WOFF2); Größe, Kompaktmodus, Avatar-Form |
 | **App-Icon** | Rost, Wald, Ozean, Lavendel, Kirsche, Gold, Nacht, Hell; am PC auch ein eigenes Bild |
-| **CSS** | eigenes CSS für alles Weitere ([Variablen und Beispiele](docs/anpassen.md)); „Design kopieren/einfügen“ teilt die Einstellungen als Text |
+| **CSS** | eigenes CSS für alles Weitere ([Variablen und Beispiele](docs/anpassen.md#eigenes-css)) |
 | **Sprache** | 17 Sprachen oder automatisch (folgt dem System) |
 
 Hintergrundbild und Schriftdatei bleiben lokal gespeichert und werden nie hochgeladen. Wegen der
@@ -423,20 +452,33 @@ assets                 Quell-Icon
 tools/icon-variants.py App-Icon-Varianten (SVG, PNG, Android)
 tools/i18n-check.mjs   Prüft die Übersetzungen
 tools/gen-emoji.mjs    Erzeugt die Emoji-Liste aus Unicodes emoji-test.txt
+tools/translation-packs.mjs  Stellt die Sprachpakete zum Übersetzen zusammen
 tools/h264             H.264-Decoder für das AppImage (GStreamer-Plugin um OpenH264)
-ui/licenses            Lizenzen enthaltener Daten Dritter
+tools/licenses.mjs     Erzeugt die Liste aller Bausteine mit Urhebern und Lizenzen
+tools/appimage-notices.mjs  Legt dem AppImage die Hinweise zu den enthaltenen Ubuntu-Bibliotheken bei
+ui/licenses            Die erzeugte Liste
 ```
 
-Tests: `cargo test --workspace` und `node tools/i18n-check.mjs`
+Tests: `cargo test --workspace`, `node --test tools/clean.test.mjs`, `node tools/i18n-check.mjs` und
+`node tools/licenses.mjs check`
 
 ## Lizenz
 
 [GPL-3.0-or-later](LICENSE): Du darfst Rostfrei nutzen, verändern und weitergeben – veränderte
 Fassungen müssen ebenfalls unter der GPL quelloffen bleiben.
 
-Die Emoji-Liste (`ui/js/emoji-data.js`) ist aus der Datei `emoji-test.txt` des Unicode
-Consortium erzeugt und steht unter der
-[Unicode License V3](ui/licenses/UNICODE-LICENSE-V3.txt).
+Rostfrei baut auf der Arbeit vieler Menschen auf. [Diese Liste](ui/licenses/THIRD-PARTY.txt) nennt jeden
+Baustein mit Urhebern und Lizenztext. Auch die App zeigt sie, sogar ohne Internet: **Einstellungen →
+App → Bausteine und Lizenzen**. Neben mehreren Hundert Rust-Crates umfasst sie die Emoji-Liste des
+Unicode Consortium (Unicode License V3), die Landesflaggen aus Twemoji unter Windows (CC-BY 4.0), die
+veröffentlichten Farben bekannter Farbwelten (MIT), OpenH264 von Cisco im AppImage (BSD-2-Clause)
+und die [Sprachmodelle von Firefox](https://github.com/mozilla/translations) zum Übersetzen (MPL-2.0).
+Die Modelle liegen unverändert in einem
+[eigenen Release](https://github.com/ynb-apt/rostfrei/releases/tag/translations-1).
 
-Das AppImage enthält außerdem OpenH264 von Cisco
-([BSD-2-Clause](tools/h264/LICENSE-OpenH264)).
+Das AppImage bringt Bibliotheken aus Ubuntu mit. Deren Hinweise liegen darin unter `usr/share/doc`, und
+`usr/share/doc/rostfrei/SOURCES.txt` nennt zu jeder die Adresse ihres Quellcodes;
+`--appimage-extract` packt alles aus.
+
+Nach einer Änderung an `Cargo.lock` erzeugt `node tools/licenses.mjs` die Liste neu. Was kein Crate
+ist, steht in [`tools/licenses/components.txt`](tools/licenses/components.txt).

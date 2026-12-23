@@ -19,7 +19,9 @@ use crate::i18n::{tr, trf};
 use crate::{testserver, Error, Result};
 
 /// Alle Dateien einer Nachricht zusammen; was ein Konto wirklich darf, prüft Discord.
-pub const MAX_UPLOAD_BYTES: usize = 500 * 1024 * 1024;
+pub const MAX_UPLOAD_BYTES: usize = 1024 * 1024 * 1024;
+/// Bis hierher passt alles in eine Anfrage an discord.com, Größeres geht gleich an den Upload-Server.
+const DIRECT_MAX: usize = 25 * 1024 * 1024;
 
 /// Meldung, wenn die Dateien zusammen [`MAX_UPLOAD_BYTES`] überschreiten.
 pub fn upload_too_large() -> String {
@@ -30,6 +32,11 @@ pub fn upload_too_large() -> String {
 pub const MEDIA_CHUNK: u64 = 4 * 1024 * 1024;
 /// Größte Datei, die das Medien-Protokoll am Stück lädt (Bilder).
 pub const MEDIA_MAX: u64 = 32 * 1024 * 1024;
+/// Sprachpakete zum Übersetzen: eine eigene Vorabversion neben den Rostfrei-Versionen
+/// (siehe tools/translation-packs.mjs).
+const LANGUAGE_PACKS: &str = "https://github.com/ynb-apt/rostfrei/releases/download/translations-1";
+/// Kommt bei einem Sprachpaket so lange nichts, ist die Verbindung tot.
+const STALLED: Duration = Duration::from_secs(60);
 /// Höchstlänge einer Bildbeschreibung.
 pub const ALT_TEXT_MAX: usize = 1024;
 /// So viel geht je Schritt hinaus; danach meldet sich die Fortschrittsanzeige.
@@ -219,8 +226,8 @@ pub fn media_url(url: &str) -> Option<reqwest::Url> {
 impl Http {
     /// JSON und Dateien schicken; `progress` erfährt die gesendeten Bytes.
     ///
-    /// Zuerst alles in einer Anfrage an discord.com. Lehnt Discord das ab (große
-    /// Dateien), geht es wie im offiziellen Client über Discords Upload-Server.
+    /// Kleines geht in einer Anfrage an discord.com. Lehnt Discord das ab oder sind
+    /// die Dateien groß, geht es wie im offiziellen Client über Discords Upload-Server.
     pub(super) async fn upload(
         &self,
         channel_id: &str,
@@ -229,27 +236,29 @@ impl Http {
         files: &[UploadFile],
         progress: Option<&Progress>,
     ) -> Result<Value> {
-        let direct = self.multipart(path, &payload, files, progress).await;
-        match direct {
-            Err(e) if needs_slots(&e) => {
-                log::info!("Direkter Upload abgelehnt ({e}), weiter über den Upload-Server");
-                match self.send_to_slots(channel_id, files, progress).await {
-                    Ok(names) => {
-                        let mut payload = payload;
-                        for (i, name) in names.into_iter().enumerate() {
-                            // Beiträge im Forum tragen ihre Anhänge in `message`
-                            let list = if payload["message"].is_object() { &mut payload["message"]["attachments"] } else { &mut payload["attachments"] };
-                            list[i]["uploaded_filename"] = json!(name);
-                        }
-                        self.request(Method::POST, path, Body::Json(&payload)).await
-                    }
-                    // Der erste Grund sagt mehr („Datei zu groß“)
-                    Err(Error::Api { .. }) => Err(e),
-                    Err(other) => Err(other),
+        let mut refused = None;
+        if files.iter().map(|f| f.data.len()).sum::<usize>() <= DIRECT_MAX {
+            match self.multipart(path, &payload, files, progress).await {
+                Err(e) if needs_slots(&e) => {
+                    log::info!("Direkter Upload abgelehnt ({e}), weiter über den Upload-Server");
+                    refused = Some(e);
                 }
+                other => return other,
             }
-            other => other,
         }
+        let names = match self.send_to_slots(channel_id, files, progress).await {
+            Ok(names) => names,
+            // Der erste Grund sagt mehr („Datei zu groß“)
+            Err(e @ Error::Api { .. }) => return Err(refused.unwrap_or(e)),
+            Err(e) => return Err(e),
+        };
+        let mut payload = payload;
+        for (i, name) in names.into_iter().enumerate() {
+            // Beiträge im Forum tragen ihre Anhänge in `message`
+            let list = if payload["message"].is_object() { &mut payload["message"]["attachments"] } else { &mut payload["attachments"] };
+            list[i]["uploaded_filename"] = json!(name);
+        }
+        self.request(Method::POST, path, Body::Json(&payload)).await
     }
 
     pub(super) async fn multipart(&self, path: &str, payload: &Value, files: &[UploadFile], progress: Option<&Progress>) -> Result<Value> {
@@ -339,6 +348,34 @@ impl Http {
             sink(&chunk, total)?;
         }
         Ok(mime)
+    }
+
+    /// Lädt ein Sprachpaket zum Übersetzen – ohne Token und ohne Kennung des Discord-Clients,
+    /// aber über denselben Proxy. `name` wie `de-en`.
+    pub async fn language_pack(&self, name: &str, mut sink: impl FnMut(&[u8]) -> Result<()>) -> Result<()> {
+        if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphabetic() || b == b'-') {
+            return Err(Error::Invalid(tr("core.error.badInput")));
+        }
+        let folder = match testserver::addresses() {
+            Some((rest, _)) => format!("{rest}/translations"),
+            None => LANGUAGE_PACKS.to_string(),
+        };
+        let request = self
+            .client()
+            .get(format!("{folder}/{name}.zst"))
+            .timeout(Duration::from_secs(6 * 3600))
+            .header(USER_AGENT, "Rostfrei")
+            .header(ACCEPT, "*/*")
+            .header(ACCEPT_ENCODING, "identity");
+        let stalled = |_| Error::Other(tr("core.translate.stalled"));
+        let mut resp = tokio::time::timeout(STALLED, request.send()).await.map_err(stalled)?.map_err(|e| self.network_error(e))?;
+        if !resp.status().is_success() {
+            return Err(Error::Other(trf("core.translate.unavailable", &[("status", &resp.status().as_u16())])));
+        }
+        while let Some(chunk) = tokio::time::timeout(STALLED, resp.chunk()).await.map_err(stalled)?.map_err(|e| self.network_error(e))? {
+            sink(&chunk)?;
+        }
+        Ok(())
     }
 
     fn media_request(&self, url: &str, timeout: Duration) -> Result<reqwest::RequestBuilder> {

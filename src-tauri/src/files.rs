@@ -3,17 +3,20 @@
 use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{self, Write};
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use base64::Engine as _;
+use bytes::Bytes;
+use memmap2::Mmap;
 use rostfrei_core::http::{upload_too_large, Progress, MAX_UPLOAD_BYTES};
 use rostfrei_core::i18n::{tr, trf};
 use rostfrei_core::{Error, UploadFile};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 use tokio::sync::Notify;
 
 use crate::events::emit;
@@ -25,11 +28,57 @@ type CmdResult<T> = Result<T, String>;
 pub const CANCELLED: &str = "cancelled";
 /// Größte Datei, die für die Wiedergabe als Ganzes geladen wird.
 const PLAY_MAX: usize = 100 * 1024 * 1024;
+/// Größter Text, den die Oberfläche als Datei speichern darf.
+const TEXT_MAX: usize = 1024 * 1024;
+/// Größere Dateien warten auf der Festplatte statt im Arbeitsspeicher aufs Senden.
+const MEMORY_MAX: usize = 32 * 1024 * 1024;
+
+/// Eine Datei, die Stück für Stück von der Oberfläche kommt.
+enum Staged {
+    Memory(Vec<u8>),
+    /// Namenlose temporäre Datei; sie verschwindet mit dem letzten Zugriff von selbst
+    Disk(File, usize),
+}
+
+impl Staged {
+    fn len(&self) -> usize {
+        match self {
+            Staged::Memory(data) => data.len(),
+            Staged::Disk(_, len) => *len,
+        }
+    }
+
+    fn append(&mut self, part: &[u8], dir: &Path) -> io::Result<()> {
+        if let Staged::Memory(data) = self {
+            if data.len() + part.len() <= MEMORY_MAX {
+                data.extend_from_slice(part);
+                return Ok(());
+            }
+            fs::create_dir_all(dir)?;
+            let mut file = tempfile::tempfile_in(dir)?;
+            file.write_all(data)?;
+            *self = Staged::Disk(file, data.len());
+        }
+        if let Staged::Disk(file, len) = self {
+            file.write_all(part)?;
+            *len += part.len();
+        }
+        Ok(())
+    }
+
+    fn into_bytes(self) -> io::Result<Bytes> {
+        Ok(match self {
+            Staged::Memory(data) => data.into(),
+            // SAFETY: Die Datei hat keinen Namen, niemand sonst kann sie ändern oder kürzen.
+            Staged::Disk(file, _) => Bytes::from_owner(unsafe { Mmap::map(&file) }?),
+        })
+    }
+}
 
 #[derive(Default)]
 pub struct Files {
     /// Dateien der Oberfläche, die noch aufs Senden warten
-    staged: Mutex<HashMap<String, Vec<u8>>>,
+    staged: Mutex<HashMap<String, Staged>>,
     /// Laufende Übertragungen: Kennung → Abbruchsignal
     running: Mutex<HashMap<String, Arc<Notify>>>,
     /// Hier gespeicherte Dateien; nur sie lassen sich zeigen
@@ -43,6 +92,14 @@ impl Files {
         for signal in lock(&self.running).drain().map(|(_, s)| s) {
             signal.notify_one();
         }
+    }
+
+    /// Merkt sich eine gespeicherte Datei für `show_download`.
+    fn remember(&self, saved: &Saved) {
+        let mut list = lock(&self.saved);
+        list.push(saved.path.clone());
+        let old = list.len().saturating_sub(200);
+        list.drain(..old);
     }
 
     /// Führt `work` aus, bis es fertig ist oder jemand `id` abbricht.
@@ -82,27 +139,28 @@ fn decode(data: &str) -> Option<Vec<u8>> {
 }
 
 /// Nimmt eine Datei in Stücken an; ohne `id` beginnt eine neue.
-#[tauri::command]
-pub fn stage_chunk(files: State<'_, Files>, id: Option<String>, data: String) -> CmdResult<String> {
+#[tauri::command(async)]
+pub fn stage_chunk(app: AppHandle, files: State<'_, Files>, id: Option<String>, data: String) -> CmdResult<String> {
     let part = decode(&data).ok_or_else(|| tr("core.error.badInput"))?;
     let mut staged = lock(&files.staged);
-    if staged.values().map(Vec::len).sum::<usize>() + part.len() > MAX_UPLOAD_BYTES {
+    if staged.values().map(Staged::len).sum::<usize>() + part.len() > MAX_UPLOAD_BYTES {
         if let Some(id) = &id {
             staged.remove(id);
         }
         return Err(upload_too_large());
     }
-    match id {
-        Some(id) => {
-            staged.get_mut(&id).ok_or_else(|| tr("core.error.badInput"))?.extend_from_slice(&part);
-            Ok(id)
-        }
-        None => {
-            let id = format!("{:016x}", fastrand::u64(..));
-            staged.insert(id.clone(), part);
-            Ok(id)
-        }
+    let Some(id) = id else {
+        let id = format!("{:016x}", fastrand::u64(..));
+        staged.insert(id.clone(), Staged::Memory(part));
+        return Ok(id);
+    };
+    let file = staged.get_mut(&id).ok_or_else(|| tr("core.error.badInput"))?;
+    let dir = app.path().app_cache_dir().map_err(|e| e.to_string())?;
+    if let Err(e) = file.append(&part, &dir) {
+        staged.remove(&id);
+        return Err(e.to_string());
     }
+    Ok(id)
 }
 
 /// Dateien der Oberfläche für den Upload vorbereiten.
@@ -110,8 +168,8 @@ pub fn take(files: &Files, args: Vec<FileArg>) -> CmdResult<Vec<UploadFile>> {
     args.into_iter()
         .map(|f| {
             let data = match (&f.upload, &f.data) {
-                (Some(id), _) => lock(&files.staged).remove(id),
-                (None, Some(data)) => decode(data),
+                (Some(id), _) => lock(&files.staged).remove(id).and_then(|staged| staged.into_bytes().ok()),
+                (None, Some(data)) => decode(data).map(Bytes::from),
                 (None, None) => None,
             };
             let data = data.ok_or_else(|| trf("core.error.fileRead", &[("name", &f.name)]))?;
@@ -119,7 +177,7 @@ pub fn take(files: &Files, args: Vec<FileArg>) -> CmdResult<Vec<UploadFile>> {
             Ok(UploadFile {
                 name: if name.is_empty() { "datei".into() } else { name },
                 mime: f.mime,
-                data: data.into(),
+                data,
                 description: f.description,
                 spoiler: f.spoiler,
             })
@@ -128,17 +186,17 @@ pub fn take(files: &Files, args: Vec<FileArg>) -> CmdResult<Vec<UploadFile>> {
 }
 
 /// Lässt höchstens alle 120 ms eine Meldung durch, das Ende immer.
-struct Throttle {
+pub struct Throttle {
     start: Instant,
     last: AtomicU64,
 }
 
 impl Throttle {
-    fn new() -> Self {
+    pub fn new() -> Self {
         Self { start: Instant::now(), last: AtomicU64::new(0) }
     }
 
-    fn pass(&self, done: bool) -> bool {
+    pub fn pass(&self, done: bool) -> bool {
         let now = self.start.elapsed().as_millis() as u64 + 120;
         if !done && now < self.last.load(Ordering::Relaxed) + 120 {
             return false;
@@ -208,10 +266,20 @@ pub async fn download(
         }
     };
     let saved = files.cancellable(&id, work).await?;
-    let mut list = lock(&files.saved);
-    list.push(saved.path.clone());
-    let old = list.len().saturating_sub(200);
-    list.drain(..old);
+    files.remember(&saved);
+    Ok(saved)
+}
+
+/// Speichert einen Text aus der Oberfläche (ein Design) im Ordner „Downloads“.
+#[tauri::command]
+pub async fn save_text(app: AppHandle, files: State<'_, Files>, name: String, text: String) -> CmdResult<Saved> {
+    if text.len() > TEXT_MAX {
+        return Err(tr("core.error.badInput"));
+    }
+    let mut target = target::open(&app, &safe_name(&name)).await?;
+    target.file().write_all(text.as_bytes()).map_err(|e| trf("core.error.saveFile", &[("detail", &e)]))?;
+    let saved = target.finish().await?;
+    files.remember(&saved);
     Ok(saved)
 }
 
@@ -434,6 +502,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn big_files_move_to_disk() {
+        let dir = std::env::temp_dir();
+        let mut small = Staged::Memory(vec![1; 10]);
+        small.append(&[2; 5], &dir).unwrap();
+        assert!(matches!(&small, Staged::Memory(d) if d.len() == 15));
+        let mut big = Staged::Memory(vec![1; MEMORY_MAX - 1]);
+        big.append(&[2; 3], &dir).unwrap();
+        big.append(&[3; 2], &dir).unwrap();
+        assert!(matches!(big, Staged::Disk(_, len) if len == MEMORY_MAX + 4));
+        let data = big.into_bytes().unwrap();
+        assert_eq!((data.len(), data[MEMORY_MAX - 2], &data[MEMORY_MAX - 1..]), (MEMORY_MAX + 4, 1, &[2, 2, 2, 3, 3][..]));
+    }
+
+    #[test]
     fn names_are_harmless() {
         for (raw, clean) in [
             ("bild.png", "bild.png"),
@@ -507,7 +589,7 @@ mod tests {
     #[test]
     fn staged_files_are_taken_once() {
         let files = Files::default();
-        lock(&files.staged).insert("x".into(), vec![1, 2, 3]);
+        lock(&files.staged).insert("x".into(), Staged::Memory(vec![1, 2, 3]));
         let arg = |v: serde_json::Value| serde_json::from_value::<FileArg>(v).unwrap();
         let args = || vec![arg(json!({"name": "a/b.bin", "mime": "", "upload": "x"})), arg(json!({"name": "", "mime": "", "data": "AQI="}))];
         let got = take(&files, args()).unwrap();

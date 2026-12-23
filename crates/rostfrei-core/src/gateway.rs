@@ -171,11 +171,12 @@ impl GatewayHandle {
         }));
     }
 
-    /// Präsenz ändern: Status und Aktivitäten (z. B. der Status-Text als Typ 4).
-    pub fn set_presence(&self, status: &str, activities: Value) {
+    /// Präsenz ändern: Status und Aktivitäten (z. B. der Status-Text als Typ 4). `since`:
+    /// seit wann abwesend (ms, sonst 0). Mit `afk` schickt Discord Mitteilungen auch ans Handy.
+    pub fn set_presence(&self, status: &str, activities: Value, since: u64, afk: bool) {
         self.send(json!({
             "op": 3,
-            "d": { "status": status, "since": 0, "activities": activities, "afk": false }
+            "d": { "status": status, "since": since, "activities": activities, "afk": afk }
         }));
     }
 }

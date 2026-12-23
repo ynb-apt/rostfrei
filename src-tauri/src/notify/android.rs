@@ -129,6 +129,15 @@ impl Board {
         self.run("Schließen", |env, class| env.call_static_method(class, "closeAll", "()V", &[]).map(|_| ()));
     }
 
+    /// Alle Erinnerungen (`[{key, at, title, text}]`); melden soll sie Androids Wecker.
+    pub fn reminders(&self, list: &str) {
+        self.run("Erinnerungen", |env, class| {
+            let list = env.new_string(list)?;
+            let name = env.new_string(tr("core.saved.channel"))?;
+            env.call_static_method(class, "remind", "(Ljava/lang/String;Ljava/lang/String;)V", &[(&list).into(), (&name).into()]).map(|_| ())
+        });
+    }
+
     fn run(&self, what: &str, f: impl FnOnce(&mut JNIEnv, &JClass) -> jni::errors::Result<()>) {
         if let Some(Err(e)) = self.kotlin.as_ref().map(|k| k.call(f)) {
             log::warn!("Mitteilungen, {what}: {e}");

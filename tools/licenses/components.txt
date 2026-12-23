@@ -1,0 +1,435 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: Rostfrei
+Upstream-Contact: https://github.com/ynb-apt/rostfrei/issues
+Source: https://github.com/ynb-apt/rostfrei
+Comment: Everything that is shipped with Rostfrei: its own license and all third-party
+ components with their authors and licenses.
+ .
+ "Systems" tells which downloads contain a component; "Linux" means both the .deb
+ package and the AppImage. "Homepage" leads to the source code, for crates to that
+ of the exact version used. "Copyright" names the authors given in the license files
+ and in the source code of a component. Where a component is offered under several
+ licenses, the one used here is listed. A name such as "MIT~bytemuck" stands for a
+ version of that license with a wording of its own.
+
+Files: *
+Component: Rostfrei
+Systems: Linux, Windows, Android
+Homepage: https://github.com/ynb-apt/rostfrei
+Copyright: 2026 ynb-apt and the Rostfrei contributors
+License: GPL-3.0-or-later
+
+Files: rust-std/*
+Component: Rust standard library
+Systems: Linux, Windows, Android
+Homepage: https://github.com/rust-lang/rust
+Copyright: The Rust Project Developers (see https://thanks.rust-lang.org)
+ 1991-2024 Unicode, Inc. (library/core/src/unicode)
+ 2003-2019 University of Illinois at Urbana-Champaign (compiler-builtins)
+ 2018 Jorge Aparicio (libm)
+ 2005-2020 Rich Felker, et al. (musl libc, in libm)
+ 2019 The Crossbeam Project Developers (library/std/src/sync/mpmc)
+ 2014 Alex Crichton (backtrace, cfg-if, rustc-demangle)
+ 2016 Amanieu d'Antras (hashbrown)
+ 2015 Andrew Gallant (memchr)
+ 2015 The Rust Project Developers (gimli)
+ 2016-2018 The gimli Developers (addr2line)
+ 2015 The Gimli Developers (object)
+ 2017 Frommi, 2017-2024 oyvindln (miniz_oxide)
+ 2013-2014 RAD Game Tools and Valve Software (miniz_oxide)
+ 2010-2014 Rich Geldreich and Tenacious Software LLC (miniz_oxide)
+ Jonas Schievink (adler2)
+ Microsoft Corporation (windows-link)
+License: MIT and Unicode-3.0 and Apache-2.0 and LLVM-exception
+Comment: Linked into every program written in Rust. The Unicode license covers the
+ character tables, the Apache license with the LLVM exception parts of
+ compiler-builtins, the MIT license everything else.
+
+Files: ui/js/emoji-data.js
+Component: Emoji list
+Systems: Linux, Windows, Android
+Homepage: https://unicode.org/emoji/
+Copyright: 1991-2023 Unicode, Inc.
+License: Unicode-3.0
+Comment: Generated from emoji-test.txt by tools/gen-emoji.mjs.
+
+Files: ui/fonts/flags.woff2
+Component: Country flags (Twemoji)
+Systems: Linux, Windows, Android
+Homepage: https://github.com/twitter/twemoji
+Copyright: 2019 Twitter, Inc and other contributors (graphics)
+ 2016-2018 Mozilla Foundation (font)
+License: CC-BY-4.0 and Apache-2.0
+Comment: Used on Windows, which has no country flags of its own. The graphics are under
+ the CC-BY-4.0. The font is Twemoji Mozilla 0.7.0 under the Apache License,
+ https://github.com/mozilla/twemoji-colr – reduced to the flags and renamed to
+ "Rostfrei Flags".
+
+Files: ui/js/themes.js
+Component: Color schemes
+Systems: Linux, Windows, Android
+Homepage: https://github.com/ynb-apt/rostfrei/blob/main/ui/js/themes.js
+Copyright: 2021 Catppuccin (https://github.com/catppuccin/catppuccin)
+ 2023 Dracula Theme (Dracula and Alucard, https://github.com/dracula/dracula-theme)
+ 2016-present Sven Greb <development@svengreb.de> (Nord, https://github.com/nordtheme/nord)
+ morhetz (Gruvbox, https://github.com/morhetz/gruvbox)
+ 2018-present Enkia (Tokyo Night, https://github.com/tokyo-night/tokyo-night-vscode-theme)
+ 2023 Rosé Pine (https://github.com/rose-pine/rose-pine-theme)
+ 2019 sainnhe (Everforest, https://github.com/sainnhe/everforest)
+ 2011 Ethan Schoonover (Solarized, https://github.com/altercation/solarized)
+ 2016 GitHub Inc. (Atom One, https://github.com/atom/one-dark-syntax and one-light-syntax)
+License: MIT
+Comment: The well-known color schemes among the designs use the colors these projects have
+ published. Some shades were adjusted for better contrast.
+
+Files: translation-models/*
+Component: Firefox translation models
+Systems: Linux, Windows, Android
+Homepage: https://github.com/mozilla/translations
+Copyright: Mozilla and the contributors to its translation models
+License: MPL-2.0
+Comment: Not part of the app: Rostfrei downloads them, unchanged, when you add a language
+ for translating.
+
+Files: androidx/*
+Component: AndroidX
+Systems: Android
+Homepage: https://github.com/androidx/androidx
+Gradle: androidx
+Copyright: The Android Open Source Project
+License: Apache-2.0
+Comment: activity, annotation, appcompat, arch.core, browser, cardview, collection,
+ concurrent, constraintlayout, coordinatorlayout, core, cursoradapter, customview,
+ documentfile, drawerlayout, dynamicanimation, emoji2, fragment, interpolator,
+ legacy, lifecycle, loader, localbroadcastmanager, print, profileinstaller,
+ recyclerview, resourceinspection, savedstate, startup, tracing, transition,
+ vectordrawable, versionedparcelable, viewpager, viewpager2 and webkit
+
+Files: material-components/*
+Component: Material Components for Android
+Systems: Android
+Homepage: https://github.com/material-components/material-components-android
+Gradle: com.google.android.material
+Copyright: The Android Open Source Project
+License: Apache-2.0
+
+Files: kotlin/*
+Component: Kotlin standard library
+Systems: Android
+Homepage: https://github.com/JetBrains/kotlin
+Gradle: org.jetbrains.kotlin
+Copyright: 2010-2025 JetBrains s.r.o. and Kotlin Programming Language contributors
+ 2007-2008 Google Inc. (parts of kotlin.collections, derived from GWT)
+ 2011 The Guava Authors (unsigned numbers, derived from Guava)
+ 2001 Eric Ford & Hubert Holin (parts of kotlin.math, derived from Boost)
+ 2007-present Stephen Colebourne & Michael Nascimento Santos (kotlin.time, from ThreeTen)
+License: Apache-2.0 and BSL-1.0 and BSD-3-Clause~ThreeTen
+
+Files: kotlinx/*
+Component: Kotlin coroutines and serialization
+Systems: Android
+Homepage: https://github.com/Kotlin
+Gradle: org.jetbrains.kotlinx
+Copyright: 2016-2024 JetBrains s.r.o. and contributors
+License: Apache-2.0
+
+Files: jetbrains-annotations/*
+Component: JetBrains Java annotations
+Systems: Android
+Homepage: https://github.com/JetBrains/java-annotations
+Gradle: org.jetbrains
+Copyright: 2000-2021 JetBrains s.r.o.
+License: Apache-2.0
+
+Files: error-prone-annotations/*
+Component: Error Prone annotations
+Systems: Android
+Homepage: https://github.com/google/error-prone
+Gradle: com.google.errorprone
+Copyright: The Error Prone Authors
+License: Apache-2.0
+
+Files: guava-listenablefuture/*
+Component: Guava ListenableFuture
+Systems: Android
+Homepage: https://github.com/google/guava
+Gradle: com.google.guava
+Copyright: The Guava Authors
+License: Apache-2.0
+
+Files: jspecify/*
+Component: JSpecify
+Systems: Android
+Homepage: https://github.com/jspecify/jspecify
+Gradle: org.jspecify
+Copyright: The JSpecify Authors
+License: Apache-2.0
+
+Files: jackson/*
+Component: Jackson
+Systems: Android
+Homepage: https://github.com/FasterXML/jackson
+Gradle: com.fasterxml.jackson
+Copyright: 2007- Tatu Saloranta (tatu.saloranta@iki.fi)
+License: Apache-2.0
+Comment: jackson-annotations, jackson-core, jackson-databind and jackson-datatype-json-org.
+ .
+ [NOTICE]
+ .
+ # Jackson JSON processor
+ .
+ Jackson is a high-performance, Free/Open Source JSON processing library.
+ It was originally written by Tatu Saloranta (tatu.saloranta@iki.fi), and has
+ been in development since 2007.
+ It is currently developed by a community of developers.
+ .
+ ## Copyright
+ .
+ Copyright 2007-, Tatu Saloranta (tatu.saloranta@iki.fi)
+ .
+ ## Licensing
+ .
+ Jackson 2.x core and extension components are licensed under Apache License 2.0
+ To find the details that apply to this artifact see the accompanying LICENSE file.
+ .
+ ## Credits
+ .
+ A list of contributors may be found from CREDITS(-2.x) file, which is included
+ in some artifacts (usually source distributions); but is always available
+ from the source code management (SCM) system project uses.
+ .
+ ## FastDoubleParser
+ .
+ jackson-core bundles a shaded copy of FastDoubleParser <https://github.com/wrandelshofer/FastDoubleParser>.
+ That code is available under an MIT license <https://github.com/wrandelshofer/FastDoubleParser/blob/main/LICENSE>
+ under the following copyright.
+ .
+ Copyright © 2023 Werner Randelshofer, Switzerland. MIT License.
+ .
+ See FastDoubleParser-NOTICE for details of other source code included in FastDoubleParser
+ and the licenses and copyrights that apply to that code.
+
+Files: fastdoubleparser/*
+Component: FastDoubleParser
+Systems: Android
+Homepage: https://github.com/wrandelshofer/FastDoubleParser
+Copyright: 2023 Werner Randelshofer, Switzerland
+ 2022 Daniel Lemire (fast_double_parser)
+ 2021 The fast_float authors (fast_float)
+ 2020-2022 Tim Buktu (bigint)
+License: MIT and Apache-2.0 and BSD-2-Clause
+Comment: Part of Jackson.
+ .
+ [FastDoubleParser-NOTICE]
+ .
+ This is a Java port of Daniel Lemire's fast_float project.
+ This project provides parsers for double, float, BigDecimal and BigInteger values.
+ .
+ Copyright © 2023 Werner Randelshofer, Switzerland.
+ .
+ This code is licensed under MIT License.
+ https://github.com/wrandelshofer/FastDoubleParser/blob/522be16e145f43308c43b23094e31d5efcaa580e/LICENSE
+ .
+ Some portions of the code have been derived from other projects.
+ All these projects require that we include a copyright notice, and some require
+ that we also include some text of their license file.
+ .
+ fast_double_parser, Copyright (c) 2022 Daniel Lemire. Apache 2.0 License.
+ https://github.com/fastfloat/fast_float
+ https://github.com/fastfloat/fast_float/blob/dc88f6f882ac7eb8ec3765f633835cb76afa0ac2/LICENSE-APACHE
+ .
+ fast_float, Copyright (c) 2021 The fast_float authors. Apache 2.0 License.
+ https://github.com/fastfloat/fast_float
+ https://github.com/lemire/fast_double_parser/blob/07d9189a8fb815fe800cb15ca022e7a07093236e/LICENSE
+ .
+ bigint, Copyright 2020 Tim Buktu. 2-clause BSD License.
+ https://github.com/tbuktu/bigint/tree/floatfft
+ https://github.com/tbuktu/bigint/blob/617c8cd8a7c5e4fb4d919c6a4d11e2586107f029/LICENSE
+ https://github.com/wrandelshofer/FastDoubleParser/blob/39e123b15b71f29a38a087d16a0bc620fc879aa6/bigint-LICENSE
+ (We only use those portions of the bigint project that can be licensed under
+ 2-clause BSD License.)
+
+Files: llvm-runtime/*
+Component: LLVM runtime libraries
+Systems: Android
+Homepage: https://github.com/llvm/llvm-project
+Copyright: The LLVM Project contributors
+ 2003-2019 University of Illinois at Urbana-Champaign
+License: Apache-2.0 and LLVM-exception
+Comment: Parts of compiler-rt and libunwind that Android's NDK links into the app.
+
+Files: webview2-loader/*
+Component: Microsoft Edge WebView2 loader
+Systems: Windows
+Homepage: https://www.nuget.org/packages/Microsoft.Web.WebView2
+Copyright: Microsoft Corporation. All rights reserved.
+License: BSD-3-Clause~WebView2
+Comment: WebView2LoaderStatic.lib from Microsoft's WebView2 SDK, linked into
+ rostfrei.exe. It comes with the crate webview2-com-sys.
+
+Files: msvc-runtime/*
+Component: Microsoft Visual C++ runtime
+Systems: Windows
+Homepage: https://visualstudio.microsoft.com/license-terms/
+Copyright: Microsoft Corporation
+License: Microsoft-Visual-Studio
+Comment: Start-up code that Microsoft's compiler links into every program: a "System
+ Library" in the sense of section 1 of the GPL.
+
+Files: nsis/*
+Component: NSIS (installer)
+Systems: Windows
+Homepage: https://nsis.sourceforge.io/
+Copyright: 1999-2026 NSIS contributors
+ Igor Pavlov and Amir Szekely (LZMA compression module)
+License: Zlib
+Comment: The installer for Windows consists of parts of NSIS. Its LZMA compression module
+ is licensed under the Common Public License version 1.0 with a special exception:
+ the authors expressly permit linking code to the module without subjecting that
+ code to the license. Its contributors accept no warranty and no liability. All
+ terms: https://nsis.sourceforge.io/License – source code:
+ https://sourceforge.net/projects/nsis/files/
+
+Files: nsis-tauri-utils/*
+Component: nsis-tauri-utils
+Systems: Windows
+Homepage: https://github.com/tauri-apps/nsis-tauri-utils
+Copyright: 2019-2022 Tauri Programme within The Commons Conservancy
+License: MIT
+Comment: Part of the installer for Windows.
+
+Files: gst-plugin-tauri/*
+Component: gst-plugin-tauri
+Systems: Linux
+Homepage: https://github.com/tauri-apps/tauri-gstreamer-plugin
+Copyright: 2017-present Tauri Apps Contributors
+License: MIT
+Comment: libgsttauriasset.so, which Tauri adds to the packages for Linux.
+
+Files: appimage/*
+Component: AppImage runtime
+Systems: AppImage
+Homepage: https://github.com/AppImage/type2-runtime
+Copyright: 2004-2023 probonopd (runtime)
+ 2004-2020 Simon Peter (AppRun)
+ 2018-2025 TheAssassin and the linuxdeploy contributors (start scripts)
+ 2001-2007 Miklos Szeredi (libfuse)
+ 2012 Dave Vasilevsky, Phillip Lougher (squashfuse)
+ 2005-2020 Rich Felker, et al. (musl libc)
+ 2018-2025 Microsoft Corporation, Daan Leijen (mimalloc)
+ Meta Platforms, Inc. and affiliates (Zstandard)
+ 1995-2026 Jean-loup Gailly and Mark Adler (zlib)
+License: MIT and LGPL-2.1 and BSD-2-Clause and BSD-3-Clause and Zlib
+Comment: The small program that makes the AppImage start, and its start scripts. The
+ runtime contains statically linked code from musl libc (MIT), mimalloc (MIT),
+ libfuse (LGPL-2.1), squashfuse (BSD-2-Clause), libzstd (BSD-3-Clause) and zlib
+ (Zlib). Its source code, with the changes to these libraries and everything needed
+ to build it anew, is at the address above.
+
+Files: ubuntu/*
+Component: Libraries from Ubuntu 24.04
+Systems: AppImage
+Homepage: https://launchpad.net/ubuntu/noble
+Copyright: The authors named in usr/share/doc/*/copyright inside the AppImage
+License: LGPL-2.1 and GPL-3.0-or-later
+Comment: The AppImage brings along the libraries Rostfrei needs, above all GTK, WebKitGTK
+ and GStreamer. This entry stands for all of them. They come from about 150
+ packages of Ubuntu 24.04, each with a license of its own – most of them under the
+ LGPL, the MIT license or similar ones, a few such as FAAD2 under the GPL.
+ .
+ The notice of every package is inside the AppImage under
+ usr/share/doc/<package>/copyright, the license texts are in
+ usr/share/common-licenses. Starting the AppImage with --appimage-extract unpacks
+ all of it.
+ .
+ Source code: usr/share/doc/rostfrei/SOURCES.txt inside the AppImage lists the exact
+ version of every package. Ubuntu keeps the source code of each at
+ https://launchpad.net/ubuntu/+source/<source package>/<version>.
+ .
+ The libraries are unchanged except for the places where they look for each other
+ and for their helpers, which now lie inside the AppImage. How it is built:
+ https://github.com/ynb-apt/rostfrei/blob/main/.github/workflows/build.yml
+
+License: LLVM-exception
+ ---- LLVM Exceptions to the Apache 2.0 License ----
+ .
+ As an exception, if, as a result of your compiling your source code, portions
+ of this Software are embedded into an Object form of such source code, you
+ may redistribute such embedded portions in such Object form without complying
+ with the conditions of Sections 4(a), 4(b) and 4(d) of the License.
+ .
+ In addition, if you combine or link compiled forms of this Software with
+ software that is licensed under the GPLv2 ("Combined Software") and if a
+ court of competent jurisdiction determines that the patent provision (Section
+ 3), the indemnity provision (Section 9) or other Section of the License
+ conflicts with the conditions of the GPLv2, you may retroactively and
+ prospectively choose to deem waived or otherwise exclude such Section(s) of
+ the License, but only in their entirety and only with respect to the Combined
+ Software.
+
+License: CC-BY-4.0
+ Creative Commons Attribution 4.0 International
+ .
+ You are free to share and adapt the material for any purpose, even commercially,
+ as long as you give appropriate credit, provide a link to the license and
+ indicate if changes were made. The full text of the license is at
+ https://creativecommons.org/licenses/by/4.0/legalcode
+
+License: Microsoft-Visual-Studio
+ Not an open-source license. The license terms of Microsoft Visual Studio allow
+ shipping these parts within programs that were built with it:
+ https://visualstudio.microsoft.com/license-terms/
+
+License: BSD-3-Clause~ThreeTen
+ Redistribution and use in source and binary forms, with or without
+ modification, are permitted provided that the following conditions are met:
+ .
+ * Redistributions of source code must retain the above copyright notice,
+   this list of conditions and the following disclaimer.
+ .
+ * Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+ .
+ * Neither the name of JSR-310 nor the names of its contributors
+   may be used to endorse or promote products derived from this software
+   without specific prior written permission.
+ .
+ THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+ "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+ LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+ A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR
+ CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
+ EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+ PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+ PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+ LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+ NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+License: BSD-3-Clause~WebView2
+ Redistribution and use in source and binary forms, with or without
+ modification, are permitted provided that the following conditions are
+ met:
+ .
+    * Redistributions of source code must retain the above copyright
+ notice, this list of conditions and the following disclaimer.
+    * Redistributions in binary form must reproduce the above
+ copyright notice, this list of conditions and the following disclaimer
+ in the documentation and/or other materials provided with the
+ distribution.
+    * The name of Microsoft Corporation, or the names of its contributors
+ may not be used to endorse or promote products derived from this
+ software without specific prior written permission.
+ .
+ THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+ "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+ LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+ A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+ OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+ SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+ LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+ DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+ (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.

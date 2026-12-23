@@ -3,32 +3,18 @@
 import { api, errorText } from '../api.js';
 import { h, avatarEl, compareIds, guildIconUrl, groupIconUrl, userAvatarUrl } from '../util.js';
 import { icon, channelIcon } from '../icons.js';
-import { store } from '../store.js';
+import { store, on } from '../store.js';
 import { t, tn } from '../i18n.js';
 import { popover, toast } from './overlay.js';
 import { renderPreview } from './messages.js';
 import { guard } from './form.js';
+import { finishReminder, formatWhen, remindMenu, toggleSaved } from './remind.js';
 
 let ctx = {};
 let lastTab = 'mentions';
-/** IDs gemerkter Nachrichten, sobald die Liste einmal geladen wurde */
-const saved = new Set();
-
 /** next: { jumpTo(id, channelId), openChannel(id), markRead(ziel, name) } */
 export function initInbox(next) {
   ctx = next;
-}
-
-export const isSaved = (id) => saved.has(id);
-
-export async function toggleSaved(m) {
-  const ids = { channel: m.channel_id, message: m.id };
-  const was = saved.has(m.id);
-  const ok = await guard(() => api.request(was ? 'unsaveMessage' : 'saveMessage', { ids }).then(() => true));
-  if (!ok) return;
-  if (was) saved.delete(m.id);
-  else saved.add(m.id);
-  toast(t(was ? 'saved.removed' : 'saved.added'));
 }
 
 /** „kanal · Server“ über einer Nachricht aus einem anderen Kanal */
@@ -46,12 +32,15 @@ const guildOf = (m) => {
 };
 
 export function showInbox(anchor) {
-  const { close, el, reposition } = popover({ anchor, label: t('inbox.title'), className: 'list-card.mentions-card', placement: 'vertical' });
+  const { close, el, reposition } = popover({
+    anchor, label: t('inbox.title'), className: 'list-card.mentions-card', placement: 'vertical', onClose: () => unlisten(),
+  });
   const list = h('div.panel-list', { 'aria-live': 'polite' });
   const bar = h('div.mentions-filters');
   const more = h('button.btn.block', { type: 'button', hidden: true, text: t('mentions.more') });
   const tabs = h('div.friend-tabs.inbox-tabs', { role: 'tablist' });
-  let tab = lastTab;
+  // Fällige Erinnerungen zuerst
+  let tab = store.saved.due ? 'saved' : lastTab;
   let seq = 0;
 
   const empty = (name, text) => h('div.panel-empty', null, icon(name), h('p', { text }));
@@ -177,38 +166,47 @@ export function showInbox(anchor) {
   }
 
   // ------------------------------------------------------------- Gemerkt
-  async function savedList() {
+  function savedRow(x) {
+    const m = x.message || { id: x.message_id, channel_id: x.channel_id };
+    const btn = (name, label, onClick) => h('button.icon-btn', { type: 'button', title: label, 'aria-label': label, onClick }, icon(name));
+    const buttons = [
+      btn('clock', t(x.due_at ? 'saved.change' : 'saved.remind'), (e) => remindMenu(m, e.currentTarget)),
+      x.due_at ? btn('check', t('saved.done'), () => finishReminder(m)) : btn('x', t('saved.remove'), () => toggleSaved(m)),
+    ];
+    const row = x.message ? renderPreview(m, { guildId: guildOf(m), channelLabel: place(m.channel_id), onJump: jump, extra: buttons })
+      : h('div.preview-msg', null, h('div.msg-body', null, h('p.hint', { text: t('messages.replyDeleted') })), h('div.pv-actions', null, buttons));
+    if (!x.due_at) return row;
+    const late = x.due_at <= Date.now();
+    return h(`div.saved-row${late ? '.late' : ''}`, null,
+      h('div.saved-when', null, icon('clock'), h('span', { text: late ? t('saved.since', { time: formatWhen(x.due_at) }) : formatWhen(x.due_at) })), row);
+  }
+
+  /** fresh: vorher Discord fragen, sonst nur neu zeichnen */
+  async function savedList(fresh = true) {
     const mine = ++seq;
-    bar.replaceChildren();
-    wait();
-    let res;
+    if (fresh) {
+      bar.replaceChildren();
+      wait();
+    }
+    let rows;
     try {
-      res = await api.request('savedMessages');
+      rows = await api.savedList(fresh);
     } catch (err) {
-      if (mine === seq) failed(err, savedList);
+      if (mine === seq) failed(err, () => savedList());
       return;
     }
     if (mine !== seq || !el.isConnected) return;
-    saved.clear();
-    const rows = ((res && res.results) || []).filter((x) => x.save_data);
-    for (const x of rows) saved.add(x.save_data.message_id);
-    const none = () => { if (!list.children.length) list.append(empty('bookmark', t('saved.empty'))); };
-    list.replaceChildren(...rows.map((x) => {
-      const drop = h('button.icon-btn', { type: 'button', title: t('saved.remove'), 'aria-label': t('saved.remove'), onClick: async () => {
-        await toggleSaved({ id: x.save_data.message_id, channel_id: x.save_data.channel_id });
-        if (!saved.has(x.save_data.message_id)) row.remove();
-        none();
-      } }, icon('x'));
-      const row = x.message ? renderPreview(x.message, { guildId: guildOf(x.message), channelLabel: place(x.message.channel_id), onJump: jump, extra: drop })
-        : h('div.preview-msg', null, h('div.msg-body', null, h('p.hint', { text: t('messages.replyDeleted') })), h('div.pv-actions', null, drop));
-      return row;
-    }));
-    none();
+    const top = list.scrollTop;
+    list.replaceChildren(...(rows.length ? rows.map(savedRow) : [empty('bookmark', t('saved.empty'))]),
+      ...(rows.some((x) => x.local) ? [h('p.hint.saved-local', { text: t('saved.local') })] : []));
+    list.scrollTop = fresh ? 0 : top;
     reposition();
   }
+  const unlisten = on('saved', () => { if (tab === 'saved') savedList(false); });
 
   const pages = { mentions, unread, saved: savedList };
   function select(id) {
+    seq++;
     tab = id;
     lastTab = id;
     more.hidden = true;

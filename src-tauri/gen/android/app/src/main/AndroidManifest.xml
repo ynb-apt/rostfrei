@@ -3,9 +3,15 @@
     xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET" />
 
-    <!-- Das Benachrichtigungs-Plugin braucht das nur für geplante Benachrichtigungen,
-         die Rostfrei nicht nutzt: kein Start beim Hochfahren. -->
-    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" tools:node="remove" />
+    <!-- Erinnerungen an gemerkte Nachrichten sollen pünktlich kommen, auch wenn Rostfrei
+         nicht läuft. Einen Neustart des Geräts übersteht der Wecker nicht: Nur solange eine
+         Erinnerung offen ist, stellt ReminderReceiver ihn dann neu. -->
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
+    <!-- App-Sperre (AppLock.kt, standardmäßig aus) -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
 
     <!-- Anrufe: Mikrofon und Kamera fragt Android beim ersten Gebrauch ab. Der
          Vordergrunddienst hält einen laufenden Anruf auch bei ausgeschaltetem Bildschirm. -->
@@ -42,7 +48,15 @@
             android:windowSoftInputMode="adjustResize"
             android:label="@string/main_activity_title"
             android:name=".MainActivity"
-            android:exported="true" />
+            android:exported="true">
+            <!-- „Teilen“ aus anderen Apps (Shared.kt) -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+        </activity>
 
         <!-- App-Icon wählbar: Je Variante ein Starter-Eintrag, von denen genau einer
              aktiv ist (umgeschaltet in MainActivity.setLauncherIcon). -->
@@ -164,6 +178,15 @@
         <receiver
             android:name=".NoticeReceiver"
             android:exported="false" />
+
+        <receiver
+            android:name=".ReminderReceiver"
+            android:enabled="false"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
 
         <provider
           android:name="androidx.core.content.FileProvider"

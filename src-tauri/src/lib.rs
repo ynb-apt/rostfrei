@@ -4,6 +4,8 @@
 mod android;
 mod accounts;
 mod app_icon;
+#[cfg(target_os = "android")]
+mod app_lock;
 mod auth;
 mod background;
 mod commands;
@@ -12,6 +14,7 @@ mod desktop;
 mod events;
 mod features;
 mod files;
+mod idle;
 mod interactions;
 mod manage;
 mod media;
@@ -21,10 +24,14 @@ mod presence;
 #[cfg(any(target_os = "linux", windows))]
 mod pushkey;
 mod recording;
+mod saved;
+mod share;
 mod social;
 mod state;
 mod storage;
+mod theme;
 mod threads;
+mod translate;
 mod voice;
 mod voice_android;
 mod web_login;
@@ -72,6 +79,11 @@ pub fn run() {
             app.manage(recording::Recording::default());
             app.manage(notify::Notices::default());
             notify::start(&handle);
+            idle::start(&handle);
+            app.manage(saved::Saved::default());
+            app.manage(translate::Translator::default());
+            app.manage(share::Shared::default());
+            saved::start(&handle);
             #[cfg(desktop)]
             app.manage(desktop::Desktop::default());
 
@@ -80,10 +92,12 @@ pub fn run() {
 
             let nav_handle = handle.clone();
             let ask_handle = handle.clone();
+            let start_colors = theme::start_colors(&state::lock(&handle.state::<state::AppState>().settings));
             let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                 .title("Rostfrei")
                 .inner_size(1180.0, 780.0)
                 .min_inner_size(360.0, 520.0)
+                .background_color(start_colors.1)
                 .disable_drag_drop_handler();
             #[cfg(desktop)]
             let window = window.visible(!hidden);
@@ -94,6 +108,7 @@ pub fn run() {
                 .build()?;
             #[cfg(desktop)]
             {
+                theme::at_start(&_window, start_colors);
                 app_icon::apply_at_start(&handle, &_window, &app_icon);
                 commands::set_focused(&handle, !hidden);
                 desktop::start(&handle);
@@ -148,6 +163,7 @@ pub fn run() {
             commands::get_channels,
             commands::set_active_channel,
             commands::set_app_visible,
+            idle::user_active,
             commands::get_switch_index,
             commands::fetch_messages,
             commands::send_message,
@@ -170,6 +186,18 @@ pub fn run() {
             #[cfg(desktop)]
             desktop::set_autostart,
             notify::take_open_request,
+            saved::saved_state,
+            saved::saved_list,
+            saved::save_message,
+            saved::unsave_message,
+            saved::finish_reminder,
+            share::take_shared,
+            share::read_shared,
+            share::drop_shared,
+            translate::translate_languages,
+            translate::translate_text,
+            translate::fetch_packs,
+            translate::remove_pack,
             network::check_proxy,
             network::latest_release,
             features::search_messages,
@@ -203,6 +231,7 @@ pub fn run() {
             manage::leave_guild,
             manage::get_notify,
             manage::set_notify,
+            manage::set_favorite,
             manage::mark_read,
             manage::get_mentions,
             manage::delete_mention,
@@ -244,6 +273,14 @@ pub fn run() {
             files::cancel_transfer,
             files::download,
             files::show_download,
+            files::save_text,
+            #[cfg(target_os = "android")]
+            theme::system_dark,
+            #[cfg(target_os = "android")]
+            app_lock::app_lock,
+            #[cfg(target_os = "android")]
+            app_lock::set_app_lock,
+            theme::set_frame,
             files::fetch_media,
             recording::record_start,
             recording::record_stop,

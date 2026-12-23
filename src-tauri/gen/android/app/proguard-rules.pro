@@ -22,7 +22,7 @@
 
 # Rostfrei: Die öffentlichen Methoden dieser Klassen ruft nur der Rust-Teil per
 # JNI auf (src-tauri/src: app_icon.rs, network.rs, background.rs,
-# files.rs, voice_android.rs, notify/android.rs) – R8 darf sie weder entfernen noch umbenennen.
+# app_lock.rs, files.rs, share.rs, theme.rs, voice_android.rs, notify/android.rs) – R8 darf sie weder entfernen noch umbenennen.
 -keepclassmembers class dev.rostfrei.client.MainActivity {
     public <methods>;
 }

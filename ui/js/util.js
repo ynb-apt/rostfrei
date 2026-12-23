@@ -221,6 +221,8 @@ export const formatFull = (d) => show(d, { dateStyle: 'full', timeStyle: 'short'
 export const formatShort = (d) => show(d, { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 export const formatDate = (d) => show(d, { day: '2-digit', month: '2-digit', year: 'numeric' });
 export const isSameDay = sameDay;
+/** Zeitpunkt für <input type="datetime-local"> (Ortszeit, ohne Sekunden) */
+export const localValue = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 
 export function formatRelative(date) {
   const diff = (date.getTime() - Date.now()) / 1000;
@@ -256,6 +258,11 @@ export function formatBytes(n) {
 export function colorHex(int) {
   return '#' + (int >>> 0).toString(16).padStart(6, '0').slice(-6);
 }
+
+const canLimit = CSS.supports('color', 'oklab(from red min(l, .5) a b)');
+
+/** Rollenfarbe als Schriftfarbe: Helle Designs begrenzen mit `--role-max` die Helligkeit, sonst wäre z. B. Gelb kaum zu lesen. */
+export const roleText = (int) => (canLimit ? `oklab(from ${colorHex(int)} min(l, var(--role-max)) a b)` : colorHex(int));
 
 export function debounce(fn, ms) {
   let t;

@@ -1,7 +1,7 @@
 // Discord-Markdown → DOM. Es wird niemals HTML aus Nachrichten interpretiert:
 // Jeder Text landet als Textknoten, Links nur mit http(s).
 
-import { h, emojiUrl, colorHex, formatTimestamp, formatFull, settingsRef, DISCORD_LINK } from './util.js';
+import { h, emojiUrl, colorHex, roleText, formatTimestamp, formatFull, settingsRef, DISCORD_LINK } from './util.js';
 import { icon } from './icons.js';
 import { t } from './i18n.js';
 import { highlight } from './highlight.js';
@@ -223,9 +223,8 @@ function build(name, m, ctx, depth, rest) {
       const role = ctx.roles && ctx.roles[m[1]];
       const el = h('span.mention', { text: `@${role ? role.name : t('markdown.deletedRole')}` });
       if (role && role.color) {
-        const hex = colorHex(role.color);
-        el.style.color = hex;
-        el.style.background = `${hex}26`;
+        el.style.color = roleText(role.color);
+        el.style.background = `${colorHex(role.color)}26`;
       }
       return el;
     }

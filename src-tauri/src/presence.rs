@@ -11,19 +11,28 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Manager, State};
 
 use crate::events::emit;
+use crate::idle::Absence;
 use crate::state::{lock, AppState};
 
 type CmdResult<T> = Result<T, String>;
 
-/// Zuletzt gesendete Präsenz (Status, Aktivitäten). Gleiches wird nicht noch einmal
-/// gesendet – sonst hielte Rostfrei gegen einen Statuswechsel auf einem anderen Gerät.
-static LAST_SENT: Mutex<Option<(String, Value)>> = Mutex::new(None);
+#[derive(PartialEq)]
+struct Sent {
+    status: String,
+    activities: Value,
+    since: u64,
+    afk: bool,
+}
 
-fn last_sent() -> std::sync::MutexGuard<'static, Option<(String, Value)>> {
+/// Zuletzt gesendete Präsenz. Gleiches wird nicht noch einmal gesendet – sonst
+/// hielte Rostfrei gegen einen Statuswechsel auf einem anderen Gerät.
+static LAST_SENT: Mutex<Option<Sent>> = Mutex::new(None);
+
+fn last_sent() -> std::sync::MutexGuard<'static, Option<Sent>> {
     LAST_SENT.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Status für Opcode 3: der gewählte, bei „automatisch“ der in Discord gespeicherte.
+/// Der gewählte Status, bei „automatisch“ der in Discord gespeicherte.
 pub fn current_status(state: &AppState) -> String {
     let setting = lock(&state.settings).status.clone();
     if matches!(setting.as_str(), "online" | "idle" | "dnd" | "invisible") {
@@ -35,22 +44,31 @@ pub fn current_status(state: &AppState) -> String {
         .unwrap_or_else(|| "online".to_string())
 }
 
+/// Seit wann Rostfrei von sich aus „abwesend“ zeigt. Wer selbst einen anderen Status als
+/// „online“ gewählt hat, behält ihn.
+fn away(state: &AppState) -> Option<u64> {
+    let since = crate::idle::absence().since?;
+    let on = lock(&state.settings).auto_idle;
+    (on && current_status(state) == "online").then_some(since)
+}
+
 /// Präsenz senden (Status und Status-Text), wenn sie sich geändert hat, und den
 /// Ablauf des Status-Texts planen.
 pub fn push(app: &AppHandle) {
     let state = app.state::<AppState>();
-    let status = current_status(&state);
+    let away = away(&state);
+    let status = if away.is_some() { "idle".into() } else { current_status(&state) };
     let now = snowflake::now_ms();
     let (activities, expires_at) = match lock(&state.session).as_ref() {
         Some(s) => (s.presence_activities(now), s.custom_status(now).and_then(|c| c.expires_at)),
         // Vor READY nichts senden: IDENTIFY trägt den Status schon
         None => return,
     };
-    let next = (status, activities);
+    let next = Sent { status, activities, since: away.unwrap_or(0), afk: crate::idle::absence().afk };
     let changed = last_sent().as_ref() != Some(&next);
     if changed {
         if let Some(gw) = lock(&state.gateway).as_ref() {
-            gw.set_presence(&next.0, next.1.clone());
+            gw.set_presence(&next.status, next.activities.clone(), next.since, next.afk);
             *last_sent() = Some(next);
         }
     }
@@ -59,15 +77,21 @@ pub fn push(app: &AppHandle) {
     }
 }
 
-/// Nach READY: Ein gesetzter Status-Text kommt nicht von allein in die neue Sitzung.
+/// Nach READY: Status-Text und Abwesenheit kommen nicht von allein in die neue Sitzung.
 pub fn after_ready(app: &AppHandle) {
     // Neue Sitzung: Sie kennt nur den Status aus IDENTIFY
     *last_sent() = None;
     let state = app.state::<AppState>();
     let active = lock(&state.session).as_ref().is_some_and(|s| s.custom_status(snowflake::now_ms()).is_some());
-    if active {
+    if active || crate::idle::absence() != Absence::default() {
         push(app);
     }
+}
+
+/// Gerade gegangen oder zurückgekommen.
+pub fn absence_changed(app: &AppHandle) {
+    push(app);
+    notify_ui(app);
 }
 
 /// Status oder Status-Text wurde in einem anderen Client geändert (läuft nebenher,
@@ -83,7 +107,7 @@ pub fn changed_elsewhere(app: &AppHandle) {
 fn notify_ui(app: &AppHandle) {
     let state = app.state::<AppState>();
     let cs = lock(&state.session).as_ref().and_then(|s| s.custom_status(snowflake::now_ms()).cloned());
-    emit(app, "rf:presence", json!({ "custom_status": cs }));
+    emit(app, "rf:presence", json!({ "custom_status": cs, "away": away(&state).is_some() }));
 }
 
 fn schedule_expiry(app: &AppHandle, at: u64) {

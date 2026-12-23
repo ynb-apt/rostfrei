@@ -1,7 +1,7 @@
 // Darstellung einzelner Nachrichten (Inhalt, Anhänge, Embeds, Reaktionen).
 
 import {
-  h, avatarEl, userAvatarUrl, colorHex, emojiUrl, stickerUrl, safeMediaUrl, withParams,
+  h, avatarEl, userAvatarUrl, colorHex, roleText, emojiUrl, stickerUrl, safeMediaUrl, withParams,
   formatMessageTime, formatClock, formatFull, formatBytes, snowflakeDate, settingsRef,
 } from '../util.js';
 import { icon } from '../icons.js';
@@ -108,7 +108,7 @@ export function authorName(m, guildId) {
 function authorColor(m, guildId) {
   const member = guildId && m.author && !m.webhook_id ? store.member(guildId, m.author.id) : null;
   const color = member && member.color != null ? member.color : m.rf_color;
-  return color ? colorHex(color) : null;
+  return color ? roleText(color) : null;
 }
 
 function authorAvatar(m, guildId, cls) {
@@ -144,7 +144,7 @@ function unreadable(m, error, cls) {
 
 /**
  * Baut das DOM-Element einer Nachricht.
- * opts: { guildId, grouped, canReact, openChannel, onReact, onVote, onJumpTo, onRetry, onDiscard }
+ * opts: { guildId, grouped, canReact, openChannel, onReact, onVote, onJumpTo, onRetry, onDiscard, translation }
  */
 export function renderMessage(m, opts) {
   try {
@@ -209,6 +209,8 @@ function buildMessage(m, opts) {
   }
 
   const ctx = markdownContext(m, opts);
+  const translation = opts.translation ? opts.translation(m) : null;
+  const addTranslation = (place) => { if (translation && translation.place === place) body.append(translation.el); };
   if (m.content || m.edited_timestamp) {
     const content = h('div.content');
     if (m.content) {
@@ -220,6 +222,7 @@ function buildMessage(m, opts) {
     }
     body.append(content);
   }
+  addTranslation('content');
 
   if (m.pending && !(m.flags & VOICE_MESSAGE) && (m.attachments || []).length) {
     body.append(h('div.upload-progress', null, h('progress', { max: 1, value: 0 }), h('small', { text: t('chat.uploading') }),
@@ -244,6 +247,7 @@ function buildMessage(m, opts) {
     }
     body.append(fw);
   }
+  addTranslation('forwarded');
 
   if (m.poll) body.append(poll(m, opts));
   if (m.type === 24) body.append(automodCard(m));
@@ -252,6 +256,7 @@ function buildMessage(m, opts) {
   // Einladungen als Karte (Daten kommen über den Rust-Kern von Discord)
   if (!m.pending && !m.failed && settingsRef.showEmbeds !== false) for (const code of findInvites(m.content)) body.append(inviteCard(code));
   if (m.embeds && m.embeds.length && settingsRef.showEmbeds !== false && m.type !== 24) body.append(embeds(m.embeds, opts));
+  addTranslation('embeds');
   if (hasComponents(m)) body.append(renderComponents(m, componentContext(m, ctx, opts)));
   if ((m.flags & LOADING) && !m.content && !hasComponents(m) && !(m.embeds && m.embeds.length)) {
     body.append(h('div.thinking', null, h('span.dots', null, h('i'), h('i'), h('i')), h('span', { text: t('apps.thinking', { name: authorName(m, guildId) }) })));

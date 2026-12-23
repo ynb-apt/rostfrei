@@ -41,6 +41,11 @@ impl NotifyInfo {
 }
 
 impl Session {
+    /// Wer eine Nachricht geschrieben hat, wo und was darin steht.
+    pub fn describe(&self, channel_id: &str, msg: &Value) -> NotifyInfo {
+        self.notify_info(msg, channel_id, false)
+    }
+
     pub(super) fn notify_info(&self, msg: &Value, channel_id: &str, mention: bool) -> NotifyInfo {
         let user = User::from_value(&msg["author"]);
         let author = msg["rf_name"]

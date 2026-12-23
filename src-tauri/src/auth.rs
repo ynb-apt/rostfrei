@@ -119,6 +119,7 @@ pub async fn logout(app: &AppHandle) -> Result<(), String> {
         }
     }
     logout_local(app, None);
+    crate::saved::keep_only(app, &crate::accounts::known(app));
     Ok(())
 }
 
@@ -132,6 +133,7 @@ pub fn logout_local(app: &AppHandle, reason: Option<String>) {
 pub fn disconnect(app: &AppHandle) {
     crate::voice::leave_on_logout(app);
     crate::notify::clear(app);
+    crate::saved::clear(app);
     crate::recording::discard(app);
     app.state::<crate::files::Files>().reset();
     let state = app.state::<AppState>();

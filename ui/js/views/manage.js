@@ -2,6 +2,7 @@
 // Benachrichtigungen, Erwähnungen, Gruppen, eigenes Profil, Weiterleiten,
 // Sticker, Moderation sowie Kanal- und Server-Einstellungen.
 
+import { tidyText } from '../clean.js';
 import { h, avatarEl, groupIconUrl, userAvatarUrl, guildIconUrl, stickerUrl, copyText, colorHex, formatFull } from '../util.js';
 import { icon, channelIcon } from '../icons.js';
 import { modal, confirmDialog, copyIdItem, menu, toast, popover } from './overlay.js';
@@ -455,6 +456,13 @@ function channelLink(c) {
   return `https://discord.com/channels/${c.guildId || '@me'}/${c.id}`;
 }
 
+/** Oben anheften bzw. lösen; guildKey: Server oder '@me' */
+const favoriteItem = (guildKey, c) => ({
+  icon: 'star',
+  label: t(c.favorite ? 'favorites.remove' : 'favorites.add'),
+  action: () => guard(() => api.setFavorite(guildKey, c.id, !c.favorite)),
+});
+
 export function channelMenu(c, anchor) {
   const guild = store.guild(c.guildId);
   if (!guild) return;
@@ -482,6 +490,7 @@ export function channelMenu(c, anchor) {
     align: 'start',
     items: [
       own.unread || own.mentions ? { icon: 'check', label: t('notify.markRead'), action: () => markRead({ channelId: c.id }, `#${c.name}`) } : null,
+      c.thread ? null : favoriteItem(guild.id, own),
       overrideMuted
         ? { icon: 'bell', label: t('notify.unmuteChannel'), action: () => setMuted(guild.id, c.id, false, null, `#${c.name}`) }
         : { icon: 'bellOff', label: t('notify.muteChannel'), action: () => muteMenu(anchor, guild.id, c.id, `#${c.name}`) },
@@ -519,6 +528,7 @@ export function dmMenu(dm, anchor) {
     align: 'start',
     items: [
       dm.unread || dm.mentions ? { icon: 'check', label: t('notify.markRead'), action: () => markRead({ channelId: dm.id }, dm.name) } : null,
+      favoriteItem('@me', dm),
       dm.muted
         ? { icon: 'bell', label: t('notify.unmuteDm'), action: () => setMuted('@me', dm.id, false, null, dm.name) }
         : { icon: 'bellOff', label: t('notify.muteDm'), action: () => muteMenu(anchor, '@me', dm.id, dm.name) },
@@ -771,9 +781,9 @@ export function profileEditor() {
 
 // ------------------------------------------------------------ Weiterleiten
 
-/** Ziele zum Weiterleiten: Direktnachrichten und Textkanäle, in denen man schreiben darf. */
-async function forwardTargets() {
-  const out = store.dms.filter((d) => !d.request).map((d) => ({ id: d.id, name: d.name, sub: d.kind === 3 ? t('forward.group') : t('forward.dm'), dm: d, guild: null }));
+/** Wohin man schreiben darf: Direktnachrichten und Textkanäle, Favoriten zuerst. `attach`: auch Dateien */
+export async function chatTargets() {
+  const out = store.dms.filter((d) => !d.request).map((d) => ({ id: d.id, name: d.name, sub: d.kind === 3 ? t('forward.group') : t('forward.dm'), dm: d, guild: null, attach: true, favorite: d.favorite }));
   for (const g of store.guilds) {
     if (g.unavailable) continue;
     if (!store.channels.has(g.id)) {
@@ -784,11 +794,22 @@ async function forwardTargets() {
       }
     }
     for (const c of store.channels.get(g.id) || []) {
-      if ((TEXT_KINDS.has(c.kind) || (c.thread && c.thread.joined)) && c.can_send) out.push({ id: c.id, name: c.name, sub: g.name, kind: c.kind, guild: g });
+      if ((TEXT_KINDS.has(c.kind) || (c.thread && c.thread.joined)) && c.can_send) out.push({ id: c.id, name: c.name, sub: g.name, kind: c.kind, guild: g, attach: c.can_attach, favorite: c.favorite });
     }
   }
-  return out;
+  return out.sort((a, b) => !!b.favorite - !!a.favorite);
 }
+
+export function filterTargets(targets, query) {
+  const q = query.trim().toLowerCase();
+  return targets.filter((x) => !q || x.name.toLowerCase().includes(q) || (x.sub || '').toLowerCase().includes(q)).slice(0, 200);
+}
+
+/** Bild und Name eines Ziels */
+export const targetLabel = (x) => [
+  x.dm ? avatarEl(x.dm.kind === 3 ? null : userAvatarUrl(x.dm.recipients[0] || {}, 32), x.name, x.id, 'xs') : h('span.pick-icon', null, channelIcon(x.kind)),
+  h('span.pick-name', null, x.name, x.sub ? h('small', { text: x.sub }) : null),
+];
 
 export async function forwardDialog(m) {
   const filter = h('input.field', { type: 'search', placeholder: t('forward.search'), 'aria-label': t('forward.search') });
@@ -799,8 +820,7 @@ export async function forwardDialog(m) {
   let send;
 
   function render() {
-    const q = filter.value.trim().toLowerCase();
-    const rows = targets.filter((x) => !q || x.name.toLowerCase().includes(q) || (x.sub || '').toLowerCase().includes(q)).slice(0, 200);
+    const rows = filterTargets(targets, filter.value);
     list.replaceChildren(...(rows.length ? rows.map((x) => {
       const input = h('input', { type: 'checkbox', checked: chosen.has(x.id), disabled: !chosen.has(x.id) && chosen.size >= 5 });
       input.addEventListener('change', () => {
@@ -808,10 +828,7 @@ export async function forwardDialog(m) {
         else chosen.delete(x.id);
         render();
       });
-      const pic = x.dm
-        ? avatarEl(x.dm.kind === 3 ? null : userAvatarUrl(x.dm.recipients[0] || {}, 32), x.name, x.id, 'xs')
-        : h('span.pick-icon', null, channelIcon(x.kind));
-      return h('label.pick-row', null, input, pic, h('span.pick-name', null, x.name, x.sub ? h('small', { text: x.sub }) : null));
+      return h('label.pick-row', null, input, targetLabel(x));
     }) : [h('div.list-empty', { text: t('forward.none') })]));
     if (send) {
       send.disabled = !chosen.size;
@@ -830,7 +847,7 @@ export async function forwardDialog(m) {
       send = h('button.btn.primary', { type: 'button', disabled: true, text: t('forward.send'), onClick: async () => {
         send.disabled = true;
         try {
-          await api.forwardMessage(m.channel_id, m.id, [...chosen], comment.value.trim() || null);
+          await api.forwardMessage(m.channel_id, m.id, [...chosen], tidyText(comment.value.trim()) || null);
           dlg.close();
           toast(tn('forward.sent', chosen.size));
         } catch (err) {
@@ -841,7 +858,7 @@ export async function forwardDialog(m) {
     ],
   });
   setTimeout(() => filter.focus(), 30);
-  targets = await forwardTargets();
+  targets = await chatTargets();
   targets = targets.filter((x) => x.id !== m.channel_id);
   if (dlg.card.isConnected) render();
 }

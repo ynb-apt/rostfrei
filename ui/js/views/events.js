@@ -1,6 +1,6 @@
 // Geplante Events eines Servers: ansehen, zusagen, erstellen, starten und beenden.
 
-import { h, formatFull, copyText } from '../util.js';
+import { h, formatFull, copyText, localValue } from '../util.js';
 import { icon, channelIcon } from '../icons.js';
 import { modal, confirmDialog, menu, toast } from './overlay.js';
 import { formDialog, field, textInput, selectInput, guard, imageField } from './form.js';
@@ -95,9 +95,6 @@ export function eventsDialog(guild, openChannel = () => {}) {
 }
 
 // ------------------------------------------------------ Anlegen, bearbeiten
-
-/** Zeitpunkt für <input type="datetime-local"> (Ortszeit, ohne Sekunden) */
-const localValue = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 
 /** Wiederholungen, die Discord zum Startzeitpunkt erlaubt (Wochentage nach UTC, Montag = 0). */
 function repeats(start) {

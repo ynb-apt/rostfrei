@@ -1,8 +1,10 @@
 // Rostfrei – Einstiegspunkt der Oberfläche.
 
 import { api, listen, errorText, setMfaHandler } from './api.js';
+import { tidyUrl } from './clean.js';
 import { t, setLanguage, cachedLanguagePref, coreStrings, discordLocale, resolveLanguage } from './i18n.js';
 import { store, emit, on } from './store.js';
+import { forgetDrafts } from './drafts.js';
 import { h, settingsRef, isNarrow, debounce, compareIds, setMediaProxy, DISCORD_LINK } from './util.js';
 import { renderLogin } from './views/login.js';
 import { createSidebar } from './views/sidebar.js';
@@ -11,13 +13,15 @@ import { createFriends } from './views/friends.js';
 import { createMemberList, memberTarget } from './views/memberlist.js';
 import { initInbox } from './views/inbox.js';
 import { onDownloadProgress } from './views/download.js';
+import { forgetTranslations, onPackProgress } from './views/translate.js';
+import { checkShared } from './views/share.js';
 import { addThreads, askThreadName, createForum, isForum, isThread, newPostDialog, showThreadBrowser } from './views/threads.js';
 import { plainPreview } from './markdown.js';
 import * as interactions from './interactions.js';
 import { openSettings } from './views/settings.js';
 import { onboardingDialog } from './views/onboarding.js';
 import { openDirectMessage } from './views/profile.js';
-import { applyAppearance, applyCachedLook } from './appearance.js';
+import { applyAppearance, applyCachedLook, setSystemDark, startColors, watchSystem } from './appearance.js';
 import { toast, confirmDialog, clearOverlays, handlePopState } from './views/overlay.js';
 import { initManage, markRead } from './views/manage.js';
 import { askMfa } from './views/mfa.js';
@@ -45,11 +49,41 @@ applyCachedLook();
 // ------------------------------------------------------------ Einstellungen
 
 function applySettings(s) {
-  store.settings = { ...s };
+  store.settings = { ...s, ...startColors(s) };
   for (const key of Object.keys(settingsRef)) delete settingsRef[key];
   Object.assign(settingsRef, store.settings);
-  applyAppearance(store.settings);
+  applyLook();
 }
+
+let frame = '';
+
+function applyLook() {
+  const look = applyAppearance(store.settings);
+  // Handy: Fläche hinter den Systemleisten; Computer: Fensterfläche, beim Vergrößern kurz zu sehen
+  const color = store.platform === 'android' ? look.rail : look.chat;
+  if (frame === color) return;
+  frame = color;
+  api.setFrame(color, look.light).catch(() => {});
+}
+
+/** Das System ist jetzt vielleicht hell statt dunkel oder umgekehrt. */
+async function onSystemTheme() {
+  if (store.platform === 'android') {
+    try {
+      setSystemDark(await api.systemDark());
+    } catch {
+      /* dann gilt, was die WebView meldet */
+    }
+  }
+  if (!store.settings.themeAuto) return;
+  applyLook();
+  emit('system-theme');
+}
+
+watchSystem(onSystemTheme);
+// Android: MainActivity.kt
+window.addEventListener('rf-system-theme', onSystemTheme);
+window.addEventListener('rf-shared', () => openShared());
 
 const proxyActive = () => !!store.settings.proxyMode && store.settings.proxyMode !== 'off';
 
@@ -179,13 +213,15 @@ async function syncLanguage() {
 async function logout() {
   const ok = await confirmDialog({
     title: t('account.logout'),
-    text: t('account.logoutConfirm'),
+    text: t('account.logoutConfirm') + (store.saved.local ? ` ${t('saved.lost')}` : ''),
     confirmLabel: t('account.logout'),
     danger: true,
   });
   if (!ok) return;
+  const account = store.me && store.me.id;
   try {
     await api.logout();
+    forgetDrafts(account);
   } catch (err) {
     toast(errorText(err), 'error');
   }
@@ -195,6 +231,7 @@ async function logout() {
 
 function showLogin(message) {
   clearOverlays();
+  forgetTranslations();
   if (loginCleanup) loginCleanup();
   resetCallUi();
   voice.calls.clear();
@@ -320,7 +357,7 @@ function applySnapshot(snapshot) {
     api.listAccounts().then((list) => { store.accounts = list; }).catch(() => {});
     if (!shell.chat.channelId) shell.chat.showEmpty();
     const last = store.lastGuild;
-    selectGuild(last && (last === '@me' || store.guild(last)) ? last : '@me').then(openFromNotification);
+    selectGuild(last && (last === '@me' || store.guild(last)) ? last : '@me').then(openFromNotification).then(openShared);
   } else {
     shell.chat.refreshChannel();
     closeIfGone();
@@ -332,7 +369,18 @@ function applySnapshot(snapshot) {
 async function openFromNotification() {
   if (!restored || !shell) return;
   const target = await api.takeOpenRequest().catch(() => null);
-  if (target) await switchTo(target.channel_id, target.guild_id || '@me');
+  if (!target) return;
+  await switchTo(target.channel_id, target.guild_id || '@me');
+  if (target.message_id && shell && store.view.channelId === target.channel_id) await shell.chat.jumpTo(target.message_id);
+}
+
+/** Android: „Teilen“ aus einer anderen App */
+function openShared() {
+  if (store.platform !== 'android' || !restored || !shell) return undefined;
+  return checkShared(async (id) => {
+    await openChannelById(id);
+    return shell && shell.chat.channelId === id ? shell.chat : null;
+  });
 }
 
 /** Nach dem Beitritt zu einer Gruppe: warten, bis sie in der Liste steht, dann öffnen. */
@@ -792,6 +840,7 @@ async function openLink(url, masked) {
     if (messageId) shell.chat.jumpTo(messageId);
     return undefined;
   }
+  url = tidyUrl(url);
   // Mit Tor immer nachfragen: Der Browser öffnet den Link außerhalb von Tor.
   if (proxyActive() || (masked && store.settings.confirmLinks)) {
     const ok = await confirmDialog({
@@ -825,11 +874,32 @@ window.addEventListener('focus', () => { if (shell) shell.chat.maybeAck(); });
 // Beim Entladen (z. B. Neuladen nach Sprachwechsel) keine Aufrufe mehr an den Kern schicken
 let unloading = false;
 window.addEventListener('pagehide', () => { unloading = true; });
+// Mit App-Sperre ist die Oberfläche schon beim Start verdeckt.
+if (document.hidden) api.setAppVisible(false).catch(() => {});
 document.addEventListener('visibilitychange', () => {
   // Nur auf dem Handy nötig: Dort meldet das Fenster keinen Fokuswechsel (siehe set_app_visible)
-  if (store.platform === 'android' && !unloading) api.setAppVisible(!document.hidden).catch(() => {});
+  if (store.platform === 'android' && !unloading) {
+    api.setAppVisible(!document.hidden).catch(() => {});
+    if (!document.hidden) onSystemTheme();
+  }
   if (!document.hidden && shell) shell.chat.maybeAck();
 });
+
+// ----------------------------------------------------------------- Anwesend
+// Ohne Eingabe meldet der Rust-Kern nach einer Weile „abwesend“ (src-tauri/src/idle.rs).
+
+let lastActive = 0;
+
+function onActivity() {
+  const now = Date.now();
+  if (now - lastActive < (store.away ? 1000 : 20000)) return;
+  lastActive = now;
+  api.userActive().catch(() => {});
+}
+
+for (const type of ['pointerdown', 'pointermove', 'keydown', 'wheel']) {
+  window.addEventListener(type, onActivity, { capture: true, passive: true });
+}
 
 // ------------------------------------------------------------- Tastenkürzel
 
@@ -967,6 +1037,13 @@ on('calls', () => {
 });
 on('voice-speaking', () => shell && shell.sidebar.updateSpeaking());
 
+/** Gemerkt, erinnert oder erledigt – hier oder auf einem anderen Gerät */
+function onSaved(state) {
+  store.saved = state;
+  if (shell) shell.sidebar.markInbox();
+  emit('saved');
+}
+
 async function registerEvents() {
   await Promise.all([
     initVoice(),
@@ -988,8 +1065,9 @@ async function registerEvents() {
     listen('rf:friends', applyFriends),
     listen('rf:member_list', (view) => shell && shell.memberList.update(view)),
     listen('rf:ready', () => shell && shell.memberList.resubscribe()),
-    listen('rf:presence', ({ custom_status: cs }) => {
+    listen('rf:presence', ({ custom_status: cs, away }) => {
       store.customStatus = cs || null;
+      store.away = !!away;
       if (shell) shell.sidebar.renderUserbar();
     }),
     listen('rf:message_create', onMessageCreate),
@@ -1001,8 +1079,10 @@ async function registerEvents() {
     listen('rf:poll_vote', (v) => shell && shell.chat.onPollVote(v)),
     listen('rf:upload', (u) => shell && shell.chat.onUpload(u)),
     listen('rf:download', onDownloadProgress),
+    listen('rf:packs', onPackProgress),
     listen('rf:record', (r) => emit('record', r)),
     listen('rf:open_channel', openFromNotification),
+    listen('rf:saved', onSaved),
     listen('rf:pins_update', (p) => shell && shell.chat.onPinsUpdate(p)),
     listen('rf:typing', (t) => shell && shell.chat.onTyping(t)),
     listen('rf:web_login', (result) => emit('web-login', result)),
@@ -1035,6 +1115,8 @@ async function main() {
   store.version = boot.version;
   document.documentElement.dataset.platform = boot.platform;
   applySettings(boot.settings);
+  if (['startLight', 'startDark'].some((k) => store.settings[k] !== boot.settings[k])) saveSettingsSoon(); // erster Start nach einem Update
+  if (store.platform === 'android') onSystemTheme();
   routeMedia(boot.settings);
   await syncLanguage();
   store.status = boot.status;
@@ -1042,6 +1124,7 @@ async function main() {
     showApp();
     applySnapshot(boot.snapshot);
     loadVoice();
+    api.savedState().then(onSaved, () => {});
   } else {
     // Android: Fehler einer gerade beendeten Web-Anmeldung anzeigen
     const web = boot.webLogin;

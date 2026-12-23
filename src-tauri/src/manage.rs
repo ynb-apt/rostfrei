@@ -120,15 +120,30 @@ pub fn get_notify(state: State<'_, AppState>, guild_id: String) -> Option<Notify
 #[tauri::command]
 pub async fn set_notify(app: AppHandle, state: State<'_, AppState>, guild_id: String, change: NotifyChange) -> CmdResult<NotifyView> {
     let body = change.body().map_err(err)?;
-    let target = (guild_id != "@me").then_some(guild_id.as_str());
-    let v = state.http.guild_settings(target, &body).await.map_err(err)?;
+    save_settings(&app, &state, &guild_id, &body).await
+}
+
+/// Kanal oder Unterhaltung oben anheften; gilt wie in Discords App auf allen Geräten.
+#[tauri::command]
+pub async fn set_favorite(app: AppHandle, state: State<'_, AppState>, guild_id: String, channel_id: String, on: bool) -> CmdResult<()> {
+    if !rostfrei_core::snowflake::is_valid(&channel_id) {
+        return Err(tr("core.error.badInput"));
+    }
+    let body = lock(&state.session).as_ref().map(|s| s.favorite_body(&guild_id, &channel_id, on));
+    let body = body.ok_or_else(|| tr("core.error.unauthorized"))?;
+    save_settings(&app, &state, &guild_id, &body).await.map(|_| ())
+}
+
+async fn save_settings(app: &AppHandle, state: &AppState, guild_id: &str, body: &Value) -> CmdResult<NotifyView> {
+    let target = (guild_id != "@me").then_some(guild_id);
+    let v = state.http.guild_settings(target, body).await.map_err(err)?;
     let (changes, view) = {
         let mut guard = lock(&state.session);
         let session = guard.as_mut().ok_or_else(|| tr("core.error.unauthorized"))?;
         let changes = if v.is_object() { session.apply_notify_settings(&v) } else { Vec::new() };
-        (changes, session.notify_view(&guild_id))
+        (changes, session.notify_view(guild_id))
     };
-    handle_changes(&app, changes);
+    handle_changes(app, changes);
     Ok(view)
 }
 

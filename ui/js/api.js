@@ -53,8 +53,15 @@ export const api = {
   parkAccount: () => invoke('park_account'),
   switchAccount: (id) => invoke('switch_account', { id }),
   forgetAccount: (id) => invoke('forget_account', { id }),
-  /** Angeklickte Mitteilung → { channel_id, guild_id } oder null */
+  /** Angeklickte Mitteilung → { channel_id, guild_id, message_id } oder null */
   takeOpenRequest: () => invoke('take_open_request'),
+  /** Gemerkte Nachrichten und Erinnerungen → { messages: { id: Zeitpunkt|null }, due, local } */
+  savedState: () => invoke('saved_state'),
+  /** → [{ channel_id, message_id, saved_at, due_at, message, local }]; fresh: vorher Discord fragen */
+  savedList: (fresh) => invoke('saved_list', { fresh }),
+  saveMessage: (channelId, messageId, dueAt, message) => invoke('save_message', { channelId, messageId, dueAt, message }),
+  unsaveMessage: (channelId, messageId) => invoke('unsave_message', { channelId, messageId }),
+  finishReminder: (channelId, messageId) => invoke('finish_reminder', { channelId, messageId }),
   /** Computer: { tray, autostart } */
   desktopState: () => invoke('desktop_state'),
   setAutostart: (on) => invoke('set_autostart', { on }),
@@ -66,6 +73,8 @@ export const api = {
   getSwitchIndex: () => invoke('get_switch_index'),
   setActiveChannel: (channelId) => invoke('set_active_channel', { channelId }),
   setAppVisible: (visible) => invoke('set_app_visible', { visible }),
+  /** Es tut sich etwas: nicht (mehr) abwesend */
+  userActive: () => invoke('user_active'),
   /** page: { before } | { after } | { around } – ohne: die neuesten */
   fetchMessages: (channelId, page = {}) => invoke('fetch_messages', {
     channelId, before: page.before || null, after: page.after || null, around: page.around || null,
@@ -94,12 +103,23 @@ export const api = {
   /** Datei von Discord im Ordner „Downloads“ speichern → { name, path } */
   download: (id, url, name) => invoke('download', { id, url, name }),
   cancelDownload: (id) => invoke('cancel_transfer', { id }),
+  /** → { languages: [Code], installed: [{ name: 'fr-en', size }] } */
+  translateLanguages: () => invoke('translate_languages'),
+  /** { text, to, from?, nearby?, last? } → { from, text, missing: [{ name, size }] } */
+  translateText: (args) => invoke('translate_text', args),
+  /** Fortschritt meldet 'rf:packs'; abbrechen mit cancelDownload(id) */
+  fetchPacks: (id, names) => invoke('fetch_packs', { id, names }),
+  removePack: (name) => invoke('remove_pack', { name }),
   showDownload: (path) => invoke('show_download', { path }),
+  /** Text als Datei im Ordner „Downloads“ → { name, path } */
+  saveText: (name, text) => invoke('save_text', { name, text }),
   /** Ton oder Video als Ganzes laden (wo die WebView es nicht selbst kann) → Blob */
-  async fetchMedia(url) {
-    const raw = await invoke('fetch_media', { url });
-    return raw instanceof Blob ? raw : new Blob([raw instanceof ArrayBuffer ? raw : new Uint8Array(raw)]);
-  },
+  fetchMedia: async (url) => toBlob(await invoke('fetch_media', { url })),
+  /** Android, „Teilen“ aus anderen Apps → { text, files: [{ name, mime, size, readable }] } oder null */
+  takeShared: () => invoke('take_shared'),
+  /** Inhalt einer geteilten Datei ab `at`, ein Stück → Blob */
+  readShared: async (file, at) => toBlob(await invoke('read_shared', { file, at })),
+  dropShared: () => invoke('drop_shared'),
   editMessage: (channelId, messageId, content) => invoke('edit_message', { channelId, messageId, content }),
   deleteMessage: (channelId, messageId) => invoke('delete_message', { channelId, messageId }),
   ack: (channelId, messageId) => invoke('ack_message', { channelId, messageId }),
@@ -119,6 +139,14 @@ export const api = {
   openExternal: (url) => invoke('open_external', { url }),
   /** icon: Variante oder 'custom'; png: neues eigenes Bild als Base64 */
   setAppIcon: (icon, png = null) => invoke('set_app_icon', { icon, png }),
+  /** Nur Android: Ist das System dunkel? */
+  systemDark: () => invoke('system_dark'),
+  /** App-Sperre (Android) → Minuten im Hintergrund bis zur Sperre; -1 = aus, -2 = Handy ohne Bildschirmsperre */
+  appLock: () => invoke('app_lock'),
+  /** Das Handy fragt nach Fingerabdruck oder PIN, danach kommt das Ereignis `rf-lock`. */
+  setAppLock: (minutes, title) => invoke('set_app_lock', { minutes, title }),
+  /** Farbe um die Oberfläche herum: Fenster (Desktop) oder Systemleisten (Android) */
+  setFrame: (color, light) => invoke('set_frame', { color, light }),
   checkProxy: () => invoke('check_proxy'),
   /** scope: { guildId, channelId? } für Server, { channelId } für Direktnachrichten */
   searchMessages: (scope, content, filters = {}, offset = 0) => invoke('search_messages', {
@@ -209,6 +237,8 @@ export const api = {
   getNotify: (guildId) => invoke('get_notify', { guildId }),
   /** change: { channelId?, muted?, duration?, level?, suppressEveryone?, suppressRoles? } */
   setNotify: (guildId, change) => invoke('set_notify', { guildId, change }),
+  /** guildId: Server oder '@me' */
+  setFavorite: (guildId, channelId, on) => invoke('set_favorite', { guildId, channelId, on }),
   markRead: ({ guildId = null, channelId = null }) => invoke('mark_read', { guildId, channelId }),
   getMentions: (before = null, guildId = null, roles = true, everyone = true) => invoke('get_mentions', { before, guildId, roles, everyone }),
   deleteMention: (messageId) => invoke('delete_mention', { messageId }),
@@ -260,6 +290,8 @@ export const api = {
   confirmMfa: (ticket, kind, data) => invoke('confirm_mfa', { ticket, kind, data }),
   sendMfaSms: (ticket) => invoke('send_mfa_sms', { ticket }),
 };
+
+const toBlob = (raw) => (raw instanceof Blob ? raw : new Blob([raw instanceof ArrayBuffer ? raw : new Uint8Array(raw)]));
 
 /** Fehlermeldung aus einem abgelehnten invoke() lesbar machen. */
 export function errorText(err) {

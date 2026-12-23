@@ -388,7 +388,7 @@ pub fn get_settings(state: State<'_, AppState>) -> Settings {
 
 #[tauri::command]
 pub fn save_settings(app: AppHandle, state: State<'_, AppState>, settings: Settings) -> CmdResult<()> {
-    if settings.custom_css.len() > MAX_CUSTOM_CSS {
+    if settings.designs.iter().map(|d| &d.css).chain([&settings.custom_css]).any(|css| css.chars().count() > MAX_CUSTOM_CSS) {
         return Err(tr("core.error.cssTooLong"));
     }
     if settings.font_name.chars().count() > 120 {
@@ -405,13 +405,17 @@ pub fn save_settings(app: AppHandle, state: State<'_, AppState>, settings: Setti
         state.http.set_client_info(&client);
     }
     let background_changed = settings.background_connection != previous.background_connection;
-    let status_changed = settings.status != previous.status;
+    let content_changed = settings.notification_content != previous.notification_content;
+    let status_changed = settings.status != previous.status || settings.auto_idle != previous.auto_idle;
     *lock(&state.settings) = settings;
     if status_changed {
         crate::presence::push(&app);
     }
     if background_changed {
         crate::background::sync(&app);
+    }
+    if content_changed {
+        crate::saved::texts_changed(&app);
     }
     crate::voice::settings_changed(&app);
     #[cfg(desktop)]
@@ -426,6 +430,9 @@ pub fn save_settings(app: AppHandle, state: State<'_, AppState>, settings: Setti
 #[tauri::command]
 pub fn set_language(app: AppHandle, strings: HashMap<String, String>) {
     rostfrei_core::i18n::set_catalog(strings);
+    crate::saved::texts_changed(&app);
+    #[cfg(target_os = "android")]
+    crate::app_lock::texts_changed(&app);
     // Das Menü am Symbol in der Leiste soll die neue Sprache auch sprechen
     #[cfg(desktop)]
     crate::desktop::refresh(&app);
@@ -476,5 +483,8 @@ pub fn set_focused(app: &AppHandle, focused: bool) {
 pub fn set_app_visible(app: AppHandle, visible: bool) {
     if cfg!(mobile) {
         set_focused(&app, visible);
+    }
+    if !visible {
+        crate::translate::rest(&app);
     }
 }

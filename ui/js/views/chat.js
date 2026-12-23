@@ -1,14 +1,16 @@
 // Chat-Ansicht: Kopfzeile, Nachrichtenliste und Eingabefeld.
 
+import { fileLabel, tidyFile, tidyText } from '../clean.js';
 import {
   h, clear, avatarEl, userAvatarUrl, groupIconUrl, makeNonce, compareIds, formatDay, isSameDay,
-  isTouch, debounce, copyText, formatBytes, colorHex, emojiUrl, appIconUrl,
+  isTouch, debounce, copyText, formatBytes, roleText, emojiUrl, appIconUrl,
   snowflakeDate, formatClock, formatTimestamp,
 } from '../util.js';
 import { logoUrl } from '../appearance.js';
 import { icon, channelIcon } from '../icons.js';
 import { api, errorText } from '../api.js';
-import { emit, store, MAX_MESSAGES } from '../store.js';
+import { emit, store, MAX_FILES, MAX_MESSAGES } from '../store.js';
+import { getDraft, setDraft } from '../drafts.js';
 import { renderMessage, messageDate, canGroup, isSystem, authorName, markdownContext } from './messages.js';
 import { renderMarkdown, plainPreview } from '../markdown.js';
 import { menu, modal, confirmDialog, copyIdItem, toast, popover } from './overlay.js';
@@ -19,7 +21,8 @@ import { openViewer } from './viewer.js';
 import { saveFile } from './download.js';
 import { stopPlayback } from './player.js';
 import { createRecorder } from './recorder.js';
-import { isSaved, toggleSaved } from './inbox.js';
+import { remindMenu, savedState, toggleSaved } from './remind.js';
+import { canTranslate, hideTranslation, isTranslated, translateMessage, translationOf } from './translate.js';
 import { reportDialog } from './report.js';
 import { followDialog } from './follow.js';
 import { openEmojiPicker } from './emojipicker.js';
@@ -41,8 +44,6 @@ import { t, tn, tNodes } from '../i18n.js';
 
 const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🎉'];
 const MB = 1024 * 1024;
-const MAX_FILES = 10;
-/** Höchstgröße je Datei in MB: nach Nitro-Stufe bzw. Boost-Stufe des Servers */
 const TYPING_MS = 10_000;
 const PAGE = 50;
 const EPHEMERAL = 1 << 6;
@@ -90,7 +91,6 @@ export function createChat(app) {
   let nodeCache = new WeakMap();
   let lastLongPress = 0;
   const nodes = new Map();
-  const drafts = new Map();
   const lastAcked = new Map();
   /** Linie „Neue Nachrichten“: { cid, id (zuletzt gelesen), placed, acked } */
   let unreadMark = null;
@@ -283,7 +283,9 @@ export function createChat(app) {
     callView.show(channel);
     renderCall();
     renderHeader();
-    textarea.value = drafts.get(cid) || '';
+    const draft = getDraft(cid);
+    textarea.value = draft ? draft.text : '';
+    if (draft) tokens.set(cid, new Map(draft.tokens));
     renderComposer();
     renderTyping();
     if (renderGate()) {
@@ -581,6 +583,7 @@ export function createChat(app) {
       componentState: (id) => interactions.messageState(id),
       pickSources,
       onDismiss: (m) => onMessageDelete(m.channel_id, [m.id]),
+      translation: translationOf,
       onReactors: (m, emoji) => showReactions(m, { guildId: guildId(), emoji, onOpenDm: (id) => app.openDm(id), canManage: !!(channel && channel.can_manage_messages) }),
     };
   }
@@ -923,6 +926,7 @@ export function createChat(app) {
     const st = store.messages.get(cid);
     if (!st) return;
     const gone = new Set(ids);
+    ids.forEach(hideTranslation);
     const before = st.list.length;
     st.list = st.list.filter((m) => !gone.has(m.id));
     if (mode && gone.has(mode.message.id)) cancelMode();
@@ -1027,7 +1031,7 @@ export function createChat(app) {
       if (!/^\d{1,20}$/.test(mem.user_id)) continue;
       for (const a of inner.querySelectorAll(`.author[data-uid="${mem.user_id}"]`)) {
         a.textContent = mem.name;
-        a.style.color = mem.color ? colorHex(mem.color) : '';
+        a.style.color = mem.color ? roleText(mem.color) : '';
       }
     }
   }
@@ -1167,8 +1171,13 @@ export function createChat(app) {
       if ((m.reactions || []).length) items.push({ label: t('reactions.view'), icon: 'people', action: () => showReactions(m, { guildId: guildId(), onOpenDm: (id) => app.openDm(id), canManage: !!(channel && channel.can_manage_messages) }) });
       if (!(m.flags & EPHEMERAL)) {
         items.push({ label: t('chat.markUnread'), icon: 'eye', action: () => markUnreadFrom(m) });
-        if (!isSystem(m)) items.push({ label: t(isSaved(m.id) ? 'saved.remove' : 'saved.add'), icon: 'bookmark', action: () => toggleSaved(m) });
+        if (!isSystem(m)) {
+          items.push({ label: t(savedState(m.id) === undefined ? 'saved.add' : 'saved.remove'), icon: 'bookmark', action: () => toggleSaved(m) });
+          items.push({ label: t(savedState(m.id) ? 'saved.change' : 'saved.remind'), icon: 'clock', action: () => remindMenu(m, anchor) });
+        }
       }
+      if (isTranslated(m)) items.push({ label: t('translate.hide'), icon: 'translate', action: () => hideTranslation(m.id) });
+      else if (!isSystem(m) && canTranslate(m)) items.push({ label: t('translate.action'), icon: 'translate', action: () => translate(m) });
       if (m.content) items.push({ label: t('chat.copyText'), icon: 'copy', action: async () => { if (await copyText(m.content)) toast(t('chat.textCopied')); } });
       items.push({ label: t('chat.copyLink'), icon: 'external', action: async () => { if (await copyText(messageLink(m))) toast(t('chat.linkCopied')); } });
       if (!isSystem(m) && !(m.flags & EPHEMERAL)) items.push({ label: t('forward.title'), icon: 'forward', action: () => forwardDialog(m) });
@@ -1205,6 +1214,11 @@ export function createChat(app) {
       onQuick: (em) => react(m, { name: em }, !hasMyReaction(m, { name: em })),
       onClose: () => { if (node) node.classList.remove('menu-open'); },
     });
+  }
+
+  function translate(m) {
+    translateMessage(m, store.channelState(m.channel_id).list, { openChannel: app.openChannel, guildId: guildId() });
+    rerender(m);
   }
 
   /** Bearbeiten geht nur bei eigenen Nachrichten mit Text – nicht bei Sprachnachrichten und Umfragen. */
@@ -1497,7 +1511,7 @@ export function createChat(app) {
     filesEl.hidden = !files.length;
     filesEl.replaceChildren(...files.map((f, i) => h(`div.file-chip${f.spoiler ? '.spoiler-on' : ''}`, { title: `${f.name} (${formatBytes(f.size)})` },
       f.preview ? h('img.chip-pic', { src: f.preview, alt: '' }) : icon('file'),
-      h('span', { text: f.name }),
+      fileLabel(f),
       f.spoiler ? h('small.chip-tag', { text: t('upload.spoilerTag') }) : null,
       /^(image|video)\//.test(f.mime) ? h(`button.chip-btn.alt-btn${f.description ? '.on' : ''}`, {
         type: 'button',
@@ -1533,12 +1547,12 @@ export function createChat(app) {
         break;
       }
       const total = files.reduce((n, f) => n + f.size, 0) + file.size;
-      if (file.size > uploadLimit() || total > 500 * MB) {
+      if (file.size > uploadLimit() || total > 1024 * MB) {
         toast(t('chat.fileTooBig', { name: file.name, max: formatBytes(uploadLimit()) }), 'error');
         continue;
       }
       const mime = file.type || 'application/octet-stream';
-      files.push({ file, name: file.name || 'datei', size: file.size, mime, preview: /^image\/(png|jpeg|gif|webp|avif)$/.test(mime) ? URL.createObjectURL(file) : null });
+      files.push(tidyFile({ file, name: file.name || 'datei', size: file.size, mime, preview: /^image\/(png|jpeg|gif|webp|avif)$/.test(mime) ? URL.createObjectURL(file) : null }, renderFiles));
     }
     renderFiles();
     updateSendState();
@@ -1575,9 +1589,8 @@ export function createChat(app) {
 
   function saveDraft() {
     if (!channelId) return;
-    const text = mode && mode.type === 'edit' ? mode.draft : textarea.value;
-    if (text) drafts.set(channelId, text);
-    else drafts.delete(channelId);
+    const text = (mode && mode.type === 'edit' ? mode.draft : textarea.value) || '';
+    setDraft(channelId, text, [...(tokens.get(channelId) || [])].filter(([token]) => text.includes(token)));
   }
 
   function startReply(m) {
@@ -1644,6 +1657,7 @@ export function createChat(app) {
     textarea.setSelectionRange(pos, pos);
     autosize();
     updateSendState();
+    saveDraft();
   }
 
   function insertMention(user) {
@@ -1936,6 +1950,7 @@ export function createChat(app) {
       if (item.emoji) rememberEmoji(item.key);
       autosize();
       updateSendState();
+      saveDraft();
     },
   });
 
@@ -1984,7 +1999,7 @@ export function createChat(app) {
   async function submit() {
     if (!channelId || !canSend()) return;
     ac.close();
-    const text = textarea.value.trim();
+    const text = tidyText(textarea.value.trim());
     if (mode && mode.type === 'edit') {
       const target = mode.message;
       if (!text) {
@@ -2025,7 +2040,7 @@ export function createChat(app) {
     files = [];
     mode = null;
     textarea.value = '';
-    drafts.delete(channelId);
+    setDraft(channelId, '');
     tokens.delete(channelId);
     lastTypingSent = 0;
     renderBar();
@@ -2172,6 +2187,7 @@ export function createChat(app) {
     try {
       const payload = [];
       for (const f of attachments) {
+        await f.ready;
         if (local.cancelled) throw 'cancelled'; // eslint-disable-line no-throw-literal
         payload.push({
           name: f.name, mime: f.mime, description: f.description || null, spoiler: !!f.spoiler,
@@ -2213,6 +2229,7 @@ export function createChat(app) {
     renderFiles();
     autosize();
     updateSendState();
+    saveDraft();
   }
 
   function retry(m) {
@@ -2295,6 +2312,7 @@ export function createChat(app) {
     autosize();
     updateSendState();
     ac.update();
+    saveDraft();
     if (store.settings.sendTyping && channelId && textarea.value.trim() && !(mode && mode.type === 'edit')
       && Date.now() - lastTypingSent > 8000) {
       lastTypingSent = Date.now();
@@ -2526,6 +2544,16 @@ export function createChat(app) {
       else if (id === 'members' && !membersBtn.hidden) app.toggleMembers();
       else if (id === 'emoji' && canSend()) emojiBtn.click();
       else if (id === 'upload' && canSend() && canAttach()) fileInput.click();
+    },
+    /** Aus einer anderen App Geteiltes ins Eingabefeld legen (share.js); gesendet wird von Hand. */
+    receive(text, list) {
+      if (cmdForm) exitCommand();
+      if (mode) cancelMode();
+      if (text) {
+        focusComposer(true);
+        insertAtCursor(textarea.value.trim() ? `\n${text}` : text, { pad: false });
+      }
+      addFiles(list);
     },
     /** Anruf oder Klingeln hat sich geändert */
     onVoice: renderCall,

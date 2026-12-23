@@ -388,7 +388,15 @@ pub struct ChannelNotify {
     pub mute_end: Option<String>,
     /// 0 alle, 1 Erwähnungen, 2 nichts, 3 wie Server
     pub level: u8,
+    /// Weitere Kennzeichen, etwa „Favorit“; beim Ändern bleiben die übrigen erhalten
+    #[serde(skip)]
+    pub flags: u64,
 }
+
+/// Kanal oder Unterhaltung ist oben angeheftet.
+const OVERRIDE_FAVORITE: u64 = 1 << 11;
+/// Der Kanal gehört in die eigene Kanalliste (Server mit wählbaren Kanälen).
+const OVERRIDE_OPT_IN: u64 = 1 << 12;
 
 /// Benachrichtigungen eines Servers (oder `@me` für Direktnachrichten).
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -557,6 +565,7 @@ pub struct SwitchChannel {
     pub unread: bool,
     pub mentions: u32,
     pub muted: bool,
+    pub favorite: bool,
 }
 
 /// Eigener Status-Text (Discord-Einstellung `custom_status`).
@@ -665,6 +674,9 @@ pub struct ChannelView {
     pub unread: bool,
     pub mentions: u32,
     pub muted: bool,
+    /// Oben angeheftet
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub favorite: bool,
     pub slowmode: u32,
     /// Threads erstellen (Text) bzw. Beiträge schreiben (Forum)
     pub can_create_threads: bool,
@@ -696,6 +708,9 @@ pub struct DmView {
     pub unread: bool,
     pub mentions: u32,
     pub muted: bool,
+    /// Oben angeheftet
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub favorite: bool,
     /// Gruppe, die du erstellt hast
     pub owner: bool,
     /// Nachrichtenanfrage (noch nicht angenommen)
@@ -811,6 +826,8 @@ pub struct Session {
     gateway_session: Option<String>,
     /// In Discord gespeicherter Status (`online`, `idle`, `dnd`, `invisible`)
     settings_status: Option<String>,
+    /// Nach so vielen Sekunden ohne Eingabe sollen Mitteilungen ans Handy gehen
+    afk_timeout: Option<u64>,
     custom_status: Option<CustomStatus>,
     /// Anrufe in privaten Kanälen
     calls: HashMap<String, voice::Call>,
@@ -896,6 +913,7 @@ impl Session {
             member_list: None,
             gateway_session: d["session_id"].as_str().map(str::to_string),
             settings_status: None,
+            afk_timeout: None,
             custom_status: None,
             calls: HashMap::new(),
             stages: HashMap::new(),
@@ -986,7 +1004,15 @@ impl Session {
             changed |= cs != self.custom_status;
             self.custom_status = cs;
         }
+        if let Some(secs) = settings["afk_timeout"].as_u64() {
+            self.afk_timeout = Some(secs);
+        }
         changed
+    }
+
+    /// In Discord eingestellt (1 bis 10 Minuten): ab wann ohne Eingabe Mitteilungen ans Handy gehen.
+    pub fn afk_timeout(&self) -> Option<u64> {
+        self.afk_timeout
     }
 
     /// In Discord gespeicherter Status – für „automatisch“ beim Ändern der Präsenz.
@@ -1255,6 +1281,7 @@ impl Session {
                     muted,
                     mute_end: muted.then(|| str_field(&o["mute_config"], "end_time")).flatten(),
                     level: o["message_notifications"].as_u64().filter(|l| *l <= 3).map(|l| l as u8).unwrap_or(3),
+                    flags: o["flags"].as_u64().unwrap_or(0),
                 },
             );
         }
@@ -1391,6 +1418,27 @@ impl Session {
         (unread, mentions)
     }
 
+    fn override_flags(&self, key: &str, channel_id: &str) -> u64 {
+        self.notify.get(key).and_then(|n| n.channels.get(channel_id)).map_or(0, |c| c.flags)
+    }
+
+    fn is_favorite(&self, key: &str, channel_id: &str) -> bool {
+        self.override_flags(key, channel_id) & OVERRIDE_FAVORITE != 0
+    }
+
+    /// Änderung für `PATCH …/settings`, die einen Kanal oben anheftet bzw. löst.
+    /// `key` = Server-ID oder `@me` (Direktnachrichten).
+    pub fn favorite_body(&self, key: &str, channel_id: &str, on: bool) -> Value {
+        let private = key == "@me";
+        let flags = self.override_flags(if private { DM_SETTINGS_KEY } else { key }, channel_id);
+        let flags = match (on, private) {
+            (true, true) => flags | OVERRIDE_FAVORITE,
+            (true, false) => flags | OVERRIDE_FAVORITE | OVERRIDE_OPT_IN,
+            (false, _) => flags & !OVERRIDE_FAVORITE,
+        };
+        json!({ "channel_overrides": { channel_id: { "flags": flags } } })
+    }
+
     fn dm_muted(&self, channel_id: &str) -> bool {
         self.notify
             .get(DM_SETTINGS_KEY)
@@ -1491,6 +1539,7 @@ impl Session {
             unread,
             mentions,
             muted: self.dm_muted(&pc.id),
+            favorite: self.is_favorite(DM_SETTINGS_KEY, &pc.id),
             owner: pc.kind == GROUP_DM && pc.owner_id.as_deref() == Some(self.me.id.as_str()),
             request: pc.request,
             spam: pc.spam,
@@ -1519,6 +1568,7 @@ impl Session {
                     unread: c.unread,
                     mentions: c.mentions,
                     muted: c.muted,
+                    favorite: c.favorite,
                 });
             }
         }
@@ -1630,6 +1680,7 @@ impl Session {
             unread,
             mentions,
             muted: self.guild_muted(&guild.id) || self.channel_muted(&guild.id, ch),
+            favorite: ch.thread.is_none() && self.is_favorite(&guild.id, &ch.id),
             slowmode: ch.slowmode,
             can_create_threads,
             can_use_commands: is_messageable(ch.kind) && perms & permissions::USE_APPLICATION_COMMANDS != 0,
@@ -3543,7 +3594,7 @@ mod tests {
         // Benachrichtigungen
         let n = s.notify_view("1");
         assert_eq!((n.level, n.muted), (0, false));
-        assert_eq!(n.channels["22"], ChannelNotify { muted: true, mute_end: None, level: 3 });
+        assert_eq!(n.channels["22"], ChannelNotify { muted: true, mute_end: None, level: 3, flags: 0 });
         // Antwort auf PATCH (Overrides als Objekt) wird übernommen
         s.apply_notify_settings(&json!({"guild_id": "1", "muted": true, "mute_config": {"end_time": "2999-01-01T00:00:00Z"},
             "channel_overrides": {"20": {"muted": false, "message_notifications": 1}}}));
@@ -3551,6 +3602,19 @@ mod tests {
         assert!(n.muted && n.mute_end.as_deref() == Some("2999-01-01T00:00:00Z"));
         assert_eq!(n.channels["20"].level, 1);
         assert_eq!(s.notify_view("@me").level, 0);
+
+        // Favoriten: Andere Kennzeichen (hier 1 << 14) bleiben beim Anheften und Lösen erhalten
+        let flags = |v: &Value, id: &str| v["channel_overrides"][id]["flags"].as_u64().expect("Kennzeichen");
+        assert_eq!(flags(&s.favorite_body("1", "20", true), "20"), 0b11 << 11);
+        assert_eq!(flags(&s.favorite_body("@me", "40", true), "40"), 1 << 11);
+        let entry = |id: &str, flags: u64| json!({"channel_id": id, "muted": false, "message_notifications": 3, "flags": flags});
+        let changes = s.apply_notify_settings(&json!({"guild_id": "1", "channel_overrides": [entry("20", 0b1011 << 11)]}));
+        assert!(changes.iter().any(|c| matches!(c, Change::Channels(g) if g == "1")));
+        s.apply_notify_settings(&json!({"guild_id": null, "channel_overrides": [entry("40", 1 << 11)]}));
+        assert!(s.guild_channels("1").iter().all(|c| c.favorite == (c.id == "20")));
+        assert!(s.snapshot().dms.iter().all(|d| d.favorite == (d.id == "40")));
+        assert!(s.switch_index().iter().any(|c| c.id == "20" && c.favorite));
+        assert_eq!(flags(&s.favorite_body("1", "20", false), "20"), 0b1010 << 11);
 
         // Gelesen markieren: nur Kanal 20 ist ungelesen
         let targets = s.ack_targets(Some("1"), None);
@@ -3623,6 +3687,9 @@ mod tests {
         assert_eq!(s.settings_status(), Some("idle"));
         assert!(s.apply("USER_SETTINGS_UPDATE", &json!({"status": "idle"})).is_empty());
         assert!(s.apply("USER_SETTINGS_UPDATE", &json!({"theme": "dark"})).is_empty());
+        assert_eq!(s.afk_timeout(), None);
+        assert!(s.apply("USER_SETTINGS_UPDATE", &json!({"afk_timeout": 120})).is_empty());
+        assert_eq!(s.afk_timeout(), Some(120));
         // Server verlassen: verschwindet auch aus dem Ordner
         s.apply("GUILD_DELETE", &json!({"id": "3"}));
         assert_eq!(s.snapshot().folders[0].guild_ids, ["4"]);

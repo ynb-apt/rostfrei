@@ -42,10 +42,16 @@
     "linux": {
       "deb": {
         "depends": ["libwebkit2gtk-4.1-0"],
-        "recommends": ["gstreamer1.0-pipewire", "gstreamer1.0-libav", "gstreamer1.0-plugins-bad"]
+        "recommends": ["gstreamer1.0-pipewire", "gstreamer1.0-libav", "gstreamer1.0-plugins-bad"],
+        "files": {
+          "/usr/share/doc/rostfrei/copyright": "../ui/licenses/THIRD-PARTY.txt"
+        }
       },
       "appimage": {
-        "bundleMediaFramework": true
+        "bundleMediaFramework": true,
+        "files": {
+          "/usr/share/doc/rostfrei/copyright": "../ui/licenses/THIRD-PARTY.txt"
+        }
       }
     },
     "android": {

@@ -111,6 +111,7 @@ fn on_ready(app: &AppHandle, data: Value) {
     // Neue Sitzung: Abos (z. B. die Mitgliederliste) sind weg
     emit(app, "rf:ready", ());
     crate::presence::after_ready(app);
+    crate::saved::after_ready(app);
     crate::voice::on_ready(app);
     #[cfg(desktop)]
     crate::desktop::refresh(app);
@@ -219,6 +220,7 @@ fn on_dispatch(app: &AppHandle, name: &str, data: Value) {
             emit(app, "rf:autocomplete", json!({"nonce": data["nonce"], "choices": data["choices"]}))
         }
         "GUILD_APPLICATION_COMMAND_INDEX_UPDATE" => emit(app, "rf:command_index", json!({"guild_id": data["guild_id"]})),
+        "SAVED_MESSAGE_CREATE" | "SAVED_MESSAGE_DELETE" => crate::saved::on_gateway(app, name, &data),
         "CHANNEL_PINS_UPDATE" => emit(app, "rf:pins_update", json!({"channel_id": data["channel_id"]})),
         "TYPING_START" => {
             let user_id = data["user_id"].as_str().unwrap_or_default().to_string();

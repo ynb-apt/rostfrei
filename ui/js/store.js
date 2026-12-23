@@ -18,7 +18,7 @@ export function emit(event, data) {
   }
 }
 
-function loadJson(key, fallback) {
+export function loadJson(key, fallback) {
   try {
     const v = localStorage.getItem(key);
     return v ? JSON.parse(v) : fallback;
@@ -27,7 +27,7 @@ function loadJson(key, fallback) {
   }
 }
 
-function saveJson(key, value) {
+export function saveJson(key, value) {
   try {
     localStorage.setItem(key, JSON.stringify(value));
   } catch {
@@ -36,6 +36,8 @@ function saveJson(key, value) {
 }
 
 export const MAX_MESSAGES = 400;
+/** Dateien je Nachricht (Vorgabe von Discord) */
+export const MAX_FILES = 10;
 
 export const store = {
   platform: 'linux',
@@ -48,6 +50,8 @@ export const store = {
   account: {},
   /** Eigener Status-Text { text, emoji_name, emoji_id, expires_at } oder null */
   customStatus: null,
+  /** Seit einer Weile keine Eingabe: Andere sehen „abwesend“ */
+  away: false,
   guilds: [],
   /** Server-Ordner der Leiste: { id, name, color, guild_ids } */
   folders: [],
@@ -64,6 +68,8 @@ export const store = {
   typing: new Map(),
   /** Freunde, Anfragen und Blockierte (FriendView aus dem Rust-Kern) */
   friends: [],
+  /** Gemerkte Nachrichten { id: Zeitpunkt der Erinnerung|null }, wie viele fällig sind und wie viele nur auf diesem Gerät stehen */
+  saved: { messages: {}, due: 0, local: 0 },
   /** Andere Konten auf diesem Gerät { id, username, global_name, avatar } */
   accounts: [],
 
@@ -96,8 +102,8 @@ export const store = {
   /** Größte Datei (Bytes), die Konto oder Server erlauben */
   uploadLimit(guildId = null) {
     const guild = guildId && this.guild(guildId);
-    const nitro = { 1: 50, 2: 500, 3: 50 }[this.account.premium_type] || 10;
-    const boost = { 2: 50, 3: 100 }[guild ? guild.premium_tier : 0] || 10;
+    const nitro = { 1: 50, 2: 1024, 3: 50 }[this.account.premium_type] || 20;
+    const boost = { 2: 50, 3: 100 }[guild ? guild.premium_tier : 0] || 20;
     return Math.max(nitro, boost) * 1024 * 1024;
   },
 
@@ -137,6 +143,7 @@ export const store = {
   reset() {
     this.me = null;
     this.customStatus = null;
+    this.away = false;
     this.guilds = [];
     this.folders = [];
     this.dms = [];

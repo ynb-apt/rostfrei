@@ -77,6 +77,13 @@ object Notices {
   // Eigene Adresse je Kanal: Sonst teilten sich alle Mitteilungen einen PendingIntent
   private fun address(key: String) = Uri.fromParts("rostfrei", key, null)
 
+  /** Antippen öffnet Rostfrei und meldet `key` über opened(). */
+  fun open(context: Context, key: String): PendingIntent {
+    val intent = Intent(context, MainActivity::class.java).setAction(ACTION_OPEN).setData(address(key)).putExtra(EXTRA_KEY, key)
+      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+    return PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+  }
+
   private fun button(key: String, kind: Int, offline: String, mutable: Boolean): PendingIntent {
     val intent = Intent(app, NoticeReceiver::class.java).setData(address(key))
       .putExtra(EXTRA_KEY, key).putExtra(EXTRA_KIND, kind).putExtra(EXTRA_OFFLINE, offline)
@@ -108,8 +115,6 @@ object Notices {
   private fun post(key: String, style: NotificationCompat.MessagingStyle, labels: Array<String>) {
     val manager = manager()
     manager.createNotificationChannel(NotificationChannel(CHANNEL, labels[0], NotificationManager.IMPORTANCE_HIGH))
-    val open = Intent(app, MainActivity::class.java).setAction(ACTION_OPEN).setData(address(key)).putExtra(EXTRA_KEY, key)
-      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
     val reply = NotificationCompat.Action.Builder(0, labels[1], button(key, ANSWER, labels[3], true))
       .addRemoteInput(RemoteInput.Builder(REPLY).setLabel(labels[1]).build())
       .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
@@ -125,7 +130,7 @@ object Notices {
       .setPriority(NotificationCompat.PRIORITY_HIGH)
       .setDefaults(NotificationCompat.DEFAULT_ALL)
       .setAutoCancel(true)
-      .setContentIntent(PendingIntent.getActivity(app, 0, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+      .setContentIntent(open(app, key))
       .addAction(reply.build())
       .addAction(read.build())
       .build()
@@ -135,6 +140,9 @@ object Notices {
       Log.w(TAG, "Mitteilung nicht möglich", e)
     }
   }
+
+  /** Neuer Stand aller Erinnerungen an gemerkte Nachrichten */
+  @JvmStatic fun remind(list: String, name: String) = Reminders.set(app, list, name)
 
   @JvmStatic fun close(key: String) = manager().cancel(key, ID)
 

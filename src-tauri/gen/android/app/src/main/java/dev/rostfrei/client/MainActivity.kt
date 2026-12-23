@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -12,6 +13,7 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.os.Bundle
 import android.view.View
+import android.webkit.WebView
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -20,6 +22,7 @@ import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.ProxyConfig
 import androidx.webkit.ProxyController
@@ -42,16 +45,23 @@ class MainActivity : TauriActivity() {
   private val microphoneQuestion =
     registerForActivityResult(ActivityResultContracts.RequestPermission()) { microphone = if (it) 1 else 2 }
 
+  private val lock = AppLock(this)
+
   override fun onCreate(savedInstanceState: Bundle?) {
     VoiceAudio.setUp(this)
     Notices.setUp(this)
-    // Helle Symbole in den Systemleisten, passend zum dunklen Rahmen.
+    // Helle Symbole in den Systemleisten, passend zum dunklen Rahmen beim Start;
+    // danach bestimmt das gewählte Design, siehe setFrame().
     enableEdgeToEdge(
       statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
       navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
     )
     super.onCreate(savedInstanceState)
-    if (savedInstanceState == null) Notices.opened(intent)
+    lock.created()
+    if (savedInstanceState == null) {
+      Notices.opened(intent)
+      if (!Shared.received(this, intent) { tellPage("rf-shared") }) Shared.cleanUp(this)
+    }
 
     // Systemleisten, Kamera-Aussparung und Bildschirmtastatur als Innenabstand:
     // Die Oberfläche bleibt vollständig sichtbar und das Eingabefeld rutscht mit
@@ -73,14 +83,79 @@ class MainActivity : TauriActivity() {
     // „Annehmen“ in der Mitteilung zu einem Anruf
     if (VoiceAudio.isAccept(intent)) VoiceAudio.press(VoiceAudio.ACCEPT)
     Notices.opened(intent)
+    Shared.received(this, intent) { tellPage("rf-shared") }
+  }
+
+  override fun onStart() {
+    super.onStart()
+    lock.started()
+  }
+
+  override fun onResume() {
+    super.onResume()
+    lock.resumed()
   }
 
   override fun onStop() {
     super.onStop()
+    lock.stopped()
     // Erst im Hintergrund umschalten: Wechselt der Starter-Eintrag, während die
     // App sichtbar ist, schließen manche Android-Versionen sie sofort.
     applyPendingIcon()
   }
+
+  /** Dateiauswahl und Kamera aus der WebView */
+  @Deprecated("Läuft über registerForActivityResult(), kommt aber hier vorbei")
+  @Suppress("DEPRECATION")
+  override fun startActivityForResult(intent: Intent, requestCode: Int, options: Bundle?) {
+    super.startActivityForResult(intent, requestCode, options)
+    lock.opened()
+  }
+
+  private var webView: WebView? = null
+
+  override fun onWebViewCreate(webView: WebView) {
+    this.webView = webView
+    lock.attach(webView)
+  }
+
+  override fun onConfigurationChanged(newConfig: Configuration) {
+    super.onConfigurationChanged(newConfig)
+    // Hell oder dunkel kann sich geändert haben: Die Oberfläche fragt nach.
+    tellPage("rf-system-theme")
+  }
+
+  /** Meldet der Oberfläche (nicht Discords Loginseite) ein Ereignis; was es damit auf sich hat, fragt sie selbst ab. */
+  private fun tellPage(event: String) {
+    val web = webView ?: return
+    if (web.url?.startsWith("http://tauri.localhost") == true) {
+      web.evaluateJavascript("window.dispatchEvent(new Event('$event'))", null)
+    }
+  }
+
+  /** Per JNI (src-tauri/src/share.rs): aus einer anderen App Geteiltes, siehe Shared.take(). */
+  fun takeShared(): String = Shared.take()
+
+  /** Per JNI aus Rust (src-tauri/src/theme.rs): Ist das System gerade dunkel? */
+  fun systemDark(): Boolean =
+    (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+
+  /** Per JNI aus Rust: Farbe hinter Status- und Navigationsleiste, bei `light` mit dunklen Symbolen. */
+  fun setFrame(color: Int, light: Boolean) {
+    window.decorView.setBackgroundColor(color)
+    WindowCompat.getInsetsController(window, window.decorView).apply {
+      isAppearanceLightStatusBars = light
+      isAppearanceLightNavigationBars = light
+    }
+    lock.framed(light)
+  }
+
+  // Per JNI (src-tauri/src/app_lock.rs): App-Sperre, siehe AppLock
+  fun lockState(): Int = lock.state()
+
+  fun changeLock(minutes: Int, title: String) = lock.change(minutes, title) { tellPage("rf-lock") }
+
+  fun setLockText(unlock: String) = lock.setText(unlock)
 
   /** Per JNI aus Rust (src-tauri/src/app_icon.rs): App-Icon vormerken. */
   fun setLauncherIcon(id: String): Boolean {

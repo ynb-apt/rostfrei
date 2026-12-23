@@ -20,6 +20,14 @@ function tone(seconds) {
   for (let i = 0; i < n; i++) v.setUint8(44 + i, 128 + Math.round(20 * Math.sin((i / rate) * 2 * Math.PI * (330 + 60 * Math.sin(i / 2500)))));
   return new Uint8Array(v.buffer);
 }
+/** Nachricht zum Übersetzen und was die Vorschau daraus macht */
+const FRENCH = 'Salut ! Quelqu’un a déjà essayé la **nouvelle version** ? Chez moi elle démarre deux fois plus vite. https://example.org/notes';
+const FRENCH_IN = {
+  de: 'Hallo! Hat jemand schon die **neue Version** ausprobiert? Bei mir startet sie doppelt so schnell. https://example.org/notes',
+  en: 'Hi! Has anyone tried the **new version** yet? For me it starts twice as fast. https://example.org/notes',
+};
+const TRANSLATABLE = 'af ar az be bg bn bs ca cs da de el en es et eu fa fi fr gl gu he hi hr hu id is it ja kn ko lt lv ml mr ms nb nl pl pt ro ru sk sl sq sr sv ta te th tl tr ug uk ur vi zh-Hans zh-Hant'.split(' ');
+const packSize = (name) => (name.endsWith('-en') ? 17_800_000 : 24_100_000);
 const base64 = (bytes) => btoa(Array.from(bytes, (b) => String.fromCharCode(b)).join(''));
 const levels = (n) => Uint8Array.from({ length: n }, (_, i) => Math.round(40 + 190 * Math.abs(Math.sin(i * 0.7) * Math.cos(i * 0.23))));
 
@@ -30,6 +38,12 @@ export function messageHandlers(env) {
   const saved = new Map();
   const staged = new Map();
   const cancelled = new Map();
+  const packs = new Set();
+  // ?teilen → eine andere App hat etwas geteilt (wie Shared.kt unter Android)
+  let shared = new URLSearchParams(location.search).has('teilen') ? { text: L('Schau dir das an: https://example.org/bilder?utm_source=app', 'Look at this: https://example.org/pictures?utm_source=app'), files: [
+    { name: 'IMG_2041.svg', mime: 'image/svg+xml', size: 0, readable: true, bytes: new TextEncoder().encode(decodeURIComponent(picture('#4b79a1', '#283e51', '🏔️').split(',')[1])) },
+  ] } : null;
+  let sharedFiles = [];
   let recording = null;
 
   const file = (id, name, type, size, extra = {}) => ({ id, filename: name, content_type: type, size, url: `https://cdn.discordapp.com/attachments/1/${id}/${encodeURIComponent(name)}`, proxy_url: `https://media.discordapp.net/attachments/1/${id}/${encodeURIComponent(name)}`, ...extra });
@@ -41,6 +55,7 @@ export function messageHandlers(env) {
       '```rust\n/// Begrüßt jemanden.\npub fn gruss(name: &str) -> String {\n    // höflich bleiben\n    let mal = 3;\n    format!("Hallo, {name}!").repeat(mal)\n}\n```\n```diff\n- alt\n+ neu\n```\n```ansi\n\u001b[1;31mFehler:\u001b[0m Datei fehlt\n```',
       '```rust\n/// Greets someone.\npub fn greet(name: &str) -> String {\n    // stay polite\n    let times = 3;\n    format!("Hello, {name}!").repeat(times)\n}\n```\n```diff\n- old\n+ new\n```\n```ansi\n\u001b[1;31mError:\u001b[0m file missing\n```');
     return [
+      msg(cid, MARA, FRENCH, 64 * MIN),
       msg(cid, JONAS, code, 58 * MIN),
       msg(cid, LEA, L('Drei Bilder vom Wochenende:', 'Three pictures from the weekend:'), 50 * MIN, { attachments: [
         image('31', L('berge.svg', 'mountains.svg'), picture('#4b79a1', '#283e51', '🏔️'), 640, 420, { description: L('Schneebedeckte Berge im Abendlicht', 'Snow-covered mountains at dusk') }),
@@ -92,15 +107,20 @@ export function messageHandlers(env) {
     emit('rf:message_update', { ...m }, 60);
     return { ...m };
   };
+  // Gemerkt: { channel_id, message_id, saved_at, due_at, message, local, passing } wie src-tauri/src/saved.rs
+  const savedView = () => ({
+    messages: Object.fromEntries([...saved.values()].map((x) => [x.message_id, x.due_at])),
+    due: [...saved.values()].filter((x) => x.due_at && x.due_at <= Date.now()).length,
+    local: [...saved.values()].filter((x) => x.local).length,
+  });
+  const savedChanged = () => {
+    emit('rf:saved', savedView(), 30);
+    for (const { due_at: at } of saved.values()) if (at > Date.now() && at - Date.now() < 3_600_000) setTimeout(() => emit('rf:saved', savedView()), at - Date.now() + 5);
+    return null;
+  };
+  // ?ohne-nitro → Discord führt die Liste nicht
+  const local = new URLSearchParams(location.search).has('ohne-nitro');
   const extra = {
-    savedMessages: () => ({ results: [...saved.values()].reverse() }),
-    saveMessage: (ids) => {
-      const m = env.find(ids.channel, ids.message);
-      const entry = { message: m ? { ...m } : null, save_data: { channel_id: ids.channel, message_id: ids.message, saved_at: new Date().toISOString(), due_at: null } };
-      saved.set(ids.message, entry);
-      return entry;
-    },
-    unsaveMessage: (ids) => { saved.delete(ids.message); return null; },
     crosspost: (ids) => change(ids, (m) => ({ flags: (m.flags || 0) | 1 })),
     messageFlags: (ids, q, body) => change(ids, (m) => ({ flags: body.flags, embeds: body.flags & 4 ? [] : m._embeds || m.embeds, _embeds: m._embeds || m.embeds })),
     clearReactions: (ids) => { change(ids, () => ({ reactions: [] })); emit('rf:reaction_clear', { channel_id: ids.channel, message_id: ids.message }, 80); return null; },
@@ -136,6 +156,36 @@ export function messageHandlers(env) {
       if (/kaputt|broken/.test(url)) return fail(L('Netzwerkfehler', 'Network error'));
       return { name: name || 'datei', path: `/home/rostfan/Downloads/${name || 'datei'}` };
     },
+    translate_languages: () => ({ languages: TRANSLATABLE, installed: [...packs].sort().map((name) => ({ name, size: Math.round(packSize(name) * 1.6) })) }),
+    /** Errät Französisch an seinen Zeichen; alles andere gilt als Sprache der Vorschau. */
+    translate_text: ({ text, to, from }) => {
+      const found = from || (/[àâçéèêëîïôûùœ]|\b(je|est|une|les|vous)\b/i.test(text) ? 'fr' : /\p{L}{4}/u.test(text) ? L('de', 'en') : null);
+      if (!found || found === to) return later({ from: found, text: null, missing: [] }, 60);
+      const route = [found === 'en' ? null : `${found}-en`, to === 'en' ? null : `en-${to}`].filter(Boolean);
+      const missing = route.filter((name) => !packs.has(name)).map((name) => ({ name, size: packSize(name) }));
+      const answer = text === FRENCH ? FRENCH_IN[to] || FRENCH_IN.en : `[${found} → ${to}] ${text}`;
+      return later({ from: found, text: missing.length ? null : answer, missing }, 250);
+    },
+    async fetch_packs({ id, names }) {
+      const total = names.reduce((sum, name) => sum + packSize(name), 0);
+      for (let i = 1; i <= 10; i++) {
+        await later(null, 90);
+        if (cancelled.delete(id)) throw 'cancelled'; // eslint-disable-line no-throw-literal
+        emit('rf:packs', { id, received: Math.round((total * i) / 10), total });
+      }
+      names.forEach((name) => packs.add(name));
+      return null;
+    },
+    remove_pack: ({ name }) => { packs.delete(name); return null; },
+    take_shared: () => {
+      if (!shared) return null;
+      sharedFiles = shared.files.map((f) => f.bytes);
+      const answer = { text: shared.text, files: shared.files.map(({ bytes, ...f }) => ({ ...f, size: bytes ? bytes.length : f.size })) };
+      shared = null;
+      return answer;
+    },
+    read_shared: ({ file: i, at }) => later(new Blob([sharedFiles[i].slice(at, at + 4_194_304)]), 60),
+    drop_shared: () => { sharedFiles = []; return null; },
     show_download: ({ path }) => { console.info('[Vorschau] Würde zeigen:', path); return null; },
     fetch_media: () => later(new Blob([tone(6)]), 200),
     record_start: () => {
@@ -150,6 +200,23 @@ export function messageHandlers(env) {
       const seconds = Math.max(0.3, (Date.now() - recording.start) / 1000);
       recording = null;
       return keep ? later({ data: base64(tone(Math.min(seconds, 8))), duration: seconds, waveform: base64(levels(Math.min(256, Math.ceil(seconds * 10)))) }, 60) : null;
+    },
+    saved_state: savedView,
+    saved_list: () => later([...saved.values()].sort((a, b) => (a.due_at || Infinity) - (b.due_at || Infinity) || b.saved_at - a.saved_at), 40),
+    save_message: ({ channelId, messageId, dueAt, message }) => {
+      const old = saved.get(messageId);
+      saved.set(messageId, {
+        channel_id: channelId, message_id: messageId, saved_at: Date.now(), due_at: dueAt, local,
+        message: env.find(channelId, messageId) || message, passing: !!dueAt && (!old || old.passing),
+      });
+      return savedChanged();
+    },
+    unsave_message: ({ messageId }) => { saved.delete(messageId); return savedChanged(); },
+    finish_reminder: ({ messageId }) => {
+      const old = saved.get(messageId);
+      if (old && old.passing) saved.delete(messageId);
+      else if (old) old.due_at = null;
+      return savedChanged();
     },
   };
   return { handlers, extra, mediaChannel, upload };

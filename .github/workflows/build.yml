@@ -26,10 +26,15 @@ jobs:
       # Übersetzungen (App und Website) und den Bau der Website prüfen – Node ist auf dem Runner vorhanden
       - name: Übersetzungen
         run: node tools/i18n-check.mjs
+      - name: Fotos und Links säubern
+        run: node --test tools/clean.test.mjs
       - name: Website
         run: node tools/build-site.mjs "$RUNNER_TEMP/site"
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      # Passt sie noch zu Cargo.lock?
+      - name: Lizenzliste
+        run: node tools/licenses.mjs check
       - run: cargo test --workspace --locked
 
   linux:
@@ -63,14 +68,17 @@ jobs:
       SYSLIB: /usr/lib/x86_64-linux-gnu
       # Muss zum Dienst des Systems passen, also nicht mitbringen
       LINUXDEPLOY_EXCLUDED_LIBRARIES: libpipewire-0.3.so.0
+      PACKAGES: >-
+        libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev
+        patchelf nasm libgstreamer-plugins-base1.0-dev
+        gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad
+        gstreamer1.0-gl gstreamer1.0-alsa gstreamer1.0-pipewire
     steps:
       - uses: actions/checkout@v5
       - name: Systempakete
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev \
-            patchelf nasm libgstreamer-plugins-base1.0-dev gstreamer1.0-plugins-{base,good,bad} \
-            gstreamer1.0-{gl,alsa,pipewire}
+          sudo apt-get install -y $PACKAGES
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -107,7 +115,15 @@ jobs:
           module="$SYSLIB/enchant-2/enchant_hunspell.so"
           jq -n --arg m "$module" --arg l "$PWD/tools/h264/LICENSE-OpenH264" \
             '{bundle: {linux: {appimage: {files: {($m): $m, "/usr/share/doc/openh264/copyright": $l}}}}}' > "$RUNNER_TEMP/appimage.json"
+      # Zu allen Bibliotheken gehören Lizenzhinweise und die Angabe, wo ihr Quellcode liegt
+      - name: Lizenzhinweise
+        run: node tools/appimage-notices.mjs prepare "$RUNNER_TEMP/appimage.json" $PACKAGES
       - run: cargo tauri build --bundles appimage --config "$RUNNER_TEMP/appimage.json"
+      - name: Lizenzhinweise prüfen
+        run: |
+          cd "$RUNNER_TEMP"
+          "$GITHUB_WORKSPACE"/target/release/bundle/appimage/*.AppImage --appimage-extract > /dev/null
+          node "$GITHUB_WORKSPACE/tools/appimage-notices.mjs" check squashfs-root
       - uses: actions/upload-artifact@v4
         with:
           name: rostfrei-appimage
@@ -171,6 +187,12 @@ jobs:
         run: |
           export NDK_HOME="$ANDROID_HOME/ndk/$NDK_VERSION"
           cargo tauri android build --apk --target aarch64
+      # Kennt die Lizenzliste alle Bibliotheken, die Gradle in die App gepackt hat?
+      - name: Lizenzliste
+        working-directory: src-tauri/gen/android
+        run: |
+          ./gradlew -q :app:dependencies --configuration universalReleaseRuntimeClasspath |
+            node ../../../tools/licenses.mjs gradle
       # Wie bei Linux und Windows: Name mit Version statt „app-universal-release.apk“
       - name: APK benennen
         run: |

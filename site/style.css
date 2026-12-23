@@ -226,6 +226,14 @@ figure { margin: 0; }
 .sw-fjord { --a: #272d38; --b: #81b8d0; }
 .sw-lavender { --a: #201a2b; --b: #b197fc; }
 .sw-sepia { --a: #f4ecdb; --b: #b5621b; }
+.sw-mocha { --a: #1e1e2e; --b: #cba6f7; }
+.sw-latte { --a: #eff1f5; --b: #8839ef; }
+.sw-dracula { --a: #282a36; --b: #bd93f9; }
+.sw-nord { --a: #2e3440; --b: #88c0d0; }
+.sw-gruvbox { --a: #282828; --b: #fe8019; }
+.sw-tokyo-night { --a: #1a1b26; --b: #7aa2f7; }
+.sw-rose-pine { --a: #191724; --b: #c4a7e7; }
+.sw-everforest { --a: #2d353b; --b: #a7c080; }
 .theme-view img { transition: opacity .25s ease; }
 .theme-view img.loading { opacity: .4; }
 

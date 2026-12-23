@@ -6,7 +6,7 @@ import { api, errorText } from '../api.js';
 import { t } from '../i18n.js';
 import { icon } from '../icons.js';
 import { store } from '../store.js';
-import { h } from '../util.js';
+import { h, roleText } from '../util.js';
 import { activityText, avatarWithStatus } from './people.js';
 
 const ROW = 44;
@@ -206,7 +206,7 @@ export function createMemberList(app) {
     avatarWithStatus(user, m.name, m.status, '', guildId, m.avatar),
     h('span.ml-text', null,
       h('span.ml-name', null,
-        h('b', { text: m.name, style: m.color ? { color: `#${m.color.toString(16).padStart(6, '0')}` } : null }),
+        h('b', { text: m.name, style: m.color ? { color: roleText(m.color) } : null }),
         m.owner ? h('span.ml-owner', { title: t('members.owner'), role: 'img', 'aria-label': t('members.owner') }, icon('crown')) : null,
         m.bot ? h('span.tag', { text: t('messages.tagBot') }) : null),
       sub ? h('small.ml-sub', { text: sub }) : null));

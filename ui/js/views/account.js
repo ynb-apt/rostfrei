@@ -7,6 +7,7 @@ import { copyText, formatFull, formatRelative, h, avatarEl, userAvatarUrl } from
 import { icon } from '../icons.js';
 import { qrSvg } from '../qr.js';
 import { store } from '../store.js';
+import { forgetDrafts } from '../drafts.js';
 import { t } from '../i18n.js';
 import { confirmDialog, modal, toast } from './overlay.js';
 import { checkRow, field, formDialog, guard, selectInput, textInput } from './form.js';
@@ -273,7 +274,10 @@ export function storedAccounts(onSwitch, own = null, onCount = () => {}) {
     type: 'button', title: t('common.remove'), 'aria-label': `${t('common.remove')}: ${a.username}`,
     onClick: async () => {
       const ok = await confirmDialog({ title: t('accounts.removeTitle', { name: a.username }), text: t('accounts.removeText'), confirmLabel: t('common.remove'), danger: true });
-      if (ok && await guard(() => api.forgetAccount(a.id).then(() => true))) load();
+      if (ok && await guard(() => api.forgetAccount(a.id).then(() => true))) {
+        forgetDrafts(a.id);
+        load();
+      }
     },
   }, icon('x')));
   const show = (accounts) => {

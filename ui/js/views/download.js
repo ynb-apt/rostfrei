@@ -42,6 +42,15 @@ export async function saveFile(url, name) {
   }
 }
 
+/** Speichert einen Text (z. B. ein Design) als Datei im Ordner „Downloads“. */
+export async function saveText(name, text) {
+  try {
+    done(await api.saveText(name, text));
+  } catch (err) {
+    toast(t('download.failed', { error: errorText(err) }), 'error');
+  }
+}
+
 function done(saved) {
   const el = h('div.toast.download-card', { role: 'status' },
     h('div.download-text', null, h('b', { text: saved.name }), h('small', { text: t('download.saved') })),

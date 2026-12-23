@@ -23,7 +23,7 @@ mod system;
 mod system;
 
 #[cfg(target_os = "linux")]
-pub use system::{check_spelling, claim};
+pub use system::{check_spelling, claim, session_bus};
 
 /// Damit startet das System Rostfrei bei der Anmeldung.
 pub const AUTOSTART: &str = "--autostart";

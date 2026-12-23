@@ -7,6 +7,7 @@ import { logoUrl } from '../appearance.js';
 import { icon, channelIcon } from '../icons.js';
 import { showInbox } from './inbox.js';
 import { store } from '../store.js';
+import { hasDraft } from '../drafts.js';
 import { plainPreview } from '../markdown.js';
 import { menu, toast } from './overlay.js';
 import { incomingCount } from './friends.js';
@@ -125,6 +126,16 @@ function setBadge(holder, count) {
   badge.textContent = badgeText(count);
 }
 
+/** Stift an Kanälen, in denen noch eine angefangene Nachricht wartet */
+function setDraftMark(el, on) {
+  const mark = el.querySelector(':scope > .draft-mark');
+  if (!on) {
+    if (mark) mark.remove();
+  } else if (!mark) {
+    el.querySelector(':scope > .name').after(h('span.draft-mark', { title: t('sidebar.draft'), role: 'img', 'aria-label': t('sidebar.draft') }, icon('pencil')));
+  }
+}
+
 export function createSidebar({ onSelectGuild, onSelectChannel, onOpenSettings, onSetStatus, onOpenFriends, onOpenCall, onSwitchAccount, showProfile }) {
   const rail = h('nav.rail', { 'aria-label': t('sidebar.servers') });
   const titleText = h('span.title-text');
@@ -226,7 +237,7 @@ export function createSidebar({ onSelectGuild, onSelectChannel, onOpenSettings, 
   const mayDrag = () => !isTouch() && ((store.guild(store.view.guildId) || {}).can || {}).manage_channels;
   const clearChannelDrop = () => list.querySelectorAll('.drop-before, .drop-after').forEach((x) => x.classList.remove('drop-before', 'drop-after'));
   const channelDrop = (e) => {
-    const el = dragChannel && e.target.closest('[data-menu="channel"]:not(.thread-item)');
+    const el = dragChannel && e.target.closest('[data-menu="channel"]:not(.thread-item, .fav)');
     if (!el || el.dataset.id === dragChannel) return null;
     const r = el.getBoundingClientRect();
     return { el, zone: e.clientY < r.top + r.height / 2 && !el.matches('.category') ? 'before' : 'after' };
@@ -391,8 +402,20 @@ export function createSidebar({ onSelectGuild, onSelectChannel, onOpenSettings, 
     list.scrollTop = keepTop;
   }
 
+  /** Zahl der fälligen Erinnerungen am Posteingang */
+  function markInbox(btn = headActions.querySelector('.inbox-btn')) {
+    if (!btn) return;
+    const { due } = store.saved;
+    const label = due ? `${t('inbox.title')} – ${tn('saved.dueCount', due)}` : t('inbox.title');
+    btn.title = label;
+    btn.setAttribute('aria-label', label);
+    btn.querySelector('.badge')?.remove();
+    if (due) btn.append(h('span.badge', { text: due > 99 ? '99+' : String(due) }));
+  }
+
   function fillList(gid) {
-    const inbox = h('button.icon-btn', { type: 'button', title: t('inbox.title'), 'aria-label': t('inbox.title'), onClick: (e) => showInbox(e.currentTarget) }, icon('inbox'));
+    const inbox = h('button.icon-btn.inbox-btn', { type: 'button', onClick: (e) => showInbox(e.currentTarget) }, icon('inbox'));
+    markInbox(inbox);
     const switchLabel = store.platform === 'android' ? t('switcher.title') : t('switcher.withKey', { key: t('switcher.key') });
     const finder = h('button.icon-btn.switch-btn', { type: 'button', title: switchLabel, 'aria-label': switchLabel, 'aria-keyshortcuts': 'Control+K', onClick: () => toggleSwitcher() }, icon('search'));
     if (gid === '@me') {
@@ -408,7 +431,13 @@ export function createSidebar({ onSelectGuild, onSelectChannel, onOpenSettings, 
       const dms = store.dms.filter((d) => !d.request || d.id === store.view.channelId);
       if (!store.me) list.append(h('div.list-empty', null, h('span.spinner')));
       else if (!dms.length) list.append(h('div.list-empty', { text: t('sidebar.noDms') }));
-      for (const dm of dms) list.append(dmItem(dm));
+      const favorites = dms.filter((d) => d.favorite);
+      if (favorites.length) {
+        const closed = favoritesHead(gid);
+        for (const dm of favorites) if (!closed || dm.id === store.view.channelId || dm.unread || dm.mentions) list.append(dmItem(dm));
+        list.append(h('div.category.static', { text: t('sidebar.dms') }));
+      }
+      for (const dm of dms) if (!dm.favorite) list.append(dmItem(dm));
       updateList();
       return;
     }
@@ -431,10 +460,30 @@ export function createSidebar({ onSelectGuild, onSelectChannel, onOpenSettings, 
       list.append(h('div.list-empty', { text: t('sidebar.noChannels') }));
       return;
     }
+    // In zugeklappten Bereichen nur aktive oder ungelesene Kanäle zeigen
+    const quiet = (c) => store.view.channelId !== c.id && !c.mentions && !(c.unread && !c.muted) && !(c.voice && c.voice.length);
+    const add = (c) => {
+      list.append(channelItem(c));
+      if (c.voice && c.voice.length) list.append(voiceMembers(gid, c));
+    };
+    // Favoriten stehen oben statt in ihrer Kategorie, Sprachkanäle zuletzt
+    const favorites = channels.filter((c) => c.favorite).sort((a, b) => isVoiceKind(a) - isVoiceKind(b));
+    if (favorites.length) {
+      const closed = favoritesHead(gid);
+      for (const c of favorites) {
+        if (!(closed && quiet(c))) add(c);
+        for (const thread of channels) if (thread.thread && thread.parent_id === c.id && showThread(thread, closed)) list.append(threadItem(thread));
+      }
+      if (channels.some((c) => !c.favorite && !c.parent_id && c.kind !== 4)) list.append(h('div.category.static', { text: t('favorites.others') }));
+    }
+    const moved = new Set(favorites.map((c) => c.id));
     let collapsed = false;
     let categoryId = null;
     for (const c of channels) {
+      if (moved.has(c.id) || (c.thread && moved.has(c.parent_id))) continue;
       if (c.kind === 4) {
+        // Alle Kanäle der Kategorie sind Favoriten
+        if (!channels.some((x) => x.parent_id === c.id && !x.favorite)) continue;
         categoryId = c.id;
         collapsed = store.collapsed.has(c.id);
         list.append(h(`button.category${collapsed ? '.collapsed' : ''}`, {
@@ -447,23 +496,29 @@ export function createSidebar({ onSelectGuild, onSelectChannel, onOpenSettings, 
         continue;
       }
       if (c.thread) {
-        // Threads unter ihrem Kanal: nur beigetretene, offene – und der gerade gezeigte
-        const active = store.view.channelId === c.id;
-        if (!active && !(c.thread.joined && !c.thread.archived)) continue;
-        if (collapsed && !active && !c.mentions && !(c.unread && !c.muted)) continue;
-        list.append(threadItem(c));
+        if (showThread(c, collapsed)) list.append(threadItem(c));
         continue;
       }
-      // In eingeklappten Kategorien nur aktive oder ungelesene Kanäle zeigen
-      const hidden = collapsed && c.parent_id === categoryId && store.view.channelId !== c.id
-        && !c.mentions && !(c.unread && !c.muted) && !(c.voice && c.voice.length);
-      if (!hidden) {
-        list.append(channelItem(c));
-        if (c.voice && c.voice.length) list.append(voiceMembers(gid, c));
-      }
+      if (!(collapsed && c.parent_id === categoryId && quiet(c))) add(c);
     }
     updateList();
     updateSpeaking();
+  }
+
+  /** Threads unter ihrem Kanal: nur beigetretene, offene – und der gerade gezeigte */
+  function showThread(c, collapsed) {
+    if (store.view.channelId === c.id) return true;
+    return c.thread.joined && !c.thread.archived && (!collapsed || !!c.mentions || (c.unread && !c.muted));
+  }
+
+  /** Überschrift der Favoriten; liefert, ob sie zugeklappt sind. */
+  function favoritesHead(gid) {
+    const key = `fav:${gid}`;
+    const closed = store.collapsed.has(key);
+    list.append(h(`button.category.favorites${closed ? '.collapsed' : ''}`, {
+      type: 'button', 'aria-expanded': String(!closed), onClick: () => { store.toggleCollapsed(key); renderList(); },
+    }, icon('chevron'), h('span', { text: t('favorites.title') })));
+    return closed;
   }
 
   function threadItem(c) {
@@ -482,9 +537,9 @@ export function createSidebar({ onSelectGuild, onSelectChannel, onOpenSettings, 
     const info = isVoiceKind(c) ? c.voice_info || {} : null;
     const status = info && (info.stage || info.status);
     const locked = info && !info.can_connect;
-    const el = h(`button.chan${openable ? '' : '.disabled'}${c.muted ? '.muted' : ''}${info ? '.voice' : ''}`, {
+    const el = h(`button.chan${openable ? '' : '.disabled'}${c.muted ? '.muted' : ''}${info ? '.voice' : ''}${c.favorite ? '.fav' : ''}`, {
       type: 'button',
-      draggable: mayDrag() ? 'true' : null,
+      draggable: mayDrag() && !c.favorite ? 'true' : null,
       dataset: { menu: 'channel', id: c.id },
       title: locked ? t('voice.lockedChannel', { name: c.name }) : (status ? `${c.name} – ${status}` : (c.topic ? `${c.name} – ${plainPreview(c.topic, topicCtx, 200)}` : c.name)),
       'aria-disabled': openable ? null : 'true',
@@ -577,6 +632,7 @@ export function createSidebar({ onSelectGuild, onSelectChannel, onOpenSettings, 
       el.classList.toggle('active', active);
       el.classList.toggle('unread', !!c.unread && !c.muted);
       el.setAttribute('aria-current', active ? 'page' : 'false');
+      setDraftMark(el, !active && hasDraft(c.id));
       setBadge(el, c.mentions || 0);
     }
   }
@@ -587,12 +643,13 @@ export function createSidebar({ onSelectGuild, onSelectChannel, onOpenSettings, 
     const state = store.status.state;
     const name = me ? (me.global_name || me.username) : '…';
     const presence = PRESENCES.includes(store.settings.status) ? store.settings.status : 'auto';
+    const shown = store.away ? 'idle' : presence;
     const cs = state === 'connected' ? store.customStatus : null;
     // Verbunden: Status-Text bzw. gewählter Status; sonst der Verbindungszustand
-    const dot = state === 'connected' && presence !== 'auto' ? h(`span.presence.${presence}`) : h(`span.dot.${state}`);
+    const dot = state === 'connected' && shown !== 'auto' ? h(`span.presence.${shown}`) : h(`span.dot.${state}`);
     const line = cs
       ? [dot, statusLineEl(cs)]
-      : [dot, h('span.status-text', { text: state === 'connected' && presence !== 'auto' ? t(`presence.${presence}`) : t(`status.${state}`) })];
+      : [dot, h('span.status-text', { text: state === 'connected' && shown !== 'auto' ? t(`presence.${shown}`) : t(`status.${state}`) })];
     const statusItems = state === 'connected' ? [
       { separator: true },
       { icon: 'smile', label: store.customStatus ? t('customstatus.edit') : t('customstatus.set'), action: () => customStatusDialog(() => renderUserbar()) },
@@ -644,7 +701,7 @@ export function createSidebar({ onSelectGuild, onSelectChannel, onOpenSettings, 
   }
 
   return {
-    rail, sidebar, render, renderRail, updateRail, renderList, updateList, updateSpeaking, renderUserbar, guildOrder,
+    rail, sidebar, render, renderRail, updateRail, renderList, updateList, updateSpeaking, renderUserbar, guildOrder, markInbox,
     /** Sichtbare Kanäle bzw. Unterhaltungen in ihrer Reihenfolge */
     channelOrder: () => [...listEls.keys()],
     openInbox: () => showInbox(headActions.lastElementChild),

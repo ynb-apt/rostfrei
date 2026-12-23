@@ -127,7 +127,20 @@ For signed APKs from GitHub Actions, create three repository secrets:
   everything else keeps working: without the microphone you can still listen. It also declares
   Internet, vibration (for incoming calls), sound settings (earpiece, speaker, headphones) and, for
   calls and the optional background connection, a foreground service and keeping the processor
-  awake. Rostfrei does not start by itself when the phone boots.
+  awake. For reminders it sets an **alarm** of the system, and for the app lock it asks for your
+  **fingerprint, face or PIN**; Android takes care of both, and Rostfrei only learns whether it worked.
+- **When the phone boots**, Rostfrei only starts for a moment if there are open reminders, to set their
+  alarms again. It doesn't connect to Discord then.
+- **Reminders** for messages also arrive while Rostfrei is closed.
+- **App lock**: Under **Settings → Privacy** you choose whether Rostfrei locks right away or after 1, 5 or
+  15 minutes in the background. Your phone needs a screen lock for this. Only the display is locked:
+  calls and notifications go on. If notifications shouldn't reveal anything either, turn off the
+  message text under **Settings → Notifications**. With the app lock, the overview of recent apps
+  doesn't show the content either; up to Android 12, this also means that you can't take screenshots of
+  Rostfrei.
+- **Sharing to Rostfrei**: Tap “Share” in another app and choose Rostfrei. You pick the chat, the text and
+  files are put into the message box, and nothing is sent until you send it there. Up to ten files work
+  at a time.
 - **Calls** go on while you use other apps. The notification shows the call; mute or hang up there.
   Sharing your screen isn't possible, because Android's WebView doesn't offer it. Calls ring only
   while Rostfrei is connected – in the background therefore only with “Stay connected in the

@@ -5,7 +5,7 @@ import { t } from '../i18n.js';
 
 const later = (value, ms = 150) => new Promise((resolve) => setTimeout(() => resolve(value), ms));
 
-/** env: { L, fail, emit, snapshot(), logout(), me, account, friends, dms, user(id), mfa(fn) } aus mock.js */
+/** env: { version, L, fail, emit, snapshot(), logout(), me, account, friends, dms, user(id), mfa(fn) } aus mock.js */
 export function accountHandlers(env) {
   const { L, fail, me, account } = env;
   const ago = (ms) => new Date(Date.now() - ms).toISOString();
@@ -87,7 +87,8 @@ export function accountHandlers(env) {
       take_open_request: () => null,
       desktop_state: () => ({ tray: !new URLSearchParams(location.search).has('notray'), autostart }),
       set_autostart: ({ on }) => { autostart = on; return null; },
-      latest_release: () => later({ version: '1.0.1', url: 'https://github.com/ynb-apt/rostfrei/releases' }, 400),
+      // Immer eine Nummer höher als die Vorschau selbst, damit der Hinweis zu sehen ist
+      latest_release: () => later({ version: env.version.replace(/\d+$/, (n) => Number(n) + 1), url: 'https://github.com/ynb-apt/rostfrei/releases' }, 400),
     },
   };
 }

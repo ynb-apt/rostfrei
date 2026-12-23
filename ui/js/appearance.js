@@ -3,22 +3,10 @@
 // CSP); Bilder und Schriften kommen aus dem lokalen Speicher (assets.js).
 
 import { getAsset, putAsset, deleteAsset, assetBlob } from './assets.js';
-import { t } from './i18n.js';
+import { t, formatNumber } from './i18n.js';
+import { THEMES } from './themes.js';
 
 // ------------------------------------------------------------------ Vorlagen
-
-/** Eingebaute Designs: `builtin` = Farben stehen in app.css, sonst berechnet. Namen: theme.<id> in den Sprachdateien. */
-export const THEMES = [
-  { id: 'dark', builtin: true, accent: '#e8590c', preview: ['#131110', '#1a1716', '#211d1b', '#eee8e3'] },
-  { id: 'light', builtin: true, light: true, accent: '#e8590c', preview: ['#e6e0da', '#f1ece7', '#fbf9f7', '#1f1a17'] },
-  { id: 'amoled', builtin: true, accent: '#e8590c', preview: ['#000000', '#000000', '#000000', '#ece6e1'] },
-  { id: 'forest', base: '#16231e', text: '#e1eee7', accent: '#2fb37f' },
-  { id: 'midnight', base: '#171b2d', text: '#e2e6f6', accent: '#5c7cfa' },
-  { id: 'fjord', base: '#272d38', text: '#e5e9f0', accent: '#81b8d0' },
-  { id: 'lavender', base: '#201a2b', text: '#ece6f7', accent: '#b197fc' },
-  { id: 'sepia', base: '#f4ecdb', text: '#3b2f22', accent: '#b5621b', light: true },
-  { id: 'custom' },
-];
 
 /** Muss zu tools/icon-variants.py und src-tauri/src/app_icon.rs passen. Namen: icon.<id>. */
 export const ICON_VARIANTS = ['rost', 'wald', 'ozean', 'lavendel', 'kirsche', 'gold', 'nacht', 'hell'];
@@ -36,10 +24,12 @@ const FONT_STACKS = {
 export const FONT_CHOICES = ['system', 'serif', 'mono', 'readable', 'rounded', 'installed', 'file'];
 
 const CUSTOM_FONT = 'Rostfrei Eigene Schrift';
-const MAX_CSS = 100000;
+/** Längstes CSS in Zeichen, wie in commands.rs */
+export const MAX_CSS = 100000;
 
 export const APPEARANCE_DEFAULTS = {
-  theme: 'dark', accent: '#e8590c', customBase: '#1f2430', customText: '#e6e9ef',
+  theme: 'dark', accent: '#e8590c', themeAuto: false,
+  themeLight: 'light', accentLight: '#e8590c', themeDark: 'dark', accentDark: '#e8590c',
   background: 'none', backgroundDim: 0.35, backgroundBlur: 0, panelOpacity: 0.6,
   fontFamily: 'system', fontName: '', fontScale: 1, compact: false, avatarShape: 'round', customCss: '',
 };
@@ -79,15 +69,16 @@ export function contrastText(hex) {
   return 1.05 / (luminance(hex) + 0.05) >= 3 ? '#fff' : '#141211';
 }
 
-/** Vollständige Farbpalette aus Grund- und Textfarbe. */
+/** Farbpalette aus Grund- und Textfarbe; die Farben für Quelltext stehen für dunkle Designs in app.css. */
 function makePalette(base, text, light) {
   if (light) {
     return {
       '--bg-0': mix(base, '#000000', 0.085), '--bg-1': mix(base, '#000000', 0.04), '--bg-2': base,
       '--bg-3': mix(base, '#000000', 0.065), '--bg-4': mix(base, '#000000', 0.11), '--line': mix(base, '#000000', 0.135),
       '--text': text, '--text-2': mix(text, base, 0.3), '--text-3': mix(text, base, 0.5),
-      '--danger': '#d1242f', '--ok': '#1a7f37', '--warn': '#9a6700',
+      '--danger': '#d1242f', '--ok': '#1a7f37', '--warn': '#9a6700', '--role-max': '.53',
       '--code-bg': mix(base, '#000000', 0.04), '--shadow': '0 8px 30px rgba(0, 0, 0, .16)',
+      '--hl-s': '#2f7d43', '--hl-n': '#a35a12', '--hl-k': '#7b47b5', '--hl-a': '#8a640c', '--hl-f': '#2a6fb0', '--hl-t': '#1d7a74',
     };
   }
   return {
@@ -99,20 +90,119 @@ function makePalette(base, text, light) {
   };
 }
 
-function themeColors(t, s) {
-  const custom = t.id === 'custom';
-  const base = custom ? hexOr(s.customBase, APPEARANCE_DEFAULTS.customBase) : t.base;
-  const text = custom ? hexOr(s.customText, APPEARANCE_DEFAULTS.customText) : t.text;
-  const light = custom ? luminance(base) > 0.4 : !!t.light;
-  return { base, text, light };
+// ------------------------------------------------------------------- Designs
+
+/** Was ein Design neben Grund-, Text- und Akzentfarbe festlegen kann (CSS-Variablen ohne `--`). */
+const SURFACES = ['bg-0', 'bg-1', 'bg-3', 'bg-4', 'line', 'code-bg'];
+const COLORS = [...SURFACES, 'text-2', 'text-3', 'danger', 'ok', 'warn', 'hl-s', 'hl-n', 'hl-k', 'hl-a', 'hl-f', 'hl-t'];
+
+const FALLBACK = { base: '#1f2430', text: '#e6e9ef', accent: '#e8590c' };
+
+/** Eigene Designs sind an `own` zu erkennen; ihre Akzentfarbe gehört zum Design. */
+export const ownThemes = (s) => (Array.isArray(s.designs) ? s.designs : []).map((d) => ({ ...d, own: true }));
+export const themeName = (d) => d.name || t(`theme.${d.own ? 'custom' : d.id}`);
+export const isLight = (d) => luminance(hexOr(d.base, FALLBACK.base)) > 0.4;
+
+function themeVars(d) {
+  const vars = makePalette(hexOr(d.base, FALLBACK.base), hexOr(d.text, FALLBACK.text), isLight(d));
+  for (const [name, color] of Object.entries(cleanColors(d.colors))) {
+    vars[`--${name}`] = color;
+    if (name === 'danger' || name === 'ok') vars[`--${name}-contrast`] = contrastText(color);
+  }
+  return vars;
 }
 
-/** Farben für die kleine Vorschau eines Designs: [Leiste, Seitenleiste, Chat, Text], Akzent. */
-export function themePreview(t, s) {
-  if (t.builtin) return { colors: t.preview, accent: t.accent };
-  const { base, text, light } = themeColors(t, s);
-  const p = makePalette(base, text, light);
-  return { colors: [p['--bg-0'], p['--bg-1'], p['--bg-2'], p['--text']], accent: t.accent || hexOr(s.accent, '#e8590c') };
+function cleanColors(colors) {
+  const out = {};
+  for (const name of COLORS) if (colors && HEX.test(colors[name] || '')) out[name] = colors[name].toLowerCase();
+  return out;
+}
+
+/** Farben für die kleine Vorschau eines Designs: [Leiste, Kanalliste, Chat, Text]. */
+export function themePreview(d) {
+  const vars = themeVars(d);
+  return ['--bg-0', '--bg-1', '--bg-2', '--text'].map((name) => vars[name]);
+}
+
+// Hell und dunkel: Mit `themeAuto` gelten themeLight/accentLight und themeDark/accentDark,
+// sonst theme/accent. `slot` ist die Endung dieser Schlüssel.
+
+const darkQuery = matchMedia('(prefers-color-scheme: dark)');
+let darkSystem = null; // Android: Antwort des Systems, siehe main.js
+
+export const systemDark = () => (darkSystem === null ? darkQuery.matches : darkSystem);
+
+/** Ruft `onChange` auf, wenn das System zwischen Hell und Dunkel wechselt. */
+export function watchSystem(onChange) {
+  darkQuery.addEventListener('change', onChange);
+}
+
+export function setSystemDark(dark) {
+  darkSystem = dark;
+}
+
+const activeSlot = (s) => (!s.themeAuto ? '' : systemDark() ? 'Dark' : 'Light');
+
+/** Das Design, das gerade gilt: { design, accent, slot }. */
+export function currentTheme(s, slot = activeSlot(s)) {
+  const id = s[`theme${slot}`];
+  const design = [...THEMES, ...ownThemes(s)].find((d) => d.id === id) || THEMES.find((d) => d.id === (slot === 'Light' ? 'light' : 'dark'));
+  return { design, accent: hexOr(design.own ? design.accent : s[`accent${slot}`], hexOr(design.accent, FALLBACK.accent)), slot };
+}
+
+// Die folgenden Funktionen liefern die geänderten Einstellungen.
+
+/** Design wählen; beim automatischen Wechsel ersetzt ein helles das helle und ein dunkles das dunkle. */
+export function pickTheme(s, design) {
+  const slot = !s.themeAuto ? '' : isLight(design) ? 'Light' : 'Dark';
+  return { [`theme${slot}`]: design.id, [`accent${slot}`]: design.accent };
+}
+
+/** Fest oder automatisch: Was gerade zu sehen ist, bleibt; dazu kommt das passende Gegenstück. */
+export function setThemeAuto(s, on) {
+  const { design, accent } = currentTheme(s);
+  if (!on) return { themeAuto: false, theme: design.id, accent };
+  const [slot, other] = isLight(design) ? ['Light', 'Dark'] : ['Dark', 'Light'];
+  const patch = { themeAuto: true, [`theme${slot}`]: design.id, [`accent${slot}`]: accent };
+  if (s[`theme${slot}`] !== design.id) {
+    const pair = THEMES.find((d) => d.id === (design.pair || other.toLowerCase()));
+    Object.assign(patch, { [`theme${other}`]: pair.id, [`accent${other}`]: pair.accent });
+  }
+  return patch;
+}
+
+export function changeAccent(s, accent) {
+  const { design, slot } = currentTheme(s);
+  return design.own ? changeOwn(s, design.id, { accent }) : { [`accent${slot}`]: accent };
+}
+
+/** Neues eigenes Design hinzufügen und wählen. */
+export function addOwn(s, { name, base, text, accent, colors, css = '' }) {
+  const design = { id: `own-${Math.random().toString(36).slice(2, 10)}`, name, base, text, accent, colors: { ...colors }, css };
+  return { designs: [...(s.designs || []), design], ...pickTheme(s, design) };
+}
+
+/** Eigenes Design ändern. Von Grund- und Textfarbe abgeleitete Farben werden dabei neu berechnet. */
+export function changeOwn(s, id, patch) {
+  return {
+    designs: s.designs.map((d) => {
+      if (d.id !== id) return d;
+      const next = { ...d, ...patch, colors: { ...d.colors } };
+      const stale = isLight(next) !== isLight(d) ? COLORS : [...(patch.base ? SURFACES : []), ...(patch.text ? ['text-2', 'text-3'] : [])];
+      for (const name of stale) delete next.colors[name];
+      return next;
+    }),
+  };
+}
+
+export function removeOwn(s, id) {
+  const patch = { designs: s.designs.filter((d) => d.id !== id) };
+  for (const slot of ['', 'Light', 'Dark']) {
+    if (s[`theme${slot}`] !== id) continue;
+    const next = THEMES.find((d) => d.id === (slot === 'Light' ? 'light' : 'dark'));
+    Object.assign(patch, { [`theme${slot}`]: next.id, [`accent${slot}`]: next.accent });
+  }
+  return patch;
 }
 
 // --------------------------------------------------------------------- Schrift
@@ -263,42 +353,39 @@ export async function iconFromFile(file) {
 
 // ------------------------------------------------------------ Stylesheets
 
-const canAdopt = () => 'adoptedStyleSheets' in document && typeof CSSStyleSheet.prototype.replaceSync === 'function';
+// Reihenfolge: Variablen des Designs, CSS des Designs, eigenes CSS – so kann eigenes CSS alles überschreiben.
+const sheets = { look: null, design: null, user: null };
 
-let lookSheet = null;
-
-/**
- * Ziel für die Design-Variablen: eine eigene `:root`-Regel, die nach app.css, aber vor dem
- * eigenen CSS liegt – so kann eigenes CSS jede Variable überschreiben. Gesetzt wird über
- * CSSOM (setProperty), damit Werte keine Regeln einschleusen können.
- */
-function lookStyle() {
-  if (!lookSheet) {
-    if (!canAdopt()) return document.documentElement.style;
-    lookSheet = new CSSStyleSheet();
-    lookSheet.replaceSync(':root {}');
-    document.adoptedStyleSheets = [lookSheet, ...document.adoptedStyleSheets];
+function sheet(name) {
+  if (!sheets[name]) {
+    if (!('adoptedStyleSheets' in document) || typeof CSSStyleSheet.prototype.replaceSync !== 'function') return null;
+    sheets[name] = new CSSStyleSheet();
+    document.adoptedStyleSheets = Object.values(sheets).filter(Boolean);
   }
-  return lookSheet.cssRules[0].style;
+  return sheets[name];
 }
 
-// --------------------------------------------------------------- Eigenes CSS
+/**
+ * Ziel für die Design-Variablen: eine eigene `:root`-Regel. Gesetzt wird über CSSOM
+ * (setProperty), damit Werte keine Regeln einschleusen können.
+ */
+function lookStyle() {
+  const look = sheet('look');
+  if (!look) return document.documentElement.style;
+  if (!look.cssRules.length) look.replaceSync(':root {}');
+  return look.cssRules[0].style;
+}
 
-let userSheet = null;
-
-function applyCustomCss(css) {
+function applyCss(name, css) {
   const text = typeof css === 'string' ? css.slice(0, MAX_CSS) : '';
-  if (!userSheet) {
-    if (!text) return;
-    if (!canAdopt()) {
-      console.warn('Eigenes CSS wird von dieser WebView nicht unterstützt.');
-      return;
-    }
-    userSheet = new CSSStyleSheet();
-    document.adoptedStyleSheets = [...document.adoptedStyleSheets, userSheet];
+  if (!text && !sheets[name]) return;
+  const target = sheet(name);
+  if (!target) {
+    console.warn('Eigenes CSS wird von dieser WebView nicht unterstützt.');
+    return;
   }
   try {
-    userSheet.replaceSync(text);
+    target.replaceSync(text);
   } catch (err) {
     console.warn('Eigenes CSS fehlerhaft:', err);
   }
@@ -307,18 +394,10 @@ function applyCustomCss(css) {
 // ------------------------------------------------------------------ Anwenden
 
 /** Berechnet alles, was sich synchron setzen lässt (auch für den Schnellstart). */
-export function computeLook(s) {
-  const t = THEMES.find((x) => x.id === s.theme) || THEMES[0];
-  const vars = {};
-  let light = !!t.light;
-  let theme = t.id;
-  if (!t.builtin) {
-    const c = themeColors(t, s);
-    light = c.light;
-    theme = light ? 'light' : 'dark';
-    Object.assign(vars, makePalette(c.base, c.text, light));
-  }
-  const accent = hexOr(s.accent, t.accent || '#e8590c');
+function computeLook(s, slot) {
+  const { design, accent } = currentTheme(s, slot);
+  const light = isLight(design);
+  const vars = themeVars(design);
   vars['--accent'] = accent;
   vars['--accent-contrast'] = contrastText(accent);
   vars['--font-scale'] = String(clamp(num(s.fontScale, 1), 0.8, 1.4));
@@ -335,7 +414,8 @@ export function computeLook(s) {
     vars['--dim-rgb'] = light ? '255 255 255' : '0 0 0';
   }
   const logo = ICON_VARIANTS.includes(s.appIcon) ? `img/icons/${s.appIcon}.svg` : 'img/logo.svg';
-  return { theme, scheme: light ? 'light' : 'dark', vars, bg, compact: !!s.compact, logo };
+  const scheme = light ? 'light' : 'dark';
+  return { theme: design.id === 'amoled' ? 'amoled' : scheme, scheme, vars, bg, compact: !!s.compact, logo };
 }
 
 let appliedVars = [];
@@ -352,6 +432,7 @@ function applyLook(look) {
   for (const key of appliedVars) if (!(key in look.vars)) style.removeProperty(key);
   for (const [key, value] of Object.entries(look.vars)) style.setProperty(key, value);
   appliedVars = Object.keys(look.vars);
+  de.style.removeProperty('--bg-2'); // aus early.js
   if (look.bg) de.dataset.bg = look.bg;
   else delete de.dataset.bg;
   document.body.classList.toggle('compact', look.compact);
@@ -366,47 +447,67 @@ const CACHE_KEY = 'rf.look';
 /** Vor dem ersten Zeichnen: zuletzt verwendetes Aussehen ohne Wartezeit setzen. */
 export function applyCachedLook() {
   try {
-    const look = JSON.parse(localStorage.getItem(CACHE_KEY) || 'null');
+    const cache = JSON.parse(localStorage.getItem(CACHE_KEY) || 'null');
+    const look = cache && cache.auto ? cache[systemDark() ? 'dark' : 'light'] : cache;
     if (look && look.vars) applyLook(look);
   } catch {
     /* kein oder kaputter Zwischenspeicher */
   }
 }
 
+/** Wendet alles an; liefert die Farben des äußersten Randes und des Chats und ob das Design hell ist. */
 export function applyAppearance(s) {
   const look = computeLook(s);
   applyLook(look);
+  const cache = s.themeAuto ? { auto: true, light: computeLook(s, 'Light'), dark: computeLook(s, 'Dark') } : look;
   try {
-    localStorage.setItem(CACHE_KEY, JSON.stringify(look));
+    localStorage.setItem(CACHE_KEY, JSON.stringify(cache));
   } catch {
     /* Speicher voll */
   }
-  applyCustomCss(s.customCss);
+  applyCss('design', currentTheme(s).design.css);
+  applyCss('user', s.customCss);
   if (look.bg === 'image') loadBackground();
   if (s.fontFamily === 'file') loadStoredFont();
+  return { rail: look.vars['--bg-0'], chat: look.vars['--bg-2'], light: look.scheme === 'light' };
+}
+
+/** Einstellungen, mit denen der Rust-Kern das Fenster beim nächsten Start gleich passend färbt. */
+export function startColors(s) {
+  const base = (slot) => themeVars(currentTheme(s, s.themeAuto ? slot : '').design)['--bg-2'];
+  return { startLight: base('Light'), startDark: base('Dark') };
 }
 
 // ------------------------------------------------------- Teilen (Export/Import)
 
-const DESIGN_KEYS = {
-  theme: 'string', accent: 'string', customBase: 'string', customText: 'string', background: 'string',
-  backgroundDim: 'number', backgroundBlur: 'number', panelOpacity: 'number', fontFamily: 'string',
-  fontName: 'string', fontScale: 'number', compact: 'boolean', avatarShape: 'string', customCss: 'string',
+// Beschrieben in docs/anpassen.md. `theme`, `customBase` und `customText` heißen so,
+// damit auch Rostfrei bis 1.0 die Dateien lesen kann.
+
+/** Übriges Aussehen; beim Importieren nur auf Wunsch übernommen. */
+const LOOK_KEYS = {
+  background: 'string', backgroundDim: 'number', backgroundBlur: 'number', panelOpacity: 'number',
+  fontFamily: 'string', fontName: 'string', fontScale: 'number', compact: 'boolean', avatarShape: 'string',
 };
 
-/** Design als Text zum Weitergeben – ohne Bilder und Schriftdateien. */
-export function exportDesign(s) {
-  const out = { format: 'rostfrei-design', version: 1 };
-  for (const key of Object.keys(DESIGN_KEYS)) out[key] = s[key];
+/** Name ohne Steuer- und Richtungszeichen, höchstens 40 Zeichen. */
+export const cleanName = (name) => [...String(name || '').replace(/[\p{Cc}\p{Zl}\p{Zp}\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/gu, '').trim()].slice(0, 40).join('').trim();
+
+/** Design als Text zum Weitergeben – ohne Bilder und Schriftdateien; `css`: weiteres CSS dazu. */
+export function exportDesign(d, s, css = '') {
+  const out = {
+    format: 'rostfrei-design', version: 2, name: themeName(d), theme: 'custom',
+    customBase: d.base, customText: d.text, accent: d.accent,
+  };
+  if (Object.keys(d.colors || {}).length) out.colors = d.colors;
+  const styles = [d.css, css].filter((text) => text && text.trim()).join('\n\n');
+  if (styles) out.customCss = styles;
+  for (const key of Object.keys(LOOK_KEYS)) out[key] = s[key];
   if (out.background === 'image') out.background = 'gradient';
-  if (out.fontFamily === 'file') {
-    out.fontFamily = 'system';
-    out.fontName = '';
-  }
+  if (out.fontFamily === 'file') Object.assign(out, { fontFamily: 'system', fontName: '' });
   return JSON.stringify(out, null, 2);
 }
 
-/** Liest ein exportiertes Design; liefert nur bekannte Darstellungs-Einstellungen. */
+/** Liest ein Design; liefert { design, look } nur mit bekannten, geprüften Werten. */
 export function importDesign(text) {
   let data;
   try {
@@ -415,12 +516,21 @@ export function importDesign(text) {
     throw new Error(t('error.designNotJson'));
   }
   if (!data || data.format !== 'rostfrei-design') throw new Error(t('error.designWrongFormat'));
-  const out = {};
-  for (const [key, type] of Object.entries(DESIGN_KEYS)) {
-    if (typeof data[key] === type) out[key] = data[key];
-  }
-  if (out.background === 'image') delete out.background;
-  if (out.fontFamily === 'file') delete out.fontFamily;
-  if (typeof out.customCss === 'string' && out.customCss.length > MAX_CSS) delete out.customCss;
-  return out;
+  // Bis 1.0 stand in `theme` auch der Name eines eingebauten Designs
+  const from = THEMES.find((d) => d.id === data.theme) || { base: data.customBase, text: data.customText, colors: data.colors };
+  if (!HEX.test(from.base || '') || !HEX.test(from.text || '')) throw new Error(t('error.designWrongFormat'));
+  const css = typeof data.customCss === 'string' ? data.customCss.trim() : '';
+  if (css.length > MAX_CSS) throw new Error(t('settings.css.tooLong', { max: formatNumber(MAX_CSS) }));
+  const look = {};
+  for (const [key, type] of Object.entries(LOOK_KEYS)) if (typeof data[key] === type) look[key] = data[key];
+  if (look.background === 'image') delete look.background;
+  if (look.fontFamily === 'file') delete look.fontFamily;
+  return {
+    design: {
+      name: cleanName(data.name) || (from.id ? themeName(from) : t('theme.custom')),
+      base: from.base.toLowerCase(), text: from.text.toLowerCase(), accent: hexOr(data.accent, from.accent || FALLBACK.accent),
+      colors: cleanColors(from.colors), css,
+    },
+    look,
+  };
 }

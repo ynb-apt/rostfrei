@@ -75,6 +75,13 @@ pub fn list_accounts(app: AppHandle) -> Vec<Account> {
     load(&app).into_iter().map(|p| p.who).collect()
 }
 
+/// Alle Konten auf diesem Gerät, auch das verbundene.
+pub fn known(app: &AppHandle) -> Vec<String> {
+    let me = lock(&app.state::<AppState>().session).as_ref().map(|s| s.me.id.clone());
+    let _guard = lock(&LOCK);
+    load(app).into_iter().map(|p| p.who.id).chain(me).collect()
+}
+
 /// Legt das verbundene Konto beiseite, ohne es abzumelden (um ein weiteres hinzuzufügen).
 #[tauri::command]
 pub async fn park_account(app: AppHandle) -> Result<(), String> {
@@ -113,6 +120,7 @@ pub async fn forget_account(app: AppHandle, id: String) -> Result<(), String> {
     if let Some(old) = take(&app, &id)? {
         sign_out(&app, old.session).await;
     }
+    crate::saved::keep_only(&app, &known(&app));
     Ok(())
 }
 

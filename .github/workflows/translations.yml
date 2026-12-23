@@ -1,0 +1,40 @@
+name: Sprachpakete
+
+# Nur von Hand zu starten. Legt die Sprachpakete zum Übersetzen (tools/translation-packs.mjs) als
+# eigene Vorabversion „translations-1“ ab; von dort lädt die App sie. Ein zweiter Lauf ergänzt,
+# was fehlt. Ändert sich die Liste, braucht es eine neue Nummer: Ältere Versionen der App
+# prüfen gegen ihre eigene Liste (LANGUAGE_PACKS in crates/rostfrei-core/src/http/files.rs).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: translations
+
+jobs:
+  mirror:
+    name: Ablegen
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: translations-1
+    steps:
+      - uses: actions/checkout@v5
+      - name: Von Mozilla laden und prüfen
+        run: node tools/translation-packs.mjs fetch "$RUNNER_TEMP/packs"
+      - name: Ablegen
+        run: |
+          if ! gh release view "$TAG" > /dev/null 2>&1; then
+            gh release create "$TAG" --draft --prerelease --latest=false --target "$GITHUB_SHA" \
+              --title "Language packs" --notes-file .github/translations-1.md
+          fi
+          there() { gh release view "$TAG" --json assets --jq '.assets[] | select(.state == "uploaded") | "\(.name) \(.size)"'; }
+          there > "$RUNNER_TEMP/there.txt"
+          # Einzeln, damit GitHub den Lauf nicht bremst
+          for pack in "$RUNNER_TEMP"/packs/*.zst; do
+            grep -qxF "$(basename "$pack") $(stat -c %s "$pack")" "$RUNNER_TEMP/there.txt" || gh release upload "$TAG" "$pack" --clobber
+          done
+          test "$(there | wc -l)" = "$(ls "$RUNNER_TEMP"/packs/*.zst | wc -l)"
+          gh release edit "$TAG" --draft=false --prerelease --latest=false

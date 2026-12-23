@@ -129,8 +129,21 @@ Für signierte APKs aus GitHub Actions drei Repository-Secrets anlegen:
   einschaltest – nie vorher. Lehnst du ab, geht alles andere weiter: Ohne Mikrofon kannst du
   trotzdem zuhören. Außerdem nutzt es Internet, Vibration (bei eingehenden Anrufen), die
   Toneinstellungen (Hörer, Lautsprecher, Kopfhörer) und für Anrufe und die freiwillige
-  Hintergrundverbindung einen Vordergrunddienst und das Wachhalten des Prozessors. Rostfrei startet
-  nicht von selbst beim Hochfahren.
+  Hintergrundverbindung einen Vordergrunddienst und das Wachhalten des Prozessors. Für Erinnerungen
+  stellt es einen **Wecker** des Systems und für die App-Sperre fragt es **Fingerabdruck, Gesicht oder
+  PIN** ab; beides erledigt Android, Rostfrei erfährt nur, ob es geklappt hat.
+- **Beim Hochfahren** startet Rostfrei nur kurz, wenn noch Erinnerungen offen sind, um deren Wecker neu
+  zu stellen. Es verbindet sich dabei nicht mit Discord.
+- **Erinnerungen** an Nachrichten kommen auch, wenn Rostfrei geschlossen ist.
+- **App-Sperre**: Unter **Einstellungen → Privatsphäre** legst du fest, ob Rostfrei sofort oder erst nach
+  1, 5 oder 15 Minuten im Hintergrund sperrt. Dafür muss im Telefon eine Bildschirmsperre eingerichtet
+  sein. Gesperrt ist nur die Anzeige: Anrufe und Mitteilungen laufen weiter. Sollen auch die
+  Mitteilungen nichts verraten, schalte unter **Einstellungen → Mitteilungen** den Nachrichtentext aus.
+  Mit App-Sperre zeigt auch die App-Übersicht den Inhalt nicht; bis Android 12 sind dadurch keine
+  Bildschirmfotos von Rostfrei möglich.
+- **An Rostfrei teilen**: Tippe in einer anderen App auf „Teilen“ und wähle Rostfrei. Du suchst dir den Chat
+  aus, Text und Dateien landen im Eingabefeld, und gesendet wird erst, wenn du es dort tust. Höchstens
+  zehn Dateien gehen auf einmal.
 - **Anrufe** laufen weiter, während du andere Apps nutzt. Die Mitteilung zeigt den Anruf; dort kannst
   du dich stummschalten oder auflegen. Den Bildschirm übertragen geht nicht, weil Androids WebView das
   nicht anbietet. Klingeln kann es nur, solange Rostfrei verbunden ist – im Hintergrund also nur mit

@@ -37,6 +37,9 @@ const MAX_PICTURES: usize = 64;
 #[cfg(not(target_os = "android"))]
 const CALL: &str = "call";
 
+/// So beginnt der Schlüssel der Mitteilung zu einer Erinnerung; dahinter stehen Kanal und Nachricht.
+pub const REMINDER: &str = "later:";
+
 /// Eine Mitteilung, wie das System sie zeigen soll. Android baut den Titel aus
 /// Name und Ort selbst, alle anderen nehmen `title`.
 #[allow(dead_code)]
@@ -64,6 +67,11 @@ pub enum Press {
     Reply(String),
     Accept,
     Decline,
+    /// Erinnerung: später noch einmal bzw. erledigt
+    #[cfg_attr(target_os = "android", allow(dead_code))]
+    Snooze,
+    #[cfg_attr(target_os = "android", allow(dead_code))]
+    Done,
 }
 
 impl Press {
@@ -75,6 +83,8 @@ impl Press {
             "read" => Self::Read,
             "accept" => Self::Accept,
             "decline" => Self::Decline,
+            "snooze" => Self::Snooze,
+            "done" => Self::Done,
             _ => return None,
         })
     }
@@ -88,12 +98,19 @@ enum Job {
     CloseAll,
     #[cfg(not(target_os = "android"))]
     Call(Option<String>),
+    #[cfg(not(target_os = "android"))]
+    Reminder(Card),
+    /// Alle Erinnerungen als JSON: Android zeigt sie zum richtigen Zeitpunkt selbst.
+    #[cfg(target_os = "android")]
+    Reminders(String),
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct OpenRequest {
     channel_id: String,
     guild_id: Option<String>,
+    /// Zu dieser Nachricht springen
+    message_id: Option<String>,
 }
 
 #[derive(Default)]
@@ -170,6 +187,14 @@ async fn work(app: AppHandle, mut jobs: UnboundedReceiver<Job>) {
                     log::warn!("Mitteilung zum Anruf nicht gezeigt: {e}");
                 }
             }
+            #[cfg(not(target_os = "android"))]
+            Job::Reminder(card) => {
+                if let Err(e) = board.show(&card).await {
+                    log::warn!("Erinnerung nicht gezeigt: {e}");
+                }
+            }
+            #[cfg(target_os = "android")]
+            Job::Reminders(list) => board.reminders(&list),
         }
     }
 }
@@ -263,8 +288,35 @@ pub fn call(app: &AppHandle, title: Option<String>) {
     queue(app, Job::Call(title));
 }
 
+/// Erinnerung an eine gemerkte Nachricht.
+#[cfg(not(target_os = "android"))]
+pub fn reminder(app: &AppHandle, key: String, title: String, text: String) {
+    let buttons = vec![("snooze", tr("core.saved.snooze")), ("done", tr("core.saved.done"))];
+    queue(app, Job::Reminder(Card { key, title, lines: vec![text], author: String::new(), place: String::new(), picture: None, buttons }));
+}
+
+/// Neuer Stand aller Erinnerungen (`[{key, at, title, text}]`).
+#[cfg(target_os = "android")]
+pub fn reminders(app: &AppHandle, list: String) {
+    queue(app, Job::Reminders(list));
+}
+
+/// Erledigt oder verschoben: Die Mitteilung dazu verschwindet.
+pub fn reminder_done(app: &AppHandle, channel_id: &str, message_id: &str) {
+    queue(app, Job::Close(format!("{REMINDER}{channel_id}:{message_id}")));
+}
+
 /// Klick, Knopf oder Antwort. `token` erlaubt dem Fenster unter Wayland, nach vorn zu kommen.
 pub async fn pressed(app: AppHandle, key: String, press: Press, token: Option<String>) {
+    if let Some(id) = key.strip_prefix(REMINDER) {
+        if press == Press::Open {
+            #[cfg(desktop)]
+            crate::desktop::show_window(&app, token);
+            let (channel, message) = id.split_once(':').unwrap_or((id, ""));
+            open(&app, channel.into(), Some(message.into()));
+        }
+        return crate::saved::pressed(&app, id, press).await;
+    }
     match press {
         Press::Open | Press::Accept => {
             #[cfg(desktop)]
@@ -274,7 +326,7 @@ pub async fn pressed(app: AppHandle, key: String, press: Press, token: Option<St
             if press == Press::Accept {
                 crate::voice::on_button(&app, crate::voice::ACCEPT).await;
             } else {
-                open(&app, key);
+                open(&app, key, None);
             }
         }
         Press::Decline => crate::voice::on_button(&app, crate::voice::DECLINE).await,
@@ -301,15 +353,16 @@ pub async fn pressed(app: AppHandle, key: String, press: Press, token: Option<St
                 Err(e) => queue(&app, Job::Failed(key, text, e.to_string())),
             }
         }
+        Press::Snooze | Press::Done => {}
     }
 }
 
-fn open(app: &AppHandle, key: String) {
+fn open(app: &AppHandle, key: String, message_id: Option<String>) {
     if !rostfrei_core::snowflake::is_valid(&key) {
         return;
     }
     let guild_id = lock(&app.state::<AppState>().session).as_ref().and_then(|s| s.guild_of_channel(&key));
-    *lock(&app.state::<Notices>().open) = Some(OpenRequest { channel_id: key, guild_id });
+    *lock(&app.state::<Notices>().open) = Some(OpenRequest { channel_id: key, guild_id, message_id });
     emit(app, "rf:open_channel", ());
 }
 

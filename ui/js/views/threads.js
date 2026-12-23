@@ -2,6 +2,7 @@
 // im Hauptbereich und die Formulare für neue Threads und Beiträge.
 
 import { api, errorText } from '../api.js';
+import { fileLabel, tidyFile, tidyText } from '../clean.js';
 import { t, tn } from '../i18n.js';
 import { icon } from '../icons.js';
 import { store } from '../store.js';
@@ -104,7 +105,7 @@ export function newPostDialog(forum, onCreate) {
   const fileList = h('div.composer-files', { hidden: true });
   const renderFiles = () => {
     fileList.hidden = !files.length;
-    fileList.replaceChildren(...files.map((f) => h('div.file-chip', null, icon('file'), h('span', { text: f.name }), h('small', { text: formatBytes(f.size) }),
+    fileList.replaceChildren(...files.map((f) => h('div.file-chip', null, icon('file'), fileLabel(f), h('small', { text: formatBytes(f.size) }),
       h('button.icon-btn', { type: 'button', title: t('common.remove'), 'aria-label': t('chat.removeFile', { name: f.name }), onClick: () => { files = files.filter((x) => x !== f); renderFiles(); } }, icon('x')))));
   };
   const attach = h('button.btn.small', {
@@ -115,7 +116,7 @@ export function newPostDialog(forum, onCreate) {
       const max = store.uploadLimit(forum.guildId);
       for (const f of picked) {
         if (f.size > max) toast(t('chat.fileTooBig', { name: f.name, max: formatBytes(max) }), 'error');
-        else if (files.length < 10) files.push(f);
+        else if (files.length < 10) files.push(tidyFile({ file: f, name: f.name, size: f.size }, renderFiles));
       }
       renderFiles();
     },
@@ -155,8 +156,8 @@ export function newPostDialog(forum, onCreate) {
           busy = true;
           e.currentTarget.disabled = true;
           try {
-            const payload = await Promise.all(files.map(async (f) => ({ name: f.name, mime: f.type || 'application/octet-stream', upload: await api.stageFile(f) })));
-            const view = await api.createForumPost(forum.id, title.value, text.value, [...selected], payload);
+            const payload = await Promise.all(files.map(async (f) => { await f.ready; return { name: f.name, mime: f.file.type || 'application/octet-stream', upload: await api.stageFile(f.file) }; }));
+            const view = await api.createForumPost(forum.id, title.value, tidyText(text.value), [...selected], payload);
             done();
             onCreate(view);
           } catch (err) {

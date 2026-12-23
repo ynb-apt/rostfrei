@@ -3,20 +3,23 @@
 import { h, avatarEl, userAvatarUrl, copyText, fileToBase64, debounce, formatClock, PRESENCES } from '../util.js';
 import { icon } from '../icons.js';
 import { modal, toast, confirmDialog } from './overlay.js';
-import { store } from '../store.js';
+import { allowNotifications } from './form.js';
+import { store, on } from '../store.js';
 import { api, errorText } from '../api.js';
 import {
-  THEMES, ICON_VARIANTS, FONT_CHOICES, APPEARANCE_DEFAULTS, themePreview, cleanFontName,
-  loadBackground, setBackgroundImage, removeBackgroundImage, backgroundImageUrl, setFontFile,
-  iconFromFile, exportDesign, importDesign,
+  ICON_VARIANTS, FONT_CHOICES, APPEARANCE_DEFAULTS, MAX_CSS, changeAccent, cleanFontName, currentTheme, isLight,
+  loadBackground, setBackgroundImage, removeBackgroundImage, backgroundImageUrl, setFontFile, iconFromFile,
 } from '../appearance.js';
 import { getAsset, putAsset, assetBlob } from '../assets.js';
-import { t, LANGUAGES, languageName, resolveLanguage, formatNumber, formatPercent } from '../i18n.js';
+import { t, tn, LANGUAGES, languageName, resolveLanguage, formatNumber, formatPercent } from '../i18n.js';
 import { profileEditor } from './manage.js';
 import { switchRow } from './pages.js';
 import { voiceSettings } from './voicesettings.js';
+import { designGroups } from './designs.js';
 import { accountGroups, accountsGroup, discordPrivacy } from './account.js';
 import { shortcutsDialog } from './shortcuts.js';
+import { translateGroup } from './translate.js';
+import { licensesDialog } from './licenses.js';
 import { checkForUpdate } from './update.js';
 
 const ACCENTS = ['#e8590c', '#e03131', '#d6336c', '#ae3ec9', '#7048e8', '#4263eb', '#1c7ed6', '#1098ad', '#0ca678', '#37b24d', '#f59f00'];
@@ -25,7 +28,6 @@ const TABS = ['design', 'font', 'icon', 'css', 'voice', 'privacy', 'notify', 'la
 const FONT_SUGGESTIONS = ['Inter', 'Roboto', 'Noto Sans', 'Open Sans', 'Lato', 'Ubuntu', 'Cantarell', 'Fira Sans',
   'Source Sans 3', 'IBM Plex Sans', 'Atkinson Hyperlegible', 'JetBrains Mono', 'Comic Neue', 'OpenDyslexic'];
 const REPO = 'https://github.com/ynb-apt/rostfrei';
-const MAX_CSS = 100000;
 
 let lastTab = 'design';
 let customIcon = null; // { url } des gespeicherten eigenen Icons, einmal aus IndexedDB geladen
@@ -151,60 +153,35 @@ export function openSettings({ onChange, onLogout, onAddAccount, onSwitchAccount
   // ------------------------------------------------------------------ Design
 
   function designTab() {
-    const s = store.settings;
-    const current = THEMES.some((th) => th.id === s.theme) ? s.theme : 'dark';
-    const grid = h('div.theme-grid', { role: 'radiogroup', 'aria-label': t('settings.design.title') }, THEMES.map((th) => {
-      const on = current === th.id;
-      const { colors, accent } = themePreview(th, s);
-      return h(`button.theme-card${on ? '.on' : ''}`, {
-        type: 'button', role: 'radio', 'aria-checked': String(on),
-        onClick: () => {
-          update(th.accent ? { theme: th.id, accent: th.accent } : { theme: th.id });
-          rerender();
-        },
-      },
-      h('span.pv', { 'aria-hidden': 'true' },
-        h('i', { style: { background: colors[0] } }),
-        h('i', { style: { background: colors[1] } }),
-        h('i', { style: { background: colors[2] } },
-          h('b', { style: { background: colors[3] } }),
-          h('b.short', { style: { background: colors[3] } }),
-          h('em', { style: { background: accent } }))),
-      h('span.name', { text: t(`theme.${th.id}`) }));
-    }));
-
-    const colorInput = (key, label) => h('input.color-input', {
-      type: 'color', value: get(key), 'aria-label': label,
-      onInput: (e) => set(key, e.target.value),
-      onChange: () => rerender(),
-    });
-
-    const parts = [group(t('settings.design.title'), grid)];
-    if (current === 'custom') {
-      parts.push(group(t('settings.design.customColors'),
-        row(t('settings.design.baseColor'), t('settings.design.baseColorHint'), colorInput('customBase', t('settings.design.baseColor'))),
-        row(t('settings.design.textColor'), null, colorInput('customText', t('settings.design.textColor')))));
-    }
-    parts.push(group(t('settings.design.accent'), accentSwatches()));
-    parts.push(group(t('settings.bg.title'), ...backgroundControls()));
-    return h('div', null, parts);
+    return h('div', null,
+      designGroups({ row, segmented, group, filePicker, update, rerender }),
+      group(t('settings.design.accent'),
+        get('themeAuto') ? h('p.hint', { text: t('settings.design.accentHint') }) : null,
+        accentSwatches()),
+      group(t('settings.bg.title'), ...backgroundControls()));
   }
 
   function accentSwatches() {
+    const accent = () => currentTheme(store.settings).accent;
+    const pick = (color) => { update(changeAccent(store.settings, color)); render(); };
     const swatches = h('div.swatches');
     const custom = h('input', {
       type: 'color',
-      value: get('accent'),
+      value: accent(),
       title: t('settings.design.pickAccent'),
       'aria-label': t('settings.design.customAccent'),
-      onInput: () => { set('accent', custom.value); render(); },
+      onInput: () => pick(custom.value),
+      onChange: () => rerender(),
     });
-    const render = () => swatches.replaceChildren(...ACCENTS.map((color) => {
-      const on = String(get('accent')).toLowerCase() === color;
-      return h(`button.swatch${on ? '.on' : ''}`, {
-        type: 'button', title: color, 'aria-label': t('settings.design.accentNamed', { color }), 'aria-pressed': String(on),
+    // Zuerst die Farbe, die zum Design gehört
+    const { design } = currentTheme(store.settings);
+    const colors = design.own ? ACCENTS : [...new Set([design.accent, ...ACCENTS])];
+    const render = () => swatches.replaceChildren(...colors.map((color) => {
+      const active = accent() === color;
+      return h(`button.swatch${active ? '.on' : ''}`, {
+        type: 'button', title: color, 'aria-label': t('settings.design.accentNamed', { color }), 'aria-pressed': String(active),
         style: { background: color },
-        onClick: () => { set('accent', color); custom.value = color; render(); },
+        onClick: () => { pick(color); rerender(); },
       });
     }), custom);
     render();
@@ -214,7 +191,7 @@ export function openSettings({ onChange, onLogout, onAddAccount, onSwitchAccount
   function backgroundControls() {
     const s = store.settings;
     const mode = ['gradient', 'image'].includes(s.background) ? s.background : 'none';
-    const light = document.documentElement.dataset.theme === 'light';
+    const light = isLight(currentTheme(s).design);
     const items = [row(t('settings.bg.kind'), mode === 'gradient' ? t('settings.bg.gradientHint') : null,
       segmented(t('settings.bg.title'), [['none', t('settings.bg.none')], ['gradient', t('settings.bg.gradient')], ['image', t('settings.bg.image')]], mode, (v) => {
         set('background', v);
@@ -422,44 +399,10 @@ export function openSettings({ onChange, onLogout, onAddAccount, onSwitchAccount
       h('p', { text: t('settings.css.varsFont') }),
       h('p', { text: t('settings.css.varsAreas') }));
 
-    const pasteDesign = () => {
-      const input = h('textarea.field.code', { rows: '8', spellcheck: 'false', 'aria-label': t('settings.share.pasteTitle'), placeholder: '{ "format": "rostfrei-design", … }' });
-      const dialog = modal({
-        title: t('settings.share.pasteTitle'),
-        body: h('div', null, h('p', { text: t('settings.share.pasteHint') }), input),
-        footer: ({ close }) => [
-          h('button.btn.ghost', { type: 'button', text: t('common.cancel'), onClick: () => close() }),
-          h('button.btn.primary', {
-            type: 'button', text: t('common.apply'),
-            onClick: () => {
-              try {
-                update(importDesign(input.value));
-                close();
-                toast(t('settings.share.applied'));
-                rerender();
-              } catch (err) {
-                toast(errorText(err), 'error');
-              }
-            },
-          }),
-        ],
-      });
-      setTimeout(() => input.focus(), 50);
-      return dialog;
-    };
-
     return h('div', null,
       group(t('settings.css.title'),
         h('p.hint', { text: t('settings.css.hint') }),
         ta, status, variables),
-      group(t('settings.share.title'),
-        h('p.hint', { text: t('settings.share.hint') }),
-        h('div.inline', null,
-          h('button.btn', {
-            type: 'button',
-            onClick: async () => toast(await copyText(exportDesign(store.settings)) ? t('settings.share.copied') : t('common.copyFailed'), 'info'),
-          }, icon('copy'), t('settings.share.copy')),
-          h('button.btn', { type: 'button', text: t('settings.share.paste'), onClick: pasteDesign }))),
       group(t('settings.reset.title'),
         row(t('settings.reset.row'), t('settings.reset.rowHint'),
           h('button.btn', {
@@ -487,38 +430,61 @@ export function openSettings({ onChange, onLogout, onAddAccount, onSwitchAccount
       onChange: () => set('language', select.value),
     }, [['auto', t('settings.language.auto', { language: languageName(resolveLanguage('auto')) })], ...LANGUAGES]
       .map(([code, name]) => h('option', { value: code, text: name, selected: code === pref })));
-    return group(t('settings.language.title'),
-      row(t('settings.language.label'), t('settings.language.hint'), select),
-      toggle('spellCheck', t('settings.language.spell'), t('settings.language.spellHint')),
-      h('p.hint', null, `${t('settings.language.help')} `,
-        h('a', { href: `${REPO}/blob/main/docs/TRANSLATING.md`, text: t('settings.language.helpLink') })));
+    return h('div', null,
+      group(t('settings.language.title'),
+        row(t('settings.language.label'), t('settings.language.hint'), select),
+        toggle('spellCheck', t('settings.language.spell'), t('settings.language.spellHint')),
+        h('p.hint', null, `${t('settings.language.help')} `,
+          h('a', { href: `${REPO}/blob/main/docs/TRANSLATING.md`, text: t('settings.language.helpLink') }))),
+      translateGroup({ group, row, get, set }));
   }
 
   // ------------------------------------------------------ übrige Bereiche
-
-  const askNotifications = async () => {
-    try {
-      const result = await api.requestNotificationPermission();
-      if (String(result).startsWith('denied')) {
-        toast(t('settings.notify.denied'), 'error', 6000);
-        return false;
-      }
-    } catch {
-      /* Desktop ohne Rückfrage */
-    }
-    return true;
-  };
 
   function privacyTab() {
     return h('div', null,
       proxyGroup(),
       group(t('settings.privacy.title'),
+        store.platform === 'android' ? lockRow() : null,
         statusRow(),
         toggle('sendTyping', t('settings.privacy.typing'), t('settings.privacy.typingHint')),
+        toggle('autoIdle', t('settings.privacy.idle'), t('settings.privacy.idleHint')),
+        toggle('cleanFiles', t('settings.privacy.cleanFiles'), t('settings.privacy.cleanFilesHint')),
+        toggle('cleanLinks', t('settings.privacy.cleanLinks'), t('settings.privacy.cleanLinksHint')),
         toggle('loadMedia', t('settings.privacy.media'), t('settings.privacy.mediaHint')),
         toggle('showEmbeds', t('settings.privacy.embeds'), t('settings.privacy.embedsHint')),
         toggle('confirmLinks', t('settings.privacy.links'), t('settings.privacy.linksHint'))),
       store.me ? discordPrivacy() : null);
+  }
+
+  /** App-Sperre: Die Einstellung liegt auf der Android-Seite (AppLock.kt). */
+  function lockRow() {
+    const title = t('settings.lock.title');
+    const select = h('select.field', { 'aria-label': title, disabled: true },
+      h('option', { value: '-1', text: t('settings.lock.off') }),
+      h('option', { value: '0', text: t('settings.lock.now') }),
+      [1, 5, 15].map((n) => h('option', { value: String(n), text: tn('settings.lock.after', n) })));
+    const el = row(title, t('settings.lock.hint'), select);
+    const refresh = async () => {
+      const minutes = await api.appLock().catch(() => -1);
+      select.disabled = minutes === -2;
+      select.value = String(Math.max(minutes, -1));
+      if (minutes === -2) el.querySelector('small').textContent = t('settings.lock.impossible');
+    };
+    select.addEventListener('change', async () => {
+      const minutes = Number(select.value);
+      select.disabled = true;
+      const answered = new Promise((resolve) => window.addEventListener('rf-lock', resolve, { once: true }));
+      try {
+        await api.setAppLock(minutes, title);
+        await answered;
+      } catch (err) {
+        toast(errorText(err), 'error');
+      }
+      refresh();
+    });
+    refresh();
+    return el;
   }
 
   function statusRow() {
@@ -619,11 +585,11 @@ export function openSettings({ onChange, onLogout, onAddAccount, onSwitchAccount
   function notifyTab() {
     return group(t('settings.notify.title'),
       toggle('notifications', t('settings.notify.enable'),
-        t(store.platform === 'android' ? 'settings.notify.hintAndroid' : 'settings.notify.hint'), askNotifications),
+        t(store.platform === 'android' ? 'settings.notify.hintAndroid' : 'settings.notify.hint'), allowNotifications),
       toggle('notificationContent', t('settings.notify.content'), t('settings.notify.contentHint')),
       toggle('notifyMentionsOnly', t('settings.notify.mentions'), t('settings.notify.mentionsHint')),
       store.platform === 'android'
-        ? toggle('backgroundConnection', t('settings.notify.background'), t('settings.notify.backgroundHint'), askNotifications)
+        ? toggle('backgroundConnection', t('settings.notify.background'), t('settings.notify.backgroundHint'), allowNotifications)
         : null);
   }
 
@@ -674,10 +640,16 @@ export function openSettings({ onChange, onLogout, onAddAccount, onSwitchAccount
           h('p', null, h('b', { text: `Rostfrei ${store.version}` }), ` · ${PLATFORMS[store.platform] || store.platform}`),
           h('p', { text: t('settings.about.data') }),
           h('p', { text: t('settings.about.unofficial') }),
-          h('p', null, `${t('settings.about.license')} `, h('a', { href: REPO, text: t('settings.about.source') })))));
+          h('p', null, `${t('settings.about.license')} `, h('a', { href: REPO, text: t('settings.about.source') }))),
+        row(t('licenses.title'), t('licenses.hint'), h('button.btn.small', { type: 'button', text: t('account.show'), onClick: licensesDialog }))));
   }
 
-  const dialog = modal({ title: t('settings.title'), wide: true, body: h('div.settings', null, tabBar, panel), onClose: leaveTab });
+  // Das System hat zwischen Hell und Dunkel gewechselt
+  const off = on('system-theme', () => { if (lastTab === 'design') rerender(); });
+  const dialog = modal({
+    title: t('settings.title'), wide: true, body: h('div.settings', null, tabBar, panel),
+    onClose: () => { off(); leaveTab(); },
+  });
   dialog.card.classList.add('settings-modal');
   show([start, lastTab].find((x) => TABS.includes(x)) || 'design');
   return dialog;

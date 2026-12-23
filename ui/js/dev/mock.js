@@ -14,6 +14,7 @@ import { accountHandlers } from './mock-account.js';
 
 window.__RF_MOCK__ = true;
 
+const VERSION = '1.0.0';
 const params = new URLSearchParams(location.search);
 // ?lang=de → Sprache der Vorschau vorgeben (z. B. von der Website aus)
 const LANG = params.get('lang');
@@ -605,10 +606,10 @@ let loggedIn = !params.has('login');
 let status = loggedIn ? { state: 'connected', detail: null } : { state: 'logged_out', detail: null };
 const SETTINGS_KEY = 'rf.vorschau.settings';
 let settings = {
-  theme: 'dark', accent: '#e8590c', customBase: '#1f2430', customText: '#e6e9ef',
+  theme: 'dark', accent: '#e8590c', themeAuto: false, themeLight: 'light', accentLight: '#e8590c', themeDark: 'dark', accentDark: '#e8590c', designs: [],
   background: 'none', backgroundDim: 0.35, backgroundBlur: 0, panelOpacity: 0.6,
   fontFamily: 'system', fontName: '', fontScale: 1, compact: false, avatarShape: 'round', customCss: '', appIcon: 'rost',
-  sendTyping: false, spellCheck: true, status: 'auto', proxyMode: 'off', proxyUrl: '',
+  sendTyping: false, spellCheck: true, status: 'auto', autoIdle: true, cleanFiles: true, cleanLinks: true, translateTo: 'auto', proxyMode: 'off', proxyUrl: '',
   nsfwGuilds: [], developerMode: false, notifyMentionsOnly: false, startHidden: false, closeToTray: false, checkUpdates: false,
   notifications: true, notificationContent: true, backgroundConnection: false, loadMedia: true, showEmbeds: true, confirmLinks: true,
   language: LANG || 'auto', locale: 'en-US', buildNumber: null,
@@ -619,6 +620,7 @@ let settings = {
   ...JSON.parse(sessionStorage.getItem(SETTINGS_KEY) || '{}'),
 };
 let activeChannel = null;
+let appLock = -1;
 const searchWarm = new Set();
 
 let customStatus = null;
@@ -765,6 +767,7 @@ const messageMock = messageHandlers({
 });
 
 const accountMock = accountHandlers({
+  version: VERSION,
   L, fail, emit, me: ME, account, snapshot: () => SNAP(), dms: () => dms,
   friends: () => friends, setFriends: (list) => { friends = list; friendsChanged(); },
   newFriend: (id) => friend(PEOPLE.find((u) => u.id === id) || user(id, 'unbekannt', null), 0),
@@ -796,7 +799,7 @@ const handlers = {
   ...adminMock,
   ...messageMock.handlers,
   ...accountMock.handlers,
-  bootstrap: () => ({ platform: params.get('platform') || 'linux', version: L('1.0.0-vorschau', '1.0.0-preview'), loggedIn, status, settings, snapshot: loggedIn ? snapshot() : null }),
+  bootstrap: () => ({ platform: params.get('platform') || 'linux', version: `${VERSION}-${L('vorschau', 'preview')}`, loggedIn, status, settings, snapshot: loggedIn ? snapshot() : null }),
   login_token: ({ token }) => {
     const value = String(token || '').trim();
     if (value.length < 50 || value.length > 200) return fail(t('core.auth.badLength'));
@@ -822,7 +825,7 @@ const handlers = {
     const names = new Map(list.map((c) => [c.id, c.name]));
     return list
       .filter((c) => [0, 2, 5, 13, 15, 16].includes(c.kind) || (c.thread && c.thread.joined))
-      .map((c) => ({ id: c.id, name: c.name, kind: c.kind, guild_id: g.id, parent: names.get(c.parent_id) || null, unread: c.unread, mentions: c.mentions, muted: c.muted }));
+      .map((c) => ({ id: c.id, name: c.name, kind: c.kind, guild_id: g.id, parent: names.get(c.parent_id) || null, unread: c.unread, mentions: c.mentions, muted: c.muted, favorite: !!c.favorite }));
   }),
   set_custom_status: ({ text, emoji, emojiId, expiresIn }) => {
     const clean = (text || '').replace(/[\u0000-\u001f]/g, ' ').trim();
@@ -838,6 +841,14 @@ const handlers = {
   },
   set_active_channel: ({ channelId }) => { activeChannel = channelId; return null; },
   set_app_visible: () => null,
+  user_active: () => null,
+  set_frame: () => null,
+  app_lock: () => appLock,
+  // Unter Android fragt das System; hier klappt es immer.
+  set_app_lock: ({ minutes }) => {
+    setTimeout(() => { appLock = minutes; window.dispatchEvent(new Event('rf-lock')); }, 250);
+    return null;
+  },
   fetch_messages: ({ channelId, before, after, around }) => {
     const all = channelMessages(channelId);
     let page;
@@ -1081,6 +1092,15 @@ const handlers = {
     settings = { ...s };
     sessionStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
     return null;
+  },
+  save_text: ({ name, text }) => {
+    // Im Browser wirklich speichern
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    return { name, path: `/vorschau/${name}` };
   },
   set_app_icon: ({ icon, png }) => {
     console.info('[Vorschau] App-Icon:', icon, png ? `(${png.length} Zeichen Base64)` : '');
@@ -1340,6 +1360,14 @@ ${values[L('morgen', 'tomorrow')] ? L('Morgen', 'Tomorrow') : L('Heute', 'Today'
     }
     refreshGuild(guildId);
     return JSON.parse(JSON.stringify(n));
+  },
+  set_favorite: ({ guildId, channelId, on }) => {
+    const c = guildId === '@me' ? dms.find((d) => d.id === channelId) : (channels[guildId] || []).find((x) => x.id === channelId);
+    if (!c) return fail(L('Ungültige Eingabe.', 'Invalid input.'));
+    c.favorite = on;
+    if (guildId === '@me') SNAP();
+    else refreshGuild(guildId);
+    return null;
   },
   mark_read: ({ guildId, channelId }) => {
     if (guildId) {

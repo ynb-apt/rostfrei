@@ -379,9 +379,6 @@ const CATALOG: &[Entry] = &[
     delete("clearReaction", "/channels/{channel}/messages/{message}/reactions/{emoji_key}"),
     delete("removeReaction", "/channels/{channel}/messages/{message}/reactions/{emoji_key}/0/{user}"),
     delete("removeBurst", "/channels/{channel}/messages/{message}/reactions/{emoji_key}/1/{user}"),
-    get("savedMessages", "/users/@me/saved-messages", &[]),
-    put("saveMessage", "/users/@me/saved-messages/{channel}/{message}", Body::Empty),
-    delete("unsaveMessage", "/users/@me/saved-messages/{channel}/{message}"),
     // ------------------------------------------------------------ Melden
     get("reportMenuMessage", "/reporting/menu/message", &[]),
     get("reportMenuUser", "/reporting/menu/user", &[]),

@@ -1073,6 +1073,31 @@ impl Http {
         self.get(&path).await
     }
 
+    // ------------------------------------------------------ Gemerkte Nachrichten
+
+    /// Alle gemerkten Nachrichten, jeweils mit `save_data` und `message`.
+    pub async fn saved_messages(&self) -> Result<Vec<Value>> {
+        let mut answer = self.request(Method::GET, "/users/@me/saved-messages", Body::None).await?;
+        Ok(match answer["results"].take() {
+            Value::Array(list) => list,
+            _ => Vec::new(),
+        })
+    }
+
+    /// Nachricht merken; `due_at`: wann daran erinnert werden soll (Unix-ms).
+    pub async fn save_message(&self, channel_id: &str, message_id: &str, due_at: Option<u64>) -> Result<Value> {
+        check_id(channel_id)?;
+        check_id(message_id)?;
+        let body = json!({ "due_at": due_at.map(snowflake::format_iso8601_ms) });
+        self.request(Method::PUT, &format!("/users/@me/saved-messages/{channel_id}/{message_id}"), Body::Json(&body)).await
+    }
+
+    pub async fn unsave_message(&self, channel_id: &str, message_id: &str) -> Result<()> {
+        check_id(channel_id)?;
+        check_id(message_id)?;
+        self.request(Method::DELETE, &format!("/users/@me/saved-messages/{channel_id}/{message_id}"), Body::None).await.map(|_| ())
+    }
+
     // ------------------------------------------------------ Nachrichtenanfragen
 
     pub async fn accept_message_request(&self, channel_id: &str) -> Result<Value> {

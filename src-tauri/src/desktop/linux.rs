@@ -40,6 +40,11 @@ impl Window {
     }
 }
 
+/// Verbindung zum Sitzungsbus, falls es einen gibt.
+pub fn session_bus() -> Option<&'static zbus::blocking::Connection> {
+    BUS.get()
+}
+
 /// `false`: Rostfrei läuft schon und zeigt jetzt sein Fenster.
 pub fn claim() -> bool {
     match try_claim() {

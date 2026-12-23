@@ -54,8 +54,8 @@ Android: how to check that an APK is genuine is explained in
   person, send silently with `@silent`, remove link previews; text that is too long can go out
   as a file
 - **Voice messages**: record, listen first, then send – and play them faster if you like
-- **Attach files** with the button, by pasting (Ctrl+V) or by drag and drop: up to 10 MB each, or as
-  much as your account or the server allows (up to 500 MB). Mark them as **spoiler** and give images
+- **Attach files** with the button, by pasting (Ctrl+V) or by drag and drop: up to 20 MB each, or as
+  much as your account or the server allows (up to 1 GB). Mark them as **spoiler** and give images
   a **description** (alt text)
 - **Images, videos and music** right in Rostfrei: a viewer with zoom, a player with speed control,
   **save** files to Downloads
@@ -66,12 +66,31 @@ Android: how to check that an APK is genuine is explained in
 - **Polls**: create them, vote, take your vote back, see the results
 - **Search** a channel, a conversation or a whole server – with filters for people, channel, date and
   what a message contains – and jump straight to a result
-- **Inbox**: all your mentions, all unread channels and the messages you **saved** for later
+- **Inbox**: all your mentions, all unread channels and the messages you **saved** for later, with a
+  reminder if you like
 - **Threads and forums**: open, follow, start, edit and close them; forum posts with tags, search and
   sorting; **follow announcement channels** and publish your own announcements
 - **Apps and bots**: slash commands with suggestions from the app, buttons, select menus, forms,
   message commands and replies only you can see
 - **Suggestions while typing** for `@` members, `#` channels, `:` emojis and `/` commands
+- **Drafts**: messages you started stay in every channel, even after a restart
+
+### Rostfrei's own extras
+
+- **Translate** without the text leaving your device: 58 languages, with the models from Firefox.
+  Rostfrei downloads the language pack (14 to 37 MB, depending on the language) once, after you agree
+- **Reminders**: “in an hour”, “tomorrow” or whenever you like – for any message, and without Nitro.
+  On your phone they even work while Rostfrei is closed; on your computer, it tells you about missed
+  ones at the next start
+- **Clean photos and videos**: before sending, Rostfrei removes the location, time and camera details.
+  Picture and sound stay unchanged
+- **Clean links**: when sending and opening them, Rostfrei drops the parts that only reveal who shared a
+  link, such as `?si=…` on YouTube
+- **Favorites**: important channels and conversations at the very top
+- On Android: **share** pictures, files and links from other apps **into a chat**, and an **app lock** with
+  your fingerprint, face or PIN
+
+You can turn the cleaning off in the settings, and the app lock on.
 
 ### Calls
 
@@ -104,7 +123,8 @@ Sharing the screen of an Android phone isn't possible: Android's WebView doesn't
   invite links; **ignore** or **block** people
 - **Profiles** with bio, roles, linked accounts, mutual friends and servers – and a private **note**
 - **Member list** by role and online status
-- **Your status** with a **status text** that clears itself after a while if you like
+- **Your status** with a **status text** that clears itself after a while if you like; “Idle” by itself
+  after ten minutes without any input (can be turned off)
 - **Report** messages, profiles, servers and events to Discord
 
 ### Running a server
@@ -139,8 +159,10 @@ With the right permissions you can do everything important without the official 
 - **Unread markers**, a **“New messages” line** where you stopped reading, mark as read and unread
 - **Tor and proxies**: send all of your account's traffic through Tor or another proxy – see
   [Tor and proxies](#tor-and-proxies)
-- **Customizable**: nine themes or your own colors, a gradient or your own background image, any font
-  (even from a file), eight app icons or your own, custom CSS – see [Customizing](#customizing)
+- **Customizable**: 28 themes including Catppuccin, Dracula, Nord, Gruvbox and Tokyo Night, light and
+  dark to match your system, your own themes to share as a file, a gradient or your own background
+  image, any font (even from a file), eight app icons or your own, custom CSS – see
+  [Customizing](#customizing)
 - **17 languages** – see [Languages](#languages)
 - **Phone layout** with back gesture; context menu with a long press
 - **Sign in** through the real Discord login page in an isolated window (captcha, two-factor
@@ -191,16 +213,24 @@ easy-to-edit file – see [Translating Rostfrei](docs/TRANSLATING.md). No progra
   own servers (`cdn.discordapp.com`, `*.discordapp.net`). Images in link previews come through
   Discord's proxy, never directly from third-party sites. With Tor or a proxy, Rostfrei loads images
   and videos itself (only from these servers), and the interface cannot reach any server directly.
-  There are three exceptions:
+  There are four exceptions:
   - Discord takes in **very large files** through a Google storage server. Rostfrei only uses it when
     `discord.com` doesn't accept a file directly, and it sends neither your token nor your name there.
   - `api.github.com`, only if you let Rostfrei **look for new versions** (off by default).
+  - `github.com` and GitHub's file server, only when you agree to download a **language pack** for
+    translating. GitHub then sees your IP address and the language pack, but neither text nor account.
+    With Tor or a proxy, this download goes through it as well.
   - `check.torproject.org`, only when you press “Check connection”.
 - **Calls** go directly to Discord's voice servers, never to the other participants – they don't see
   your IP address. Sound processing and the preview of camera and microphone stay on your device.
 - **Media can be turned off**: With “Load media automatically: off”, images only load when you
   tap them; avatars without a picture are drawn locally.
+- **Photos, videos and links** are cleaned on your device before sending (see
+  [Rostfrei's own extras](#rostfreis-own-extras)). Files that Rostfrei can't read are sent unchanged.
 - **Links** open in the system browser; for disguised links (`[text](target)`) Rostfrei asks first.
+- **Translating** happens on your device, and only when you choose it for a message.
+- **Drafts** and – if Discord doesn't accept them without Nitro – **saved messages** are only stored on
+  this device. Signing out deletes them.
 - **Invisible mode** and “Show when I'm typing” are configurable.
 - **Token**: It is only stored locally – on Linux in
   `~/.local/share/dev.rostfrei.client/session.json` (more accounts: `accounts.json`; file mode
@@ -320,16 +350,17 @@ Everything is under **Settings** (slider icon at the bottom left). Changes apply
 stay on your device.
 
 <p align="center">
-  <img src="site/img/theme-forest-en.webp" alt="Rostfrei with the “Forest” theme and a gradient" width="640">
+  <img src="site/img/theme-mocha-en.webp" alt="Rostfrei with the “Catppuccin Mocha” theme" width="640">
 </p>
 
 | Area | Options |
 |---|---|
-| **Theme** | Rust, Light, AMOLED, Forest, Midnight, Fjord, Lavender, Sepia – or “Custom” from a base and a text color; plus an accent color |
+| **Theme** | Rust, Light, AMOLED, Forest, Midnight, Fjord, Lavender, Sepia and the well-known color schemes Catppuccin, Dracula, Nord, Gruvbox, Tokyo Night, Rosé Pine, Everforest, Solarized and One Dark/Light; one fixed theme, or a light and a dark one that switch along with your system; plus an accent color |
+| **My themes** | create your own from a base and a text color, save them as a file or copy them, import those of others ([how it works](docs/customizing.md#your-own-themes)) |
 | **Background** | solid, gradient (from theme and accent color) or your own image; lighten, darken, blur and panel opacity are adjustable |
 | **Font** | system, serif, monospace, easy to read, rounded, an installed font (type its name) or a font file (TTF, OTF, WOFF, WOFF2); size, compact mode, avatar shape |
 | **App icon** | Rust, Forest, Ocean, Lavender, Cherry, Gold, Night, Light; on desktop also your own image |
-| **CSS** | custom CSS for everything else ([variables and examples](docs/customizing.md)); “Copy/paste theme” shares your settings as text |
+| **CSS** | custom CSS for everything else ([variables and examples](docs/customizing.md#custom-css)) |
 | **Language** | 17 languages or automatic (follows the system) |
 
 The background image and the font file are stored locally and never uploaded. Because of the
@@ -409,20 +440,34 @@ assets                 Source icon
 tools/icon-variants.py App icon variants (SVG, PNG, Android)
 tools/i18n-check.mjs   Checks the translations
 tools/gen-emoji.mjs    Generates the emoji list from Unicode's emoji-test.txt
+tools/translation-packs.mjs  Puts together the language packs for translating
 tools/h264             H.264 decoder for the AppImage (GStreamer plugin around OpenH264)
-ui/licenses            Licenses of included third-party data
+tools/licenses.mjs     Generates the list of all components with their authors and licenses
+tools/appimage-notices.mjs  Adds the notices of the included Ubuntu libraries to the AppImage
+ui/licenses            The generated list
 ```
 
-Tests: `cargo test --workspace` and `node tools/i18n-check.mjs`
+Tests: `cargo test --workspace`, `node --test tools/clean.test.mjs`, `node tools/i18n-check.mjs` and
+`node tools/licenses.mjs check`
 
 ## License
 
 [GPL-3.0-or-later](LICENSE): You may use, change and share Rostfrei – changed versions must also
 remain open source under the GPL.
 
-The emoji list (`ui/js/emoji-data.js`) is generated from the Unicode Consortium's
-`emoji-test.txt` and is subject to the
-[Unicode License V3](ui/licenses/UNICODE-LICENSE-V3.txt).
+Rostfrei builds on the work of many people. [This list](ui/licenses/THIRD-PARTY.txt) names every
+component with its authors and license text. The app shows it, too, even offline: **Settings → App →
+Components and licenses**. Besides several hundred Rust crates, it covers the emoji list of the
+Unicode Consortium (Unicode License V3), the country flags from Twemoji shown on Windows (CC-BY 4.0),
+the published colors of well-known color schemes (MIT), Cisco's OpenH264 in the AppImage
+(BSD-2-Clause) and the
+[language models from Firefox](https://github.com/mozilla/translations) used for translating (MPL-2.0).
+The models are kept unchanged in a
+[release of their own](https://github.com/ynb-apt/rostfrei/releases/tag/translations-1).
 
-The AppImage also contains Cisco's OpenH264
-([BSD-2-Clause](tools/h264/LICENSE-OpenH264)).
+The AppImage brings along libraries from Ubuntu. Their notices are inside it under `usr/share/doc`, and
+`usr/share/doc/rostfrei/SOURCES.txt` says where to find the source code of each one;
+`--appimage-extract` unpacks everything.
+
+After changing `Cargo.lock`, run `node tools/licenses.mjs` to regenerate the list. Everything that is
+not a crate is listed in [`tools/licenses/components.txt`](tools/licenses/components.txt).

@@ -65,7 +65,7 @@ function collect(index) {
   for (const dm of store.dms) {
     items.push({
       type: 'dm', id: dm.id, name: dm.name, sub: dm.kind === 3 ? t('switcher.group') : t('switcher.dm'),
-      unread: dm.unread && !dm.muted, mentions: dm.mentions || 0, pic: () => dmPic(dm),
+      unread: dm.unread && !dm.muted, mentions: dm.mentions || 0, favorite: dm.favorite, pic: () => dmPic(dm),
       keys: [dm.name, ...dm.recipients.map((u) => u.username)],
     });
   }
@@ -74,7 +74,7 @@ function collect(index) {
     if (!gname) continue;
     items.push({
       type: 'channel', id: c.id, guildId: c.guild_id, name: c.name, sub: c.parent ? `${gname} · ${c.parent}` : gname,
-      unread: c.unread && !c.muted, mentions: c.mentions || 0, pic: () => h('span.pick-icon', null, channelIcon(c.kind)),
+      unread: c.unread && !c.muted, mentions: c.mentions || 0, favorite: c.favorite, pic: () => h('span.pick-icon', null, channelIcon(c.kind)),
       keys: [c.name],
     });
   }
@@ -88,7 +88,7 @@ function collect(index) {
   return items;
 }
 
-/** Treffer für eine Eingabe; ohne Suchbegriff zuerst Ungelesenes, dann die letzten Unterhaltungen. */
+/** Treffer für eine Eingabe; ohne Suchbegriff zuerst Ungelesenes, dann Favoriten und die letzten Unterhaltungen. */
 export function rankItems(items, query) {
   let q = query.trim();
   let only = null;
@@ -102,7 +102,8 @@ export function rankItems(items, query) {
     if (only) return pool.slice(0, MAX_ROWS);
     const unread = pool.filter((x) => x.mentions || (x.unread && x.type !== 'guild'))
       .sort((a, b) => b.mentions - a.mentions);
-    const rest = pool.filter((x) => x.type === 'dm' && !unread.includes(x));
+    const rest = pool.filter((x) => (x.favorite || x.type === 'dm') && !unread.includes(x))
+      .sort((a, b) => !!b.favorite - !!a.favorite);
     return [...unread, ...rest].slice(0, MAX_ROWS);
   }
   const order = { dm: 0, channel: 1, guild: 2 };

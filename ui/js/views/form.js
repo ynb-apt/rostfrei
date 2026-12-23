@@ -4,7 +4,7 @@ import { h, avatarEl, emojiUrl, fileToBase64 } from '../util.js';
 import { icon } from '../icons.js';
 import { modal, toast } from './overlay.js';
 import { openEmojiPicker } from './emojipicker.js';
-import { errorText } from '../api.js';
+import { api, errorText } from '../api.js';
 import { t, tn } from '../i18n.js';
 
 /** Dauer in Sekunden als kurzer Text („15 Minuten“, „1 Woche“). */
@@ -90,6 +90,20 @@ export async function guard(fn, okText = null) {
     toast(errorText(err), 'error', 6000);
     return undefined;
   }
+}
+
+/** Fragt unter Android nach der Erlaubnis für Benachrichtigungen; false: abgelehnt. */
+export async function allowNotifications() {
+  try {
+    const result = await api.requestNotificationPermission();
+    if (String(result).startsWith('denied')) {
+      toast(t('settings.notify.denied'), 'error', 6000);
+      return false;
+    }
+  } catch {
+    /* Desktop ohne Rückfrage */
+  }
+  return true;
 }
 
 const BLOB_KB = 1024;

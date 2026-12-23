@@ -81,7 +81,7 @@ const out = `// Unicode-Emoji für Emoji-Auswahl und :Autovervollständigung: �
 // davon ${toneCount} mit Hautfarben. Erzeugt mit tools/gen-emoji.mjs aus emoji-test.txt (Unicode ${version});
 // bitte nicht von Hand ändern.
 //
-// Daten © 2023 Unicode®, Inc. – Unicode License V3, siehe ui/licenses/UNICODE-LICENSE-V3.txt.
+// Daten © 2023 Unicode®, Inc. – Unicode License V3, siehe ui/licenses/THIRD-PARTY.txt.
 // Geändert: auf Emoji, Gruppe und englischen Kurznamen gekürzt.
 
 export const EMOJI_GROUPS = ${JSON.stringify(groups.map((g) => ({ id: g.id, items: g.items })), null, 0)

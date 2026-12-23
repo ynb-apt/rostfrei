@@ -217,7 +217,7 @@ export function popover({ anchor = null, label = '', className = '', placement =
 
 /**
  * Kontextmenü: auf Touch-Geräten als Bottom-Sheet, sonst als Popover.
- * items: [{label, icon, danger, action} | {separator: true}], quick: [emoji] + onQuick
+ * items: [{label, icon, hint, danger, action} | {separator: true}], quick: [emoji] + onQuick
  */
 export function menu({ items, quick = null, onQuick = null, anchor = null, align = 'end', onClose }) {
   const list = h('div', { role: 'menu' },
@@ -226,7 +226,7 @@ export function menu({ items, quick = null, onQuick = null, anchor = null, align
     items.filter(Boolean).map((it) => (it.separator
       ? h('hr.menu-sep')
       : h(`button.menu-item${it.danger ? '.danger' : ''}`, { type: 'button', role: 'menuitem', onClick: () => { close(); it.action(); } },
-        it.icon ? icon(it.icon) : null, it.label))),
+        it.icon ? icon(it.icon) : null, it.label, it.hint ? h('small.menu-hint', { text: it.hint }) : null))),
   );
   let close;
   if (isTouch() || !anchor) {
