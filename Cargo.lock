@@ -4183,7 +4183,7 @@ dependencies = [
 
 [[package]]
 name = "rostfrei"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -4218,7 +4218,7 @@ dependencies = [
 
 [[package]]
 name = "rostfrei-core"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -4237,7 +4237,7 @@ dependencies = [
 
 [[package]]
 name = "rostfrei-voice"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "aes-gcm",
  "chacha20poly1305",
