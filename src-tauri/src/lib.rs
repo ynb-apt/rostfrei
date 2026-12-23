@@ -92,6 +92,8 @@ pub fn run() {
 
             let nav_handle = handle.clone();
             let ask_handle = handle.clone();
+            #[cfg(target_os = "linux")]
+            desktop::appimage::follow_system_theme();
             let start_colors = theme::start_colors(&state::lock(&handle.state::<state::AppState>().settings));
             let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                 .title("Rostfrei")
