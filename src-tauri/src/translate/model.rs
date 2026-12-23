@@ -43,8 +43,7 @@ impl Loaded {
 fn load(dir: &Path) -> Result<Engine, String> {
     let shared = dir.join("vocab");
     let (source, target) = if shared.exists() { (shared.clone(), shared) } else { (dir.join("srcvocab"), dir.join("trgvocab")) };
-    let list = std::fs::read(dir.join("lex")).map_err(|e| e.to_string())?;
-    Ok(Engine::load_mmapped(dir.join("model"), source, target)?.with_shortlist_bytes(&list))
+    Engine::load_mmapped(dir.join("model"), source, target)
 }
 
 /// Übersetzt Sätze auf mehreren Kernen; die längsten zuerst, damit am Ende keiner allein rechnet.

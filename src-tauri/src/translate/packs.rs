@@ -15,6 +15,9 @@ type Part = (&'static str, u64, u64, &'static str);
 /// Hierhin wird geladen und ausgepackt, bis alles beisammen ist.
 const UNFINISHED: &str = ".neu";
 const ARCHIVE: &str = "paket.zst";
+/// Mozillas Liste naheliegender Wörter steckt in jedem Paket, bleibt aber ungenutzt: Sie spart etwas
+/// Rechenzeit und verdirbt dafür kurze Sätze („What time is it?“ → „Wie lange ist es?“).
+const UNUSED: &str = "lex";
 
 static PACKS: LazyLock<BTreeMap<&'static str, Vec<Part>>> =
     LazyLock::new(|| serde_json::from_str(include_str!("packs.json")).expect("packs.json ist gültig"));
@@ -43,6 +46,11 @@ pub fn find(name: &str) -> Option<&'static str> {
     PACKS.get_key_value(name).map(|(name, _)| *name)
 }
 
+/// Was von einem Paket auf die Festplatte kommt
+fn needed(name: &str) -> impl Iterator<Item = &'static Part> {
+    PACKS.get(name).into_iter().flatten().filter(|(kind, ..)| *kind != UNUSED)
+}
+
 /// Größe beim Laden (Bytes)
 pub fn download_size(name: &str) -> u64 {
     PACKS.get(name).into_iter().flatten().map(|(_, packed, ..)| packed).sum()
@@ -50,12 +58,12 @@ pub fn download_size(name: &str) -> u64 {
 
 /// Größe auf der Festplatte (Bytes)
 pub fn disk_size(name: &str) -> u64 {
-    PACKS.get(name).into_iter().flatten().map(|(_, _, size, _)| size).sum()
+    needed(name).map(|(_, _, size, _)| size).sum()
 }
 
 /// Vollständig geladen? Es zählt auch die Größe: Ein abgeschnittenes Modell brächte das Programm zum Absturz.
 pub fn installed(dir: &Path, name: &str) -> bool {
-    PACKS.get(name).is_some_and(|parts| parts.iter().all(|(kind, _, size, _)| fs::metadata(dir.join(name).join(kind)).is_ok_and(|m| m.is_file() && m.len() == *size)))
+    find(name).is_some() && needed(name).all(|(kind, _, size, _)| fs::metadata(dir.join(name).join(kind)).is_ok_and(|m| m.is_file() && m.len() == *size))
 }
 
 pub fn all_installed(dir: &Path) -> Vec<&'static str> {
@@ -104,6 +112,9 @@ impl Unfinished {
             // Erst prüfen, dann auspacken: So bekommt der Entpacker nie Unbekanntes zu sehen.
             if hex(ring::digest::digest(&ring::digest::SHA256, &data).as_ref()) != *hash {
                 return Err(io::Error::from(io::ErrorKind::InvalidData));
+            }
+            if *kind == UNUSED {
+                continue;
             }
             let mut decoder = ruzstd::decoding::StreamingDecoder::new(data.as_slice()).map_err(io::Error::other)?;
             let mut file = File::create(self.0.join(kind))?;
@@ -156,7 +167,7 @@ mod tests {
 
     #[test]
     fn packs_are_checked_before_they_are_used() {
-        // `Hallo` und `Welt!` als zstd ohne Kompression, wie Mozillas Dateien hintereinander
+        // Drei Wörter als zstd ohne Kompression, wie Mozillas Dateien hintereinander
         fn frame(text: &[u8]) -> Vec<u8> {
             let mut out = vec![0x28, 0xB5, 0x2F, 0xFD, 0x20, text.len() as u8];
             out.extend_from_slice(&(((text.len() as u32) << 3) | 1).to_le_bytes()[..3]);
@@ -164,22 +175,22 @@ mod tests {
             out
         }
         let leak = |data: &[u8]| -> &'static str { Box::leak(hex(ring::digest::digest(&ring::digest::SHA256, data).as_ref()).into_boxed_str()) };
-        let (a, b) = (frame(b"Hallo"), frame(b"Welt!"));
-        let parts: Vec<Part> = vec![("model", a.len() as u64, 5, leak(&a)), ("lex", b.len() as u64, 5, leak(&b))];
+        let (a, b, c) = (frame(b"Hallo"), frame(b"Welt!"), frame(b"Liste"));
+        let parts: Vec<Part> = vec![("model", a.len() as u64, 5, leak(&a)), ("vocab", b.len() as u64, 5, leak(&b)), ("lex", c.len() as u64, 5, leak(&c))];
         let root = tempfile::tempdir().unwrap();
 
         let (mut file, unfinished) = start(root.path(), "de-en").unwrap();
-        file.write_all(&[a.clone(), b.clone()].concat()).unwrap();
+        file.write_all(&[a.clone(), b.clone(), c.clone()].concat()).unwrap();
         unfinished.unpack(&parts).unwrap();
         assert_eq!(fs::read(unfinished.0.join("model")).unwrap(), b"Hallo");
-        assert_eq!(fs::read(unfinished.0.join("lex")).unwrap(), b"Welt!");
-        assert!(!unfinished.archive().exists());
+        assert_eq!(fs::read(unfinished.0.join("vocab")).unwrap(), b"Welt!");
+        assert_eq!(fs::read_dir(&unfinished.0).unwrap().count(), 2, "weder Archiv noch Wortliste bleiben");
         let folder = unfinished.0.clone();
         drop(unfinished);
         assert!(!folder.exists(), "Angefangenes bleibt nicht liegen");
 
         // Ein Byte verändert, abgeschnitten, andere Größe als angekündigt
-        let mut broken = [a.clone(), b.clone()].concat();
+        let mut broken = [a.clone(), b.clone(), c.clone()].concat();
         *broken.last_mut().unwrap() ^= 1;
         for (data, parts) in [
             (broken, parts.clone()),
@@ -195,5 +206,21 @@ mod tests {
         assert!(all_installed(root.path()).is_empty());
         remove(root.path(), "de-en").unwrap();
         remove(root.path(), "../de-en").unwrap();
+    }
+
+    #[test]
+    fn a_pack_is_complete_without_the_word_list() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("de-en");
+        fs::create_dir(&folder).unwrap();
+        for (kind, _, size, _) in needed("de-en") {
+            assert!(!installed(root.path(), "de-en"), "{kind} fehlt noch");
+            File::create(folder.join(kind)).unwrap().set_len(*size).unwrap();
+        }
+        assert!(installed(root.path(), "de-en") && !installed(root.path(), "xx-en"));
+        assert_eq!(all_installed(root.path()), ["de-en"]);
+        let on_disk: u64 = fs::read_dir(&folder).unwrap().map(|f| f.unwrap().metadata().unwrap().len()).sum();
+        assert_eq!(disk_size("de-en"), on_disk);
+        assert_eq!(disk_size("xx-en"), 0);
     }
 }
