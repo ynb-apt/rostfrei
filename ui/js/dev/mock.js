@@ -14,7 +14,7 @@ import { accountHandlers } from './mock-account.js';
 
 window.__RF_MOCK__ = true;
 
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 const params = new URLSearchParams(location.search);
 // ?lang=de → Sprache der Vorschau vorgeben (z. B. von der Website aus)
 const LANG = params.get('lang');
