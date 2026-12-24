@@ -47,6 +47,17 @@ andere Distributionen ab 2024 (glibc 2.39).
 Android: Wie du prüfst, ob eine APK echt ist, steht in der
 [Android-Anleitung](docs/android.de.md#fertige-apk).
 
+Wer Rust hat, kann Rostfrei auch von Cargo bauen lassen, über
+[crates.io](https://crates.io/crates/rostfrei-discord-client). Unter Linux brauchst du dafür zuerst
+die [Bibliotheken zum Bauen](#linux-debianubuntu).
+
+```bash
+cargo install rostfrei-discord-client
+```
+
+Danach startest du es mit `rostfrei`; einen Eintrag im Startmenü gibt es so nicht. Die Pakete
+`rostfrei` und `rostfrei-core` gehören zu einem anderen Projekt.
+
 ## Funktionen
 
 ### Schreiben und lesen
@@ -468,6 +479,7 @@ tools/gen-emoji.mjs    Erzeugt die Emoji-Liste aus Unicodes emoji-test.txt
 tools/translation-packs.mjs  Stellt die Sprachpakete zum Übersetzen zusammen
 tools/h264             H.264-Decoder für das AppImage (GStreamer-Plugin um OpenH264)
 tools/licenses.mjs     Erzeugt die Liste aller Bausteine mit Urhebern und Lizenzen
+tools/crates-io.mjs    Stellt die Pakete für crates.io zusammen
 tools/appimage-notices.mjs  Legt dem AppImage die Hinweise zu den enthaltenen Ubuntu-Bibliotheken bei
 ui/licenses            Die erzeugte Liste
 ```
