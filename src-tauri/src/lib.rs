@@ -32,6 +32,7 @@ mod storage;
 mod theme;
 mod threads;
 mod translate;
+mod vault;
 mod voice;
 mod voice_android;
 mod web_login;
@@ -157,6 +158,9 @@ pub fn run() {
             commands::login_token,
             commands::start_web_login,
             commands::logout,
+            commands::unlock_session,
+            vault::login_protection,
+            vault::protect_login,
             accounts::list_accounts,
             accounts::park_account,
             accounts::switch_account,

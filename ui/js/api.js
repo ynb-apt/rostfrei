@@ -47,6 +47,11 @@ export const api = {
   loginToken: (token) => invoke('login_token', { token }),
   startWebLogin: () => invoke('start_web_login'),
   logout: () => invoke('logout'),
+  /** Noch einmal nach dem Schlüssel zum gespeicherten Login fragen */
+  unlockSession: () => invoke('unlock_session'),
+  /** Ist der Login verschlüsselt gespeichert? { on, why, detail } */
+  loginProtection: () => invoke('login_protection'),
+  protectLogin: (on) => invoke('protect_login', { on }),
   /** Andere Konten auf diesem Gerät → [{ id, username, global_name, avatar }] */
   listAccounts: () => invoke('list_accounts'),
   /** Aktives Konto beiseitelegen (ohne es abzumelden) und die Anmeldung zeigen */

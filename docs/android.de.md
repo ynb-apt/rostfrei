@@ -150,7 +150,8 @@ Für signierte APKs aus GitHub Actions drei Repository-Secrets anlegen:
   „Im Hintergrund verbunden bleiben“.
 - Anmeldedaten und Einstellungen sind von **Backups und Gerätewechseln ausgenommen** – der
   Token verlässt das Gerät so auch nicht über Seedvault. Nach einer Wiederherstellung einfach
-  neu anmelden.
+  neu anmelden. Ab Version 1.2 ist der Token außerdem verschlüsselt, und nur der Android-Keystore deines
+  Handys kann ihn entsperren.
 - Der Anmeldevorgang öffnet die echte Discord-Seite kurz in der App; oben rechts gibt es
   „✕ Zurück zu Rostfrei“, falls du abbrechen möchtest.
 - **Gespeicherte Dateien** landen im Ordner „Download“ des Telefons.

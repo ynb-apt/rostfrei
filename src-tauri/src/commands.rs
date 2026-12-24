@@ -40,6 +40,7 @@ pub struct Bootstrap {
 
 #[tauri::command]
 pub fn bootstrap(window: tauri::WebviewWindow, state: State<'_, AppState>) -> Bootstrap {
+    auth::window_ready();
     // Neu geladene Oberfläche: angefangene Uploads und Aufnahmen gehören niemandem mehr
     window.state::<Files>().reset();
     crate::recording::discard(window.app_handle());
@@ -101,6 +102,15 @@ pub async fn start_web_login(app: AppHandle) -> CmdResult<()> {
 #[tauri::command]
 pub async fn logout(app: AppHandle) -> CmdResult<()> {
     auth::logout(&app).await
+}
+
+/// Noch einmal nach dem Schlüssel zur gespeicherten Anmeldung fragen.
+#[tauri::command]
+pub fn unlock_session(app: AppHandle, state: State<'_, AppState>) {
+    if lock(&state.status).state == "sealed" {
+        web_login::close(&app);
+        auth::resume_stored_session(&app);
+    }
 }
 
 // ------------------------------------------------------------- Struktur

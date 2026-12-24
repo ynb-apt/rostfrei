@@ -12,11 +12,14 @@ import { storedAccounts } from './account.js';
  * language: aktuelle Spracheinstellung ('auto' oder ein Code);
  * onLanguage(code) wird aufgerufen, wenn jemand eine andere Sprache wählt.
  * proxyMode/onProxy(mode): Verbindung (Tor) – onProxy liefert false, wenn nichts geändert wurde.
- * onSwitchAccount(id): mit einem Konto weitermachen, das schon angemeldet ist
+ * onSwitchAccount(id): mit einem Konto weitermachen, das schon angemeldet ist (null: gerade nicht möglich)
+ * onBack(): zurück zur Seite „Entsperren“, falls es noch einen gespeicherten Login gibt
  */
-export function renderLogin(root, { message, language = 'auto', onLanguage, proxyMode = 'off', onProxy, onSwitchAccount } = {}) {
-  const errorEl = h('div.login-error', { role: 'alert', text: message || '' });
-  const setError = (text) => { errorEl.textContent = text || ''; };
+export function renderLogin(root, { message, language = 'auto', onLanguage, proxyMode = 'off', onProxy, onSwitchAccount, onBack } = {}) {
+  const errorEl = h('div.login-error', { role: 'alert' });
+  // Warum die Seite erscheint, steht oben: Unter dem Formular sähe man es auf kleinen Handys nicht
+  const reason = message ? h('div.login-error', { role: 'alert', text: message }) : null;
+  const setError = (text) => { reason?.remove(); errorEl.textContent = text || ''; };
 
   const webBtn = h('button.btn.primary.block', { type: 'button' }, icon('globe'), t('login.web'));
   const tokenInput = h('input.field', {
@@ -104,13 +107,15 @@ export function renderLogin(root, { message, language = 'auto', onLanguage, prox
   }, proxyModes.map((m) => h('option', { value: m, text: t(`settings.proxy.${m}`), selected: m === proxyMode })));
 
   const others = h('div.login-accounts', { hidden: true }, h('b', { text: t('accounts.title') }));
-  others.append(storedAccounts((id) => onSwitchAccount(id), null, (n) => { others.hidden = !n; }), h('div.login-sep', { text: t('login.or') }));
+  if (onSwitchAccount) others.append(storedAccounts(onSwitchAccount, null, (n) => { others.hidden = !n; }), h('div.login-sep', { text: t('login.or') }));
 
   const card = h('div.login-card', null,
+    onBack ? h('button.btn.small.login-back', { type: 'button', onClick: onBack }, icon('back'), t('common.back')) : null,
     h('div.login-head', null,
       h('img.app-logo', { src: logoUrl(), alt: '' }),
       h('h1', { text: 'Rostfrei' }),
-      h('p', { text: t('app.tagline') })),
+      h('p', { text: t('app.tagline') }),
+      reason),
     others,
     webBtn,
     h('p.hint', { text: t('login.webHint') }),

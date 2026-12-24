@@ -7,6 +7,7 @@ import { store, emit, on } from './store.js';
 import { forgetDrafts } from './drafts.js';
 import { h, settingsRef, isNarrow, debounce, compareIds, setMediaProxy, DISCORD_LINK } from './util.js';
 import { renderLogin } from './views/login.js';
+import { renderUnlock } from './views/unlock.js';
 import { createSidebar } from './views/sidebar.js';
 import { createChat } from './views/chat.js';
 import { createFriends } from './views/friends.js';
@@ -38,10 +39,16 @@ const isTextual = (c) => TEXT_KINDS.has(c.kind);
 /** Kanäle, die sich öffnen lassen: Text, Sprache, Threads und Foren */
 const isOpenable = (c) => isTextual(c) || isVoiceKind(c) || isThread(c) || isForum(c);
 
-let screen = null; // 'login' | 'app'
+let screen = null; // 'login' | 'unlock' | 'app'
 let loginCleanup = null;
+let showSealed = null; // zeigt auf der Seite „Entsperren“ den neuesten Stand
 let shell = null; // { app, sidebar, chat }
 let restored = false;
+
+// Meldungen zur Verbindung können schon eintreffen, während die Oberfläche noch startet. `main` fragt dann
+// am Ende noch einmal nach dem Stand, statt aus Bruchstücken einen veralteten anzuzeigen.
+let booted = false;
+let early = false;
 
 // Zuletzt verwendetes Aussehen sofort setzen – kein Aufblitzen des Standarddesigns.
 applyCachedLook();
@@ -229,18 +236,45 @@ async function logout() {
 
 // ----------------------------------------------------------------- Ansichten
 
-function showLogin(message) {
+/** Räumt die jetzige Ansicht weg. */
+function leaveScreen(next) {
   clearOverlays();
   forgetTranslations();
   if (loginCleanup) loginCleanup();
+  loginCleanup = null;
   resetCallUi();
   voice.calls.clear();
   shell = null;
   restored = false;
-  screen = 'login';
+  screen = next;
   document.title = 'Rostfrei';
+}
+
+/** Der gespeicherte Login ist verschlüsselt, und der Schlüssel fehlt noch. */
+const isSealed = ({ state, detail }) => state === 'unlocking' || (state === 'sealed' && detail !== 'missing');
+
+function showUnlock(status) {
+  if (screen !== 'unlock') {
+    leaveScreen('unlock');
+    showSealed = renderUnlock(root, {
+      onRetry: () => api.unlockSession().catch((err) => toast(errorText(err), 'error')),
+      onLogin: () => showLogin(),
+    });
+  }
+  showSealed(status);
+}
+
+/** Von der Anmeldung zurück zum gespeicherten Login. Inzwischen kann feststehen, dass sein Schlüssel weg ist. */
+function goBack() {
+  screen = null;
+  onStatus(store.status);
+}
+
+function showLogin(message) {
+  leaveScreen('login');
   loginCleanup = renderLogin(root, {
     message,
+    onBack: isSealed(store.status) ? goBack : null,
     language: (store.settings && store.settings.language) || 'auto',
     onLanguage: (code) => changeLanguage({ ...store.settings, language: code }),
     proxyMode: (store.settings && store.settings.proxyMode) || 'off',
@@ -257,7 +291,8 @@ function showLogin(message) {
       if (res.error) toast(res.error, 'error');
       return !res.error;
     },
-    onSwitchAccount: switchAccount,
+    // Die anderen Konten brauchen denselben Schlüssel
+    onSwitchAccount: isSealed(store.status) ? null : switchAccount,
   });
 }
 
@@ -339,6 +374,10 @@ function showApp() {
 }
 
 function applySnapshot(snapshot) {
+  if (!booted) {
+    early = true;
+    return;
+  }
   if (!snapshot) return;
   store.me = snapshot.me;
   store.account = snapshot.account || {};
@@ -966,11 +1005,20 @@ initShortcuts({
 // ----------------------------------------------------------------- Ereignisse
 
 function onStatus(status) {
+  if (!booted) {
+    early = true;
+    return;
+  }
   store.status = status;
-  if (status.state === 'logged_out') {
+  if (isSealed(status)) {
+    // Wer sich gerade neu anmeldet, bleibt dabei
+    if (screen !== 'login') showUnlock(status);
+    return;
+  }
+  if (status.state === 'logged_out' || status.state === 'sealed') {
     if (screen !== 'login') {
       store.reset();
-      showLogin(status.detail);
+      showLogin(status.state === 'sealed' ? t('unlock.missing') : status.detail);
     }
     return;
   }
@@ -1119,17 +1167,21 @@ async function main() {
   if (store.platform === 'android') onSystemTheme();
   routeMedia(boot.settings);
   await syncLanguage();
+  // Android: Fehler einer gerade beendeten Web-Anmeldung
+  const webError = boot.webLogin && boot.webLogin.error;
+  while (early) {
+    early = false;
+    boot = await api.bootstrap().catch(() => boot);
+  }
+  booted = true;
   store.status = boot.status;
   if (boot.loggedIn) {
     showApp();
     applySnapshot(boot.snapshot);
     loadVoice();
     api.savedState().then(onSaved, () => {});
-  } else {
-    // Android: Fehler einer gerade beendeten Web-Anmeldung anzeigen
-    const web = boot.webLogin;
-    showLogin((web && web.error) || boot.status.detail);
-  }
+  } else if (webError) showLogin(webError);
+  else onStatus(boot.status);
   startUpdateChecks();
 }
 

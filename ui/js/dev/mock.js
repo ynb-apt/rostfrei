@@ -602,8 +602,19 @@ function emit(event, payload, delay = 0) {
   }, delay);
 }
 
-let loggedIn = !params.has('login');
-let status = loggedIn ? { state: 'connected', detail: null } : { state: 'logged_out', detail: null };
+// ?sealed=wait|locked|none|missing|failed: … – der Schlüssel zum gespeicherten Login fehlt
+const sealed = params.get('sealed');
+let loggedIn = !params.has('login') && !sealed;
+let status = { state: loggedIn ? 'connected' : 'logged_out', detail: null };
+if (sealed) status = sealed === 'wait' ? { state: 'unlocking', detail: null } : { state: 'sealed', detail: sealed };
+// ?protect=off|lost|locked|none|busy|failed: … – warum der Login nicht verschlüsselt gespeichert ist
+let unprotected = params.get('protect');
+// Wie gleich nach dem Update: ein paar Sekunden später ist er es doch
+if (unprotected === 'busy') setTimeout(() => { if (unprotected === 'busy') unprotected = null; }, 3000);
+const protection = () => {
+  const [why, ...rest] = (unprotected || '').split(': ');
+  return { on: !why, why: why || null, detail: rest.join(': ') || null };
+};
 const SETTINGS_KEY = 'rf.vorschau.settings';
 let settings = {
   theme: 'dark', accent: '#e8590c', themeAuto: false, themeLight: 'light', accentLight: '#e8590c', themeDark: 'dark', accentDark: '#e8590c', designs: [],
@@ -818,6 +829,21 @@ const handlers = {
     setStatus('logged_out');
     return null;
   },
+  unlock_session: () => {
+    setStatus('unlocking');
+    setTimeout(connect, 900);
+    return null;
+  },
+  login_protection: () => new Promise((resolve) => setTimeout(() => resolve(protection()), 60)),
+  protect_login: ({ on }) => new Promise((resolve, reject) => setTimeout(() => {
+    if (!on && params.has('stuck')) {
+      reject(t('core.vault.locked'));
+      return;
+    }
+    if (!on) unprotected = 'off';
+    else if (['off', 'lost', 'locked', 'busy'].includes(unprotected)) unprotected = null;
+    resolve(protection());
+  }, 300)),
   get_snapshot: () => (loggedIn ? snapshot() : null),
   get_channels: ({ guildId }) => channels[guildId] || [],
   get_switch_index: () => guilds.flatMap((g) => {

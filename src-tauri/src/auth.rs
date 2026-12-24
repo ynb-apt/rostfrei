@@ -1,14 +1,24 @@
 //! An- und Abmelden.
 
 use std::sync::atomic::Ordering;
+use std::sync::Mutex;
 
 use rostfrei_core::i18n::{tr, trf};
 use rostfrei_core::{ClientInfo, Error};
+use rostfrei_vault::Problem;
+use tauri::async_runtime::JoinHandle;
 use tauri::{AppHandle, Manager};
+use tokio::sync::Semaphore;
 
 use crate::events::{set_status, start_gateway};
 use crate::state::{lock, AppState, Settings, TokenOrigin};
 use crate::storage::{self, StoredSession};
+use crate::vault;
+
+/// Wartet auf den Schlüssel zur gespeicherten Anmeldung.
+static WAITING: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
+/// Geschlossen, sobald das Fenster da ist
+static WINDOW: Semaphore = Semaphore::const_new(0);
 
 /// Bereinigt einen eingefügten Token (Anführungszeichen, Leerzeichen).
 pub fn normalize_token(raw: &str) -> Result<String, String> {
@@ -41,6 +51,7 @@ pub async fn login_with_token(
     browser: Option<ClientInfo>,
 ) -> Result<(), String> {
     let token = normalize_token(raw)?;
+    stop_waiting(app).await;
     let state = app.state::<AppState>();
     let info = identity_for_login(&state, browser).await;
     use_identity(&state, info.clone());
@@ -56,9 +67,10 @@ pub async fn login_with_token(
             return Err(e.to_string());
         }
     };
+    vault::prepare(app).await;
     storage::save_session(
         app,
-        &StoredSession {
+        StoredSession {
             token: token.clone(),
             origin,
             client: Some(info),
@@ -70,6 +82,7 @@ pub async fn login_with_token(
     if let Some(id) = user["id"].as_str() {
         crate::accounts::signed_in(app, id).await;
     }
+    vault::protect_later(app);
     Ok(())
 }
 
@@ -83,17 +96,76 @@ pub fn replace_token(app: &AppHandle, raw: &str) -> Result<(), String> {
     }
     let origin = lock(&state.origin).unwrap_or(TokenOrigin::Manual);
     let client = Some(lock(&state.client).clone());
-    storage::save_session(app, &StoredSession { token: token.clone(), origin, client })
+    storage::save_session(app, StoredSession { token: token.clone(), origin, client })
         .map_err(|e| trf("core.auth.saveFailed", &[("detail", &e)]))?;
     state.http.set_token(Some(token.clone()));
     start_gateway(app, token);
     Ok(())
 }
 
-/// Beim Start: gespeicherte Sitzung ohne Wartezeit wiederaufnehmen – mit
-/// derselben Kennung wie bei der Anmeldung.
-pub fn resume_stored_session(app: &AppHandle) -> bool {
-    let Some(stored) = storage::load_session(app) else { return false };
+/// Die Oberfläche ist geladen, ihr Fenster also zu sehen.
+pub fn window_ready() {
+    WINDOW.close();
+}
+
+/// Beim Start: gespeicherte Sitzung ohne Wartezeit wiederaufnehmen. Ist sie
+/// verschlüsselt, holt Rostfrei nebenher den Schlüssel vom System; das kann
+/// dauern, wenn es dafür erst nach einem Passwort fragt.
+pub fn resume_stored_session(app: &AppHandle) {
+    let Some(stored) = storage::load_session(app) else {
+        vault::protect_later(app); // für die beiseitegelegten Konten
+        return set_status(app, "logged_out", None);
+    };
+    if let Some(session) = vault::peek(&stored) {
+        return resume(app, session);
+    }
+    set_status(app, "unlocking", None);
+    let app = app.clone();
+    let task = tauri::async_runtime::spawn(async move {
+        let mut session = vault::unlock(&stored, false).await;
+        if matches!(session, Err(Problem::Locked)) {
+            // Zu früh gefragt, läge das Passwortfenster des Systems unter dem von Rostfrei
+            let _ = WINDOW.acquire().await;
+            session = vault::unlock(&stored, true).await;
+        }
+        let why = match session {
+            Ok(session) => return resume(&app, session),
+            Err(Problem::Missing) => {
+                vault::lost();
+                "missing".into()
+            }
+            Err(Problem::Locked) => "locked".into(),
+            Err(Problem::Unsupported) => "none".into(),
+            Err(Problem::Failed(e)) => format!("failed: {e}"),
+        };
+        log::warn!("Gespeicherte Anmeldung nicht zu öffnen: {why}");
+        set_status(&app, "sealed", Some(why));
+    });
+    *lock(&WAITING) = Some(task);
+}
+
+/// Wer sich neu anmeldet, wartet nicht länger auf den Schlüssel: Sonst käme der alte Login mitten hinein.
+pub async fn stop_waiting(app: &AppHandle) {
+    let task = lock(&WAITING).take();
+    if let Some(task) = task {
+        task.abort();
+        let _ = task.await;
+    }
+    if lock(&app.state::<AppState>().status).state == "unlocking" {
+        set_status(app, "sealed", Some("locked".into()));
+    }
+}
+
+/// Es gibt einen gespeicherten Login, aber sein Schlüssel fehlt noch.
+pub fn is_sealed(app: &AppHandle) -> bool {
+    let state = app.state::<AppState>();
+    let status = lock(&state.status);
+    status.state == "unlocking" || (status.state == "sealed" && status.detail.as_deref() != Some("missing"))
+}
+
+/// Verbindet mit einer gespeicherten Sitzung – mit derselben Kennung wie bei
+/// der Anmeldung.
+fn resume(app: &AppHandle, stored: StoredSession) {
     let state = app.state::<AppState>();
     let settings = lock(&state.settings).clone();
     // Sitzungen bis 0.3.0 haben keine gespeicherte Kennung.
@@ -105,7 +177,7 @@ pub fn resume_stored_session(app: &AppHandle) -> bool {
     state.http.set_token(Some(stored.token.clone()));
     *lock(&state.origin) = Some(stored.origin);
     start_gateway(app, stored.token);
-    true
+    vault::protect_later(app);
 }
 
 pub async fn logout(app: &AppHandle) -> Result<(), String> {
@@ -126,6 +198,7 @@ pub async fn logout(app: &AppHandle) -> Result<(), String> {
 pub fn logout_local(app: &AppHandle, reason: Option<String>) {
     disconnect(app);
     storage::clear_session(app);
+    vault::tidy(app);
     set_status(app, "logged_out", reason);
 }
 

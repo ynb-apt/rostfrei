@@ -293,7 +293,8 @@ pub enum TokenOrigin {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Status {
-    /// `logged_out`, `connecting`, `connected`, `reconnecting`, `offline`
+    /// `logged_out`, `connecting`, `connected`, `reconnecting`, `offline`; `unlocking`, solange Rostfrei auf
+    /// den Schlüssel zur gespeicherten Anmeldung wartet, `sealed`, wenn es ihn nicht bekommen hat
     pub state: String,
     pub detail: Option<String>,
 }

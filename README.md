@@ -236,9 +236,20 @@ easy-to-edit file – see [Translating Rostfrei](docs/TRANSLATING.md). No progra
   `~/.local/share/dev.rostfrei.client/session.json` (more accounts: `accounts.json`; file mode
   `0600`), on Android in the
   private app storage (excluded from backups and device transfers), on Windows in
-  `%APPDATA%\dev.rostfrei.client`. It is **not additionally encrypted** there; use disk
-  encryption (always on with GrapheneOS). After a web sign-in, “Sign out” also ends the session
-  at Discord.
+  `%APPDATA%\dev.rostfrei.client`. After a web sign-in, “Sign out” also ends the session at Discord.
+- **Encrypted login** (from version 1.2): In these files, the token is encrypted. Your system keeps the
+  key: the keyring on Linux (KWallet or GNOME Keyring), your user account on Windows (DPAPI), the
+  Keystore on Android.
+  - This protects your login in copied files and in backups. If someone copies your keyring as well, the
+    keyring's password has to hold. It does **not** protect against programs that run under your user
+    account while the keyring is open.
+  - On Linux without a keyring, or while it is locked, the token stays unencrypted. **Settings →
+    Privacy → Encrypt saved login** tells you which of the two applies; you can also switch it on and
+    off there. If your keyring doesn't open by itself when you log in to your computer, it asks for its
+    password whenever Rostfrei starts.
+  - Up to version 1.1 the token was not encrypted, so it may still be in old backups or in deleted parts
+    of your drive. If you signed in on the Discord page, sign out and in again once: the old token then
+    stops working.
 
 ## Tor and proxies
 
@@ -431,6 +442,7 @@ Something doesn't work as it does in the official app? Please
 ```
 crates/rostfrei-core   Discord protocol: REST, gateway (zlib-stream), state, permissions
 crates/rostfrei-voice  Calls: voice servers, encryption (DAVE), Opus, sound devices, noise suppression
+crates/rostfrei-vault  Encrypts the stored login; the system keeps the key
 src-tauri              App shell: commands, events, sign-in, storage
 ui                     Interface (HTML/CSS/JavaScript modules, no build step)
 ui/locales             Translations (one JSON file per language)

@@ -446,6 +446,7 @@ export function openSettings({ onChange, onLogout, onAddAccount, onSwitchAccount
       proxyGroup(),
       group(t('settings.privacy.title'),
         store.platform === 'android' ? lockRow() : null,
+        sealRow(),
         statusRow(),
         toggle('sendTyping', t('settings.privacy.typing'), t('settings.privacy.typingHint')),
         toggle('autoIdle', t('settings.privacy.idle'), t('settings.privacy.idleHint')),
@@ -483,6 +484,39 @@ export function openSettings({ onChange, onLogout, onAddAccount, onSwitchAccount
       }
       refresh();
     });
+    refresh();
+    return el;
+  }
+
+  /** Zeigt, wie der Login wirklich gespeichert ist, nicht nur, was eingestellt wurde. */
+  function sealRow() {
+    const platform = { android: 'Android', windows: 'Windows' }[store.platform] || '';
+    let flips = 0;
+    const { row: el, input } = switchRow(t('settings.seal.title'), t('settings.seal.busy'), false, async (on) => {
+      flips += 1;
+      // Unter Linux fragt vielleicht das System nach dem Passwort
+      if (on && !platform) hint.textContent = t('settings.seal.asking');
+      try {
+        display(await api.protectLogin(on));
+      } catch (err) {
+        toast(errorText(err), 'error', 6000);
+        display(await api.loginProtection());
+      }
+    }, true);
+    const hint = el.querySelector('small');
+    const display = ({ on, why, detail }) => {
+      input.checked = on;
+      hint.textContent = on ? t(`settings.seal.on${platform}`) : t(`settings.seal.${why}`, { detail: detail || '' });
+    };
+    const refresh = async () => {
+      const before = flips;
+      const state = await api.loginProtection().catch(() => null);
+      if (!state || flips !== before) return;
+      display(state);
+      input.disabled = false;
+      // Gleich nach dem Update dauert es ein paar Sekunden
+      if (state.why === 'busy') setTimeout(() => el.isConnected && flips === before && refresh(), 2000);
+    };
     refresh();
     return el;
   }

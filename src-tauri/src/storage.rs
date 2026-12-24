@@ -1,19 +1,22 @@
 //! Lokale Speicherung von Sitzung und Einstellungen.
 //!
 //! Der Token liegt im privaten App-Datenordner (Linux: Rechte 0600,
-//! Android: App-Sandbox). Er verlässt das Gerät nur in Anfragen an Discord.
+//! Android: App-Sandbox), nach Möglichkeit verschlüsselt (siehe `vault.rs`).
+//! Er verlässt das Gerät nur in Anfragen an Discord.
 
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
 use rostfrei_core::ClientInfo;
+use rostfrei_vault::Sealed;
 
-use crate::state::{Settings, TokenOrigin};
+use crate::state::{lock, Settings, TokenOrigin};
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct StoredSession {
@@ -24,8 +27,35 @@ pub struct StoredSession {
     pub client: Option<ClientInfo>,
 }
 
-fn data_file(app: &AppHandle, name: &str) -> Option<PathBuf> {
-    app.path().app_data_dir().ok().map(|d| d.join(name))
+/// Eine Anmeldung, so wie sie in der Datei steht.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Stored {
+    Sealed(Sealed),
+    /// Bis 1.1, und wo es keinen Schlüsselbund gibt
+    Open(StoredSession),
+}
+
+/// Wo die privaten Dateien liegen: in der App ihr Datenordner, in Tests ein eigener.
+pub trait Home: Clone + Send + Sync + 'static {
+    fn data_dir(&self) -> Option<PathBuf>;
+}
+
+impl Home for AppHandle {
+    fn data_dir(&self) -> Option<PathBuf> {
+        self.path().app_data_dir().ok()
+    }
+}
+
+#[cfg(test)]
+impl Home for PathBuf {
+    fn data_dir(&self) -> Option<PathBuf> {
+        Some(self.clone())
+    }
+}
+
+fn data_file(app: &impl Home, name: &str) -> Option<PathBuf> {
+    app.data_dir().map(|d| d.join(name))
 }
 
 fn config_file(app: &AppHandle, name: &str) -> Option<PathBuf> {
@@ -33,17 +63,17 @@ fn config_file(app: &AppHandle, name: &str) -> Option<PathBuf> {
 }
 
 /// Liest eine JSON-Datei aus dem privaten Datenordner.
-pub fn load_private<T: DeserializeOwned>(app: &AppHandle, name: &str) -> Option<T> {
+pub fn load_private<T: DeserializeOwned>(app: &impl Home, name: &str) -> Option<T> {
     let raw = fs::read(data_file(app, name)?).ok()?;
     serde_json::from_slice(&raw).map_err(|e| log::error!("{name} ist nicht lesbar: {e}")).ok()
 }
 
-pub fn save_private<T: Serialize>(app: &AppHandle, name: &str, value: &T) -> io::Result<()> {
+pub fn save_private<T: Serialize>(app: &impl Home, name: &str, value: &T) -> io::Result<()> {
     let path = data_file(app, name).ok_or_else(|| io::Error::other(rostfrei_core::i18n::tr("core.storage.noDataDir")))?;
     write_private(&path, &serde_json::to_vec(value)?)
 }
 
-pub fn remove(app: &AppHandle, name: &str) -> io::Result<()> {
+pub fn remove(app: &impl Home, name: &str) -> io::Result<()> {
     match data_file(app, name).map(fs::remove_file) {
         Some(Err(e)) if e.kind() != io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
@@ -52,15 +82,30 @@ pub fn remove(app: &AppHandle, name: &str) -> io::Result<()> {
 
 const SESSION: &str = "session.json";
 
-pub fn load_session(app: &AppHandle) -> Option<StoredSession> {
+/// Lesen, ändern und schreiben immer am Stück
+static SESSION_LOCK: Mutex<()> = Mutex::new(());
+
+pub fn load_session(app: &impl Home) -> Option<Stored> {
+    let _guard = lock(&SESSION_LOCK);
     load_private(app, SESSION)
 }
 
-pub fn save_session(app: &AppHandle, session: &StoredSession) -> io::Result<()> {
-    save_private(app, SESSION, session)
+pub fn save_session(app: &impl Home, session: StoredSession) -> io::Result<()> {
+    let _guard = lock(&SESSION_LOCK);
+    save_private(app, SESSION, &crate::vault::seal(session))
 }
 
-pub fn clear_session(app: &AppHandle) {
+/// Schreibt die gespeicherte Anmeldung neu, wenn `change` eine andere Fassung liefert.
+pub fn update_session(app: &impl Home, change: impl Fn(&Stored) -> Option<Stored>) -> io::Result<()> {
+    let _guard = lock(&SESSION_LOCK);
+    match load_private(app, SESSION).and_then(|stored| change(&stored)) {
+        Some(changed) => save_private(app, SESSION, &changed),
+        None => Ok(()),
+    }
+}
+
+pub fn clear_session(app: &impl Home) {
+    let _guard = lock(&SESSION_LOCK);
     if let Err(e) = remove(app, SESSION) {
         log::warn!("Sitzung nicht gelöscht: {e}");
     }

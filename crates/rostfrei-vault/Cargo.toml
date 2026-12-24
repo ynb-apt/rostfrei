@@ -1,0 +1,35 @@
+[package]
+name = "rostfrei-vault"
+description = "Verschlüsselt gespeicherte Anmeldungen für Rostfrei; den Schlüssel verwahrt das System"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+serde = { workspace = true }
+base64 = "0.22"
+# steckt ohnehin in rustls
+ring = "0.17"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Schlüsselbund über D-Bus; dieselbe Version wie in ksni und Tauris Plugins
+zbus = "5"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+log = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+# dieselbe Version wie in winreg
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
+log = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+tokio = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+zbus = { version = "5", features = ["p2p"] }

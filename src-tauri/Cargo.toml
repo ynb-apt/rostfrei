@@ -16,6 +16,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 rostfrei-core = { path = "../crates/rostfrei-core" }
+rostfrei-vault = { path = "../crates/rostfrei-vault" }
 rostfrei-voice = { path = "../crates/rostfrei-voice" }
 tauri = { version = "2", features = [] }
 tauri-plugin-opener = "2"

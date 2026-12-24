@@ -4198,6 +4198,7 @@ dependencies = [
  "png",
  "ring",
  "rostfrei-core",
+ "rostfrei-vault",
  "rostfrei-voice",
  "ruzstd",
  "serde",
@@ -4233,6 +4234,22 @@ dependencies = [
  "serde_json",
  "tokio",
  "tokio-tungstenite",
+]
+
+[[package]]
+name = "rostfrei-vault"
+version = "1.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "futures-util",
+ "jni",
+ "log",
+ "ring",
+ "serde",
+ "serde_json",
+ "tokio",
+ "windows-sys 0.61.2",
+ "zbus 5.19.0",
 ]
 
 [[package]]

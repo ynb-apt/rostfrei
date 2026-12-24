@@ -137,6 +137,8 @@ jobs:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      # Den Schlüssel zum Login verwahrt hier Windows selbst (DPAPI) – das lässt sich nur hier prüfen
+      - run: cargo test -p rostfrei-vault --locked
       - name: Tauri-CLI
         run: cargo install tauri-cli --version "^2" --locked
       - run: cargo tauri build --bundles nsis

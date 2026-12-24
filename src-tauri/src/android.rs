@@ -1,10 +1,26 @@
 //! Aufrufe der MainActivity (Kotlin) per JNI.
 
+use std::ffi::c_void;
 use std::time::Duration;
 
 use jni::objects::JObject;
-use jni::JNIEnv;
+use jni::sys::{jint, JNI_VERSION_1_6};
+use jni::{JNIEnv, JavaVM};
 use tauri::WebviewWindow;
+
+/// Läuft, sobald Android die Bibliothek lädt, also vor allem anderen: Schon beim Start braucht Rostfrei den
+/// Schlüssel zur gespeicherten Anmeldung, und nur hier sind die Klassen der App ohne Activity zu finden.
+#[no_mangle]
+#[allow(non_snake_case)]
+extern "system" fn JNI_OnLoad(vm: JavaVM, _reserved: *mut c_void) -> jint {
+    if let Ok(mut env) = vm.get_env() {
+        match env.find_class("dev/rostfrei/client/LoginKey").and_then(|class| env.new_global_ref(class)) {
+            Ok(class) => rostfrei_vault::attach(vm, class),
+            Err(_) => _ = env.exception_clear(),
+        }
+    }
+    JNI_VERSION_1_6
+}
 
 /// Führt `f` mit der MainActivity auf dem Android-UI-Thread aus.
 pub async fn call_activity<R, F>(window: &WebviewWindow, f: F) -> Result<R, String>

@@ -246,9 +246,21 @@ Programmierkenntnisse brauchst du dafür nicht.
   `~/.local/share/dev.rostfrei.client/session.json` (weitere Konten: `accounts.json`; Dateirechte
   `0600`), unter Android im
   privaten App-Speicher (von Backups und Gerätewechseln ausgenommen), unter Windows in
-  `%APPDATA%\dev.rostfrei.client`. Er ist dort **nicht zusätzlich verschlüsselt**; nutze
-  Festplattenverschlüsselung (bei GrapheneOS ohnehin aktiv). Bei der Web-Anmeldung meldet
-  „Abmelden“ die Sitzung auch bei Discord ab.
+  `%APPDATA%\dev.rostfrei.client`. Bei der Web-Anmeldung meldet „Abmelden“ die Sitzung auch bei
+  Discord ab.
+- **Verschlüsselter Login** (ab Version 1.2): In diesen Dateien steht der Token verschlüsselt. Den
+  Schlüssel dazu verwahrt dein System: unter Linux der Schlüsselbund (KWallet oder GNOME Keyring), unter
+  Windows dein Benutzerkonto (DPAPI), unter Android der Keystore.
+  - Das schützt deinen Login in kopierten Dateien und in Backups. Wer auch deinen Schlüsselbund kopiert,
+    braucht noch dessen Passwort. Es schützt **nicht** vor Programmen, die unter deinem Benutzerkonto
+    laufen, solange der Schlüsselbund offen ist.
+  - Gibt es unter Linux keinen Schlüsselbund oder ist er gesperrt, bleibt der Token unverschlüsselt. Was
+    davon gilt, steht unter **Einstellungen → Privatsphäre → Login verschlüsselt speichern**; dort
+    schaltest du es auch ein und aus. Öffnet sich dein Schlüsselbund nicht von selbst, wenn du dich am
+    Rechner anmeldest, fragt er bei jedem Start von Rostfrei nach seinem Passwort.
+  - Bis Version 1.1 war der Token unverschlüsselt. Er kann deshalb noch in alten Backups oder gelöschten
+    Bereichen deiner Festplatte stehen. Hast du dich über die Discord-Seite angemeldet, melde dich einmal
+    ab und wieder an: Dann ist der alte Token wertlos.
 
 ## Tor und Proxys
 
@@ -443,6 +455,7 @@ Etwas geht nicht so wie in der offiziellen App? Dann
 ```
 crates/rostfrei-core   Discord-Protokoll: REST, Gateway (zlib-stream), Zustand, Rechte
 crates/rostfrei-voice  Anrufe: Sprachserver, Verschlüsselung (DAVE), Opus, Tongeräte, Rauschunterdrückung
+crates/rostfrei-vault  Verschlüsselt den gespeicherten Login; den Schlüssel verwahrt das System
 src-tauri              App-Hülle: Befehle, Ereignisse, Anmeldung, Speicher
 ui                     Oberfläche (HTML/CSS/JavaScript-Module, kein Build-Schritt)
 ui/locales             Übersetzungen (eine JSON-Datei pro Sprache)

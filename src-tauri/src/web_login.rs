@@ -211,7 +211,18 @@ pub fn on_permission(app: &AppHandle, kind: &PermissionKind) -> PermissionRespon
     }
 }
 
+/// Schließt das Anmeldefenster, wenn es doch mit dem gespeicherten Login weitergeht.
+pub fn close(app: &AppHandle) {
+    #[cfg(desktop)]
+    if let Some(w) = app.get_webview_window(LOGIN_LABEL) {
+        let _ = w.destroy();
+    }
+    #[cfg(mobile)]
+    let _ = app;
+}
+
 pub async fn start(app: &AppHandle) -> Result<(), String> {
+    crate::auth::stop_waiting(app).await;
     let state = app.state::<AppState>();
     // Mit Proxy (Tor) muss auch die Loginseite darüber laufen – sonst gar nicht.
     let proxy = state.proxy();
@@ -328,10 +339,7 @@ async fn finish(app: AppHandle, page: Option<LoginPage>) {
     let state = app.state::<AppState>();
     state.web_login_active.store(false, Ordering::SeqCst);
 
-    #[cfg(desktop)]
-    if let Some(w) = app.get_webview_window(LOGIN_LABEL) {
-        let _ = w.destroy();
-    }
+    close(&app);
 
     // Android: Die Discord-Seite lief im Hauptfenster weiter – sofort entladen,
     // damit sie nicht parallel zu Rostfrei eine eigene Verbindung aufbaut.

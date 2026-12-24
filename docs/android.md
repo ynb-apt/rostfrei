@@ -146,7 +146,8 @@ For signed APKs from GitHub Actions, create three repository secrets:
   while Rostfrei is connected – in the background therefore only with “Stay connected in the
   background”.
 - Sign-in data and settings are **excluded from backups and device transfers** – so the token
-  does not leave the device through Seedvault either. After a restore, simply sign in again.
+  does not leave the device through Seedvault either. After a restore, simply sign in again. From
+  version 1.2, the token is also encrypted, and only the Android Keystore of your phone can unlock it.
 - Signing in briefly opens the real Discord page inside the app; at the top right there is
   “✕ Back to Rostfrei” in case you want to cancel.
 - **Saved files** end up in the phone's “Download” folder.
