@@ -31,7 +31,7 @@ sudo apt install build-essential pkg-config libwebkit2gtk-4.1-dev libxdo-dev lib
 On Windows you need the MSVC toolchain; WebView2 is already included in Windows 10 and 11. Then:
 
 ```bash
-cargo install rostfrei-discord-client
+cargo install rostfrei-discord
 ```
 
 Building takes a while, about a quarter of an hour on an older laptop. It uses the same versions of
@@ -41,9 +41,7 @@ command again.
 ## About the name
 
 The crates `rostfrei`, `rostfrei-core` and others on crates.io belong to a different project, a
-framework for event sourcing. This client only uses the names `rostfrei-discord-client`,
-`rostfrei-discord-core`, `rostfrei-discord-voice` and `rostfrei-discord-vault`. The last three are its
-building blocks and have no stable API.
+framework for event sourcing. This client is only `rostfrei-discord`.
 
 ## License
 
