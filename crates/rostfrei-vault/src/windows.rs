@@ -5,34 +5,43 @@ use std::io;
 use std::ptr::{null, null_mut};
 
 use base64::prelude::{Engine as _, BASE64_STANDARD as BASE64};
-use windows_sys::Win32::Foundation::{LocalFree, ERROR_FILE_NOT_FOUND, ERROR_INVALID_DATA, NTE_BAD_DATA, NTE_BAD_KEY, NTE_BAD_KEY_STATE};
+use windows_sys::Win32::Foundation::LocalFree;
 use windows_sys::Win32::Security::Cryptography::{CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB};
 
-use crate::{to_secret, Problem, Secret};
+use crate::{to_secret, Problem, Secret, KEY_LEN};
 
 pub async fn store(secret: &Secret, _ask: bool) -> Result<String, Problem> {
-    // SAFETY: siehe `convert`; alle übrigen Zeiger sind laut Beschreibung freiwillig
-    let sealed = convert(secret, |input, output| unsafe {
-        CryptProtectData(input, null(), null(), null(), null(), CRYPTPROTECT_UI_FORBIDDEN, output)
-    });
-    sealed.map(|raw| BASE64.encode(raw)).map_err(|e| Problem::Failed(e.to_string()))
+    lock(secret).map(|raw| BASE64.encode(raw)).map_err(|e| Problem::Failed(e.to_string()))
 }
 
 pub async fn fetch(place: &str, _ask: bool) -> Result<Secret, Problem> {
     let raw = BASE64.decode(place).map_err(|_| Problem::Missing)?;
-    // SAFETY: wie oben
-    let secret = convert(&raw, |input, output| unsafe {
-        CryptUnprotectData(input, null_mut(), null(), null(), null(), CRYPTPROTECT_UI_FORBIDDEN, output)
+    let secret = unlock(&raw).or_else(|e| {
+        // Am Fehler ist nicht verlässlich zu erkennen, ob der Schlüssel verloren ist: etwa weil die Datei beschädigt
+        // ist, von einem anderen Gerät stammt oder jemand anderes das Kennwort zurückgesetzt hat. Gelingt es aber
+        // mit frischen Daten, liegt es nicht an Windows.
+        if lock(&[0; KEY_LEN]).and_then(|fresh| unlock(&fresh)).is_err() {
+            return Err(Problem::Failed(e.to_string()));
+        }
+        unlock(&raw).map_err(|_| Problem::Missing)
     });
-    to_secret(&secret.map_err(|e| if is_gone(&e) { Problem::Missing } else { Problem::Failed(e.to_string()) })?)
+    to_secret(&secret?)
 }
 
 pub async fn forget(_place: &str) {}
 
-/// Etwa nachdem jemand anderes das Kennwort zurückgesetzt hat oder die Datei von einem anderen Gerät stammt
-fn is_gone(e: &io::Error) -> bool {
-    let known = [ERROR_INVALID_DATA as i32, ERROR_FILE_NOT_FOUND as i32, NTE_BAD_DATA, NTE_BAD_KEY, NTE_BAD_KEY_STATE];
-    e.raw_os_error().is_some_and(|code| known.contains(&code))
+fn lock(data: &[u8]) -> io::Result<Vec<u8>> {
+    // SAFETY: siehe `convert`; alle übrigen Zeiger sind laut Beschreibung freiwillig
+    convert(data, |input, output| unsafe {
+        CryptProtectData(input, null(), null(), null(), null(), CRYPTPROTECT_UI_FORBIDDEN, output)
+    })
+}
+
+fn unlock(data: &[u8]) -> io::Result<Vec<u8>> {
+    // SAFETY: wie oben
+    convert(data, |input, output| unsafe {
+        CryptUnprotectData(input, null_mut(), null(), null(), null(), CRYPTPROTECT_UI_FORBIDDEN, output)
+    })
 }
 
 fn convert(data: &[u8], call: impl FnOnce(*const CRYPT_INTEGER_BLOB, *mut CRYPT_INTEGER_BLOB) -> i32) -> io::Result<Vec<u8>> {

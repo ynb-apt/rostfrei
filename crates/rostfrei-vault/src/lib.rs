@@ -204,7 +204,19 @@ mod tests {
         let found = Key::find(&sealed, false).await.unwrap();
         assert_eq!(found.open(&sealed).as_deref(), Some(&b"geheim"[..]));
 
-        let broken = Sealed { key: BASE64.encode(b"kein DPAPI"), ..sealed };
-        assert_eq!(Key::find(&broken, false).await.err(), Some(Problem::Missing));
+        // Beschädigt heißt verloren, nicht „Windows ist gestört“ – egal, welches Byte es trifft
+        let raw = BASE64.decode(&sealed.key).unwrap();
+        let mut broken = vec![Vec::new(), b"kein DPAPI".to_vec(), raw[..raw.len() / 2].to_vec(), raw[..raw.len() - 1].to_vec()];
+        broken.extend((0..raw.len()).map(|i| {
+            let mut bad = raw.clone();
+            bad[i] ^= 1;
+            bad
+        }));
+        for (i, bad) in broken.iter().enumerate() {
+            match Key::find(&Sealed { key: BASE64.encode(bad), ..sealed.clone() }, false).await {
+                Ok(found) => assert!(found.secret == key.secret, "Fall {i}: anderer Schlüssel"),
+                Err(problem) => assert_eq!(problem, Problem::Missing, "Fall {i}"),
+            }
+        }
     }
 }
